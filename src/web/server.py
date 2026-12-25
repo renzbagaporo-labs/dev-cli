@@ -405,9 +405,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_html(code, message().replace("{{title}}", title).replace("{{body}}", body).replace("{{root}}", root),
                        secrets.token_urlsafe(16))
 
-    def missing(self, what):
+    def missing(self, what, link="All worktrees", to="{{root}}"):
         self.send_message(404, "Not here", f"<h1>Not here</h1><p>{html.escape(what)}</p>"
-                          '<a class="btn" href="{{root}}">All worktrees</a>', what)
+                          f'<a class="btn" href="{to}">{link}</a>', what)
 
     def do_GET(self):
         if not self.signed_in():  # The same whether or not there is something at the address.
@@ -461,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_file(self, share, name):
         path = share / name
         if name != safe_name(name) or name == "log.jsonl" or share.is_symlink() or path.is_symlink() or not path.is_file():
-            return self.missing(f"{name} is not among this worktree's shared files.")
+            return self.missing(f"{name} is not among this worktree's shared files.", "Shared files", "../")
         ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
         if ctype.startswith("text/"):
             ctype += "; charset=utf-8"

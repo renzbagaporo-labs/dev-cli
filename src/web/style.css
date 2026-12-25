@@ -82,7 +82,8 @@ body.at-tree .void h2 { color: inherit; font-weight: 500; }
 .band.plain { padding-block: 4px; background: var(--inset); font-size: 13px; }
 #view { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .void { padding: 72px 24px; text-align: center; color: var(--mut); }
-.void h2 { margin-bottom: 6px; font-size: 18px; color: var(--fg); overflow-wrap: anywhere; }
+.void h2 { margin-bottom: 6px; font-size: 18px; color: var(--fg); }
+.void p { overflow-wrap: anywhere; } .void .btn { margin-top: 16px; }
 
 /* The terminal keeps its dark colours on a light page: what runs in it was given colours for the terminal it was started in. */
 #view.term { overflow: hidden; background: #101311; }

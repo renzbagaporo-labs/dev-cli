@@ -493,7 +493,7 @@ class PageTests(DevCase):
         self.assertFalse(window.sees("#tray"))
         window.until("document.querySelectorAll('.card').length === 3")
         window.open(self.url + "proj/nope/")
-        self.assertIn("Nothing here is called proj/nope", window.text("#view")[0])
+        self.assertEqual(self.url, window.js("document.querySelector('.void .btn').href"))
         self.no_errors()
 
     @real_server
@@ -796,7 +796,7 @@ x = 1
         # An address with nothing at it says so, with a way on.
         other.call("Page.navigate", url=f"{self.url}proj/feat/files/gone.png")
         other.until("!!document.querySelector('a.btn') && !document.querySelector('form')")
-        self.assertEqual(self.url, other.js("document.querySelector('a').href"))
+        self.assertEqual(self.url + "proj/feat/", other.js("document.querySelector('a.btn').href"))
         # Another password: the open page asks for it.
         self.login("another one")
         window.until("!!document.querySelector('[name=password]')")
@@ -889,7 +889,13 @@ x = 1
         window.until("$('snippet').open")
         self.assertEqual("", window.js("$('sbody').value"))
         other = self.window("%/")
-        self.assertIn("Nothing here is called %", other.text("#view")[0])
+        self.assertTrue(other.sees(".void .btn"))
+        # A link to a file that is not there says so above the others; one to a file newer than the list opens it.
+        window = self.window("proj/feat/#gone.txt")
+        window.until("!!document.querySelector('#view > .band') && document.querySelectorAll('.card').length === 4")
+        late = self.share(self.wt("feat"), "late.txt", "x")
+        window.js(f"location.hash = {json.dumps(late)}")
+        window.until("!!$('reader')")
         self.no_errors()
 
     @real_server

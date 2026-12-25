@@ -387,7 +387,7 @@ function card(e) {
     el('span', { className: 'cap' }, el('span', { className: 'top' }, el('strong', { className: 'grow cut', textContent: nameOf(e), title: f }), el('span', { className: 'mut', textContent: size(e.size) })),
       ...(e.note ? [el('span', { className: 'note', textContent: e.note })] : []))), { 'data-file': f });
 }
-function empty(title, text) { return el('div', { className: 'void' }, el('h2', { textContent: title }), el('p', { textContent: text })); }
+function empty(title, text, ...rest) { return el('div', { className: 'void' }, el('h2', { textContent: title }), el('p', { textContent: text }), ...rest); }
 
 function feed(open) {
   if (!log.length) return empty('Nothing shared yet', open ? 'Files from the agents here appear on this page. Paste or drop one to send it.' : 'No files were shared in this worktree.');
@@ -489,10 +489,13 @@ function renderView(name, w) {
   }
   if (terminal) { terminal.close(); terminal = null; $('view').classList.remove('term'); }
   const file = atTerm() ? '' : wanted(), e = w && logOf === name && log.find(x => x.file === file), view = $('view');
+  // A file not in the list may be newer than the list: it counts as gone once a list asked for since lacks it too.
+  const lacking = !!w && !!file && logOf === name && !e, gone = lacking && looked === file;
+  if (lacking && !gone) load(name);
   // An open file is drawn again only when a copy of it arrives, so neither its scroll nor a page's state is lost.
-  const key = JSON.stringify(!name ? ['none'] : !w ? ['missing', name] : logOf !== name ? ['loading', name] : e ? ['file', name, file, copiesOf(e).length] : ['feed', name, log.length, w.open, w.agents.map(a => [a.kind, a.pane, a.title])]);
+  const key = JSON.stringify(!name ? ['none'] : !w ? ['missing', name] : logOf !== name ? ['loading', name] : e ? ['file', name, file, copiesOf(e).length] : ['feed', name, log.length, w.open, w.agents.map(a => [a.kind, a.pane, a.title]), gone]);
   if (key === shown) return;
-  const was = shown && JSON.parse(shown), same = was && was[0] === 'feed' && key.startsWith('["feed"') && was[1] === name;
+  const was = shown && JSON.parse(shown), same = was && was[0] === 'feed' && key.startsWith('["feed"') && was[1] === name && was[5] === gone;
   if (same && view.scrollTop > 40) {
     if (log.length > was[2] && !$('fresh')) $('feed').prepend(el('button', { id: 'fresh', type: 'button', className: 'btn primary', textContent: 'Show new files', onclick: () => { view.scrollTop = 0; route(); } }));
     return;
@@ -503,11 +506,12 @@ function renderView(name, w) {
   const had = view.contains(document.activeElement) && document.activeElement, on = had && (had.dataset.file || (was && was[0] === 'file' && !e && was[2]) || 'reader');
   shown = key;
   dropThumbs();
-  view.replaceChildren(!name ? empty('Select a worktree', '') : !w ? empty(`Nothing here is called ${name}`, 'No session or worktree of that name is on this machine. Pick another in the list.')
+  view.replaceChildren(!name ? empty('Select a worktree', '') : !w ? empty('Worktree not found', `No worktree named ${name} is listed on this machine.`, el('a', { className: 'btn', href: ROOT, textContent: 'All worktrees' }))
     : logOf !== name ? empty('Loading', '') : e ? reader(e) : feed(w.open));
+  if (gone) view.prepend(mark(el('div', { className: 'band', textContent: 'File not found.' }), { role: 'status' }));
   if (!same) view.scrollTop = 0;
   if (on) (view.querySelector(`[data-file="${CSS.escape(on)}"]`) || $('close-file') || view).focus({ preventScroll: true });
-  if (lit) { const at = view.querySelector(`[data-file="${CSS.escape(lit)}"]`); at ? at.scrollIntoView({ block: 'center' }) : file && log.length && toast('That file is no longer here'); }
+  if (lit) view.querySelector(`[data-file="${CSS.escape(lit)}"]`)?.scrollIntoView({ block: 'center' });
 }
 
 // The JSON at url. Unchanged since the last time, dev answers with a few headers alone; the page keeps the tag for that
@@ -522,15 +526,16 @@ async function ask(url) {
   had.set(url, { tag: r.headers.get('ETag') || '', value });
   return value;
 }
-let loading = '';
+let loading = '', looked = '';  // The file the address named when the list was last asked for.
 async function load(name) {
   if (loading === name) return;
   loading = name;
+  const file = wanted();
   try {
     const got = await ask(urlOf(name) + 'log');
     if (here() !== name) return;
     log = got.filter(e => typeof e?.file === 'string' && typeof e.time === 'string').map(e => ({ ...e, size: Number(e.size) || 0, from: String(e.from || 'me'), note: typeof e.note === 'string' ? e.note : '' }));
-    digest(); logOf = name; logCount = got.length; route();
+    digest(); logOf = name; logCount = got.length; looked = file; route();
   } catch { /* The next poll asks again. */ } finally { if (loading === name) loading = ''; }
 }
 const offline = is => document.querySelectorAll('.lost').forEach(e => { e.hidden = !is; });
