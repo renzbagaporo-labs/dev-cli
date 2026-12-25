@@ -263,7 +263,7 @@ Claude Code:
   ```
 
 - Codex gives an MCP server few variables of its environment. If you set `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or `TMUX_TMPDIR`, name them in the server's `env_vars` in Codex's `config.toml`.
-- A Codex on the background server they share has its MCP servers run by that, so its messages do not say which Codex sent them.
+- A Codex on the background server they share has its MCP servers run by that, so its messages do not say which Codex sent them, and `share` takes the open session in whose folder that server was started, or refuses without one.
 - The server speaks MCP revision `2026-07-28` and, for clients that begin with `initialize`, `2025-11-25` and `2025-06-18`. When the client closes standard input, a tool still at work is ended.
 - A tool answers within 50 seconds, as Codex waits 60. A command that takes longer is stopped.
 

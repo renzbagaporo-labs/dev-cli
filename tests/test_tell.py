@@ -146,7 +146,7 @@ class NameTests(unittest.TestCase):
         me = self.ALL[1]
         # In a worktree without one, none of another is taken, also when it is the only one.
         for where in ("proj/four", "/a/checkout"):
-            self.assertIn("dev-claude-4", self.refused("claude", me, where))
+            self.assertRegex(self.refused("claude", me, where), "(?s)Only if the developer meant.*dev-claude-4")
         self.assertIn("dev-claude-4", self.refused("claude", me, "proj/one"))
         # Outside every worktree the only one anywhere.
         self.refused("codex")

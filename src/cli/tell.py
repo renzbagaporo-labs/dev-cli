@@ -77,8 +77,8 @@ def find(others, past, wanted, me, place):
     until its session has a title is that of the running agent it was given to; any other name is only for one agent,
     past, by former, having had it. Then a kind alone, codex say, is the one in the worktree place, or without place the
     only one; and whole words of a name are the only running agent that has them in its name now."""
-    def refuse(why, found, ended=()):
-        raise Fail(f"{why}; nothing is sent" + (". Name one of these by the first name in its line:\n" + listing([*found, *ended])
+    def refuse(why, found, ended=(), name="Name"):
+        raise Fail(f"{why}; nothing is sent" + (f". {name} one of these by the first name in its line:\n" + listing([*found, *ended])
                                                 if found or ended else ", and no other agent is running"))
 
     def only(found, ended=()):
@@ -112,7 +112,7 @@ def find(others, past, wanted, me, place):
         near = [a for a in found if a["worktree"] == place] if place else found
         if len(near) != 1:
             refuse((f"several {low} run" if near else f"no {'other ' if me else ''}{low} runs") + (f" in {place}" if place else ""),
-                   near or found or rest)
+                   near or found or rest, name="Name" if near else "Only if the developer meant one of them, name")
         return near[0]
     words = r"(?<![^-_.])" + re.escape(low) + r"(?![^-_.])"
     if low and (found := [a for a in rest if re.search(words, a["name"].casefold())]):
