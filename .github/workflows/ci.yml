@@ -1,5 +1,5 @@
-# The tests, a job per test file, and all of them on macOS. In a private repository, where macOS minutes cost ten times as
-# many, that one only runs when asked for by hand.
+# The tests, a job per large test file and one for the others, and all of them on macOS. In a private repository, where
+# macOS minutes cost ten times as many, that one only runs when asked for by hand.
 name: CI
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [test_cli.py, "test_[as]*.py", test_install.py, test_page.py]
+        tests: [test_cli.py, "test_[!cip]*.py", test_install.py, test_page.py]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: tests/container.sh python3 tests/run.py "$TESTS"
