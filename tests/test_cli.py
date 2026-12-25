@@ -13,7 +13,7 @@ import time
 import unittest
 from pathlib import Path
 
-from support import DEV, DevCase, LOCK
+from support import DEV, DevCase, LOCK, real_server
 
 
 class CliTests(DevCase):
@@ -1616,6 +1616,24 @@ class CliTests(DevCase):
         lines = self.dev("ls", "-l", cwd=self.root, env=self.SSH).split("\n\n")[1].splitlines()
         self.assertEqual(f"  {self.base()}/proj/feat/", lines[1])
         self.assertRegex(lines[2], r"^  \d+\.\d+  sleep 300$")
+
+    @real_server
+    def test_what_an_agent_has_dev_start_does_not_carry_the_agents_marks(self):
+        marks = {name: "x" for name in ("HC_TERMINAL_ID", "HC_SOCKET", "HC_SESSION", "HC_SCOPE", "CLAUDECODE", "AI_AGENT", "CLAUDE_PID",
+                                        "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_MESSAGING_TOKEN", "CODEX_CI",
+                                        "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CURSOR_CONVERSATION_ID", "OPENCODE", "ANTIGRAVITY_AGENT")}
+        kept = {name: "x" for name in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+                                       "CLAUDE_CODE_EFFORT_LEVEL", "CODEX_API_KEY", "OPENCODE_CONFIG", "ANTHROPIC_MODEL", "HC_NOTES", "FOO")}
+        self.agent_setup()
+        self.dev("feat1", env={**marks, **kept})  # Which starts the tmux server and the share server.
+        self.sh("tmux", "respawn-pane", "-k", "-t", self.pane_of("proj/feat1"), f"env > {self.root}/shell; exec sh")
+        self.wait_for(lambda: (self.root / "shell").exists() and "PATH=" in (self.root / "shell").read_text(), "the shell")
+        served = ""
+        if os.path.exists(f"/proc/{self.server_pid()}/environ"):
+            served = Path(f"/proc/{self.server_pid()}/environ").read_text().replace("\0", "\n")
+        for text in filter(None, ((self.root / "shell").read_text(), served)):
+            found = {line.partition("=")[0] for line in text.splitlines()}
+            self.assertEqual((set(), set()), (found & set(marks), set(kept) - found))
 
     def test_an_agent_runs_in_hc_with_its_panes_environment_and_none_of_the_server(self):
         self.agent_setup()

@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from common.runtime import DATA, HERE, Fail, held, read_lines
+from common.runtime import DATA, HERE, Fail, held, read_lines, unmarked
 from common.sessions import client_session, is_dev_session
 
 AGENTS = r"(claude|codex|agy|cursor|opencode|grok)"
@@ -206,7 +206,7 @@ def cmd_agent(kind, args):
     if not wrap:
         os.execv(real, [kind, *args])
     hc_start()
-    env = {k: v for k, v in os.environ.items() if not k.startswith("HC_")}
+    env = {k: v for k, v in unmarked().items() if not k.startswith("HC_")}
     with contextlib.ExitStack() as locked:
         with contextlib.suppress(OSError):  # Better an agent without the lock than none.
             locked.enter_context(held("agents", "another agent to start"))  # Until it runs, so that no other takes its names.

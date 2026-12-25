@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from common.runtime import CONFIG, ENTRY, SHARE, Fail, read_lines, tmux
+from common.runtime import CONFIG, ENTRY, SHARE, Fail, read_lines, tmux, unmarked
 from common.sessions import pane_session
 
 def terminal_on():
@@ -180,7 +180,7 @@ def start_server():
     counts it as busy. One that cannot start is reported, and the session opens all the same."""
     if server_running():
         return
-    result = subprocess.run([sys.executable, str(ENTRY), "__serve"], cwd="/", text=True,
+    result = subprocess.run([sys.executable, str(ENTRY), "__serve"], cwd="/", text=True, env=unmarked(),
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                             start_new_session=True)
     if result.returncode and not server_running():

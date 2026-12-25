@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from common.repositories import repo
-from common.runtime import SHELLS, WEB, WORKTREES, Fail, held, ident, run, same, slug, tmux
+from common.runtime import SHELLS, WEB, WORKTREES, Fail, held, ident, run, same, slug, tmux, unmarked
 
 def session(main, path):
     """<repo> for the main checkout, whose branch changes; <repo>/<name> otherwise."""
@@ -110,7 +110,7 @@ def made_session(name, path):
             full = keyed(name)  # A second dev may have made it meanwhile.
             if not full:
                 full = f"{free_key()} {name}"
-                made = tmux("new-session", "-d", "-s", full, "-c", str(path), check=False)
+                made = tmux("new-session", "-d", "-s", full, "-c", str(path), check=False, env=unmarked())
                 if not keyed(name):
                     # Say so, rather than print how to attach to a session that is not there.
                     raise Fail(f"tmux could not make the session {full}: {made.stderr.strip() or made.returncode}")

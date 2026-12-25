@@ -28,6 +28,17 @@ SHARE = DATA / "share"
 # dev-install puts each release in a folder of its own, named for its tag, and links to the installed one's dev.
 RELEASES = DATA / "releases"
 LINK = Path.home() / ".local/bin/dev"
+# What a coding agent sets for the commands it runs to say whose they are and how they reach it, and no setting of yours,
+# such as CODEX_HOME or CLAUDE_CODE_USE_BEDROCK: herdr-core's, Claude Code's, Codex's, then the others'.
+MARKS = re.compile(r"""
+    HC_(TERMINAL_ID|TERMINAL_SOCKET|SCOPE|SOCKET|SESSION)
+    |CLAUDECODE|AI_AGENT|CLAUDE_(PID|EFFORT)
+    |CLAUDE_CODE_(SESSION_ID|CHILD_SESSION|SESSION_ATTENDED|ENTRYPOINT|EXECPATH|MESSAGING_SOCKET|MESSAGING_TOKEN
+        |CHILD_NOTES_DIR|PERSONS_COREDUMP_FILTER|STARTER_READS_FOLDER_SETTINGS)
+    |CODEX_(CI|VERSION|TOOL_CALL_ID|SANDBOX|SANDBOX_NETWORK_DISABLED|APPLY_PATCH_PRESERVE_LINE_ENDINGS)
+    |(ANTIGRAVITY|CURSOR)_(AGENT|TRAJECTORY_ID|TRACE_ID)|OPENCODE(_PID)?
+    |(CODEX|CURSOR|OPENCODE|ANTIGRAVITY)(_\w+)?_(SESSION|THREAD|CONVERSATION)_ID
+    """, re.VERBOSE)
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"}
 
 
@@ -35,9 +46,15 @@ class Fail(Exception):
     pass
 
 
-def run(*command, check=True, timeout=None):
+def unmarked():
+    """dev's environment without MARKS: for what outlives the command dev runs as, such as a tmux server, in whose
+    shells you would else pass for the agent that ran dev."""
+    return {name: value for name, value in os.environ.items() if not MARKS.fullmatch(name)}
+
+
+def run(*command, check=True, timeout=None, env=None):
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=env)
     except FileNotFoundError:
         raise Fail(f"{command[0]} is not installed")
     except subprocess.TimeoutExpired:
@@ -53,8 +70,8 @@ def git(where, *args, check=True, timeout=None):
     return run("git", "-C", str(where), *args, check=check, timeout=timeout)
 
 
-def tmux(*args, check=True):
-    return run("tmux", *args, check=check)
+def tmux(*args, check=True, env=None):
+    return run("tmux", *args, check=check, env=env)
 
 
 def ident(name):
