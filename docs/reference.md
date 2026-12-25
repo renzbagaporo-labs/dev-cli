@@ -1,12 +1,483 @@
-# `dev` in detail
+# `dev` Reference
 
-Every rule and edge case, for when the [README](../README.md) is not enough. `dev --help` has the usage.
+Rules, configuration, and edge cases for `dev`. See [README.md](../README.md) for an overview and `dev --help` for command syntax.
 
-## Install and update
+## Contents
 
-`dev` is installed for one user, on Linux or macOS, from the releases of
-`renzbagaporo-labs/dev-cli`. The installer, `dev-install`, is a Python script
-that needs nothing else, and is a file of each release by itself:
+- [Opening worktrees and creating branches](#opening-worktrees-and-creating-branches)
+- [Where a new branch starts](#where-a-new-branch-starts)
+- [Worktree setup, hooks, and `.dev/`](#worktree-setup-hooks-and-dev)
+- [Repository names, moves, and copies](#repository-names-moves-and-copies)
+- [Listing worktrees and sessions (`dev ls`)](#listing-worktrees-and-sessions-dev-ls)
+- [Closing and switching tmux sessions](#closing-and-switching-tmux-sessions)
+- [Working across repositories and outside one](#working-across-repositories-and-outside-one)
+- [Removing worktrees (`dev rm`)](#removing-worktrees-dev-rm)
+- [Archiving and resuming agent sessions](#archiving-and-resuming-agent-sessions)
+- [The browser page](#the-browser-page)
+- [Sharing files between the browser and a worktree](#sharing-files-between-the-browser-and-a-worktree)
+- [The browser terminal](#the-browser-terminal)
+- [Share server, access, and `share.json`](#share-server-access-and-sharejson)
+- [A password for the pages (`dev login`)](#a-password-for-the-pages-dev-login)
+- [Putting the page behind HTTPS (Caddy and nginx)](#putting-the-page-behind-https-caddy-and-nginx)
+- [Shell integration, completion, and the `dev-share` skill](#shell-integration-completion-and-the-dev-share-skill)
+- [Installing, updating, pinning, and rolling back](#installing-updating-pinning-and-rolling-back)
+- [Reference tables](#reference-tables)
+  - [Git config keys](#git-config-keys)
+  - [Environment variables](#environment-variables)
+  - [Files and folders](#files-and-folders)
+
+## Opening worktrees and creating branches
+
+Run `dev <branch>` inside a repository's main checkout or any of its worktrees to open that branch's worktree and switch to its tmux session.
+
+```bash
+dev feat/my-fix
+dev --from origin/main feat/my-fix
+dev -- ls
+```
+
+New worktrees are created at `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>` (default `~/.local/share/dev-cli/worktrees/<repo>/<name>`), outside the main checkout so tools that walk the main checkout do not reach them.
+
+- `<name>` is the branch converted to a C identifier: every character outside `[A-Za-z0-9_]` becomes `_`, and a leading digit gets a `_` prefix (for example, `feat/my-fix` becomes `feat_my_fix`).
+- The git branch keeps its own name.
+- A branch named `ls`, `rm`, `name`, `close`, `share`, `login`, `init`, or `update` requires `dev -- <branch>` (or `dev --from <ref> -- <branch>`).
+- If `<branch>` is currently checked out in the main checkout and `--from` is not given, `dev <branch>` opens the main checkout's session.
+- Existing worktrees are found through `git worktree list`, matching first by checked-out branch and then by folder basename equal to `<name>`, so a managed worktree located outside `worktrees/` is still found.
+- If a worktree managed by `dev` was deleted from disk outside `dev`, `dev <branch>` removes the stale git entry and creates the worktree again.
+- `dev <branch>` refuses if an existing worktree is not managed by `dev`, is broken, belongs to another checkout in a copy, has a different branch checked out in that folder, or already exists when `--from` is passed.
+- If an idle leftover tmux session exists for `<branch>` without a worktree, `dev <branch>` replaces it; if that session is busy, `dev <branch>` refuses and lists what runs there.
+- Only one `dev` command creates or removes a given worktree at a time (including picker, fetches, hook, and archiving); a second command for the same worktree waits and re-checks state, while commands for other worktrees proceed.
+
+How `dev <branch>` resolves `<branch>` when no worktree exists yet and `--from` is not passed:
+
+- A local branch or tag is checked out as it is, without fetching.
+- A name not present locally as a branch or tag is looked up on every remote with `git ls-remote` for that ref alone and fetched if found.
+- A branch known on a remote is fetched first and checked out; if multiple remotes have it, `origin` is chosen.
+- A branch that exists only on a non-`origin` remote (such as `upstream` in a fork) tracks that remote and gets `branch.<branch>.pushRemote origin` when `origin` exists, so `git push` sends commits to your fork.
+- A name found nowhere locally or on any remote becomes a new branch with no upstream (`--no-track`), starting from its base; nothing else is fetched.
+
+## Where a new branch starts
+
+By default, a new branch starts from the repository's default base, or from a ref chosen in `fzf` when multiple bases are offered on a terminal. Pass `--from <ref>` to name the base directly and skip the picker.
+
+```bash
+dev init
+dev init origin/master
+dev feat/login --from HEAD
+```
+
+- `--from <ref>` is resolved by git in the worktree where `dev` runs, so `--from HEAD` in a worktree means that worktree's branch or commit.
+- When `--from` is passed, `dev` always creates a new branch and fails if `<branch>` already exists locally.
+- If the chosen base is a remote-tracking branch, `dev` fetches that single branch first so the base is current; if the remote cannot be reached, `dev` warns and uses the local copy.
+- When multiple bases are available and standard input is a terminal, `dev` opens `fzf` with the default on top (so Enter selects it), followed by each remote's default branch (`<remote>/HEAD`), then the main checkout's branch unless it tracks one of those, and then every remaining branch and tag.
+- Typing in the `fzf` picker searches ref names; text that matches no listed ref is used directly as a git ref, such as a commit ID.
+- When only one base is offered or there is no terminal (for example, in a script or agent), `dev` uses the default base without asking.
+- `dev` records the base with the branch in `git config branch.<branch>.devBase` as a full ref (such as `refs/remotes/upstream/master`) or full commit ID; `dev ls` and `dev rm` measure the branch against it.
+
+Default base resolution order:
+
+1. `git config dev.base`, set by `dev init <ref>`.
+2. `origin/HEAD`, fetched from `origin`.
+3. The main checkout's branch (if it has commits), or its commit if detached.
+
+Exceptions for `origin/HEAD` and new repositories:
+
+- If `origin/HEAD` is missing (for example, after `git remote rename origin upstream` and `git remote add origin <fork>`) or points to a branch `origin` no longer has, `dev` asks `origin` for its default branch and sets `origin/HEAD` (equivalent to `git remote set-head origin -a`).
+- If there is no `origin` remote or `origin` has no branches pushed yet, a new branch starts from the main checkout's branch or detached commit.
+- If the repository has no commits yet (right after `git init`), the new branch starts with no commits (`git worktree add --orphan`), and its first commit leaves the main checkout's branch without commits.
+- Once `origin`'s `HEAD` names a branch that `origin` has, the next new branch sets `origin/HEAD` and starts from it.
+- An `origin` whose `HEAD` names none of its branches (such as a bare repository created by hand with another default branch) is treated as having nothing pushed yet, and `dev` prints a note.
+
+`dev init` behavior:
+
+- `dev init <ref>` records `<ref>` (resolved where `dev` runs and fetched if it is a remote branch) in `git config dev.base`.
+- `dev init` without `<ref>` prints `dev.base` if already set; otherwise it records `origin/HEAD`'s target branch, or else the main checkout's branch.
+- Outside a repository, `dev init` without `<ref>` runs `git init -b main` first and records `refs/heads/main`.
+- `dev init <ref>` outside a repository, or `dev init` inside a bare repository or `.git` directory, is refused.
+
+## Worktree setup, hooks, and `.dev/`
+
+Every new worktree is locked (`git worktree add --lock`) so plain `git worktree remove` refuses it, runs the repository's hook if present, and gets a `.dev/` directory excluded from git.
+
+```bash
+mkdir -p ~/.config/dev-cli/hooks
+cat <<'EOF' > ~/.config/dev-cli/hooks/my-repo
+#!/bin/sh
+cp "$DEV_MAIN/.env" .env
+EOF
+chmod +x ~/.config/dev-cli/hooks/my-repo
+```
+
+- `dev` adds `.dev` to the repository's `<git-common-dir>/info/exclude` if not already listed.
+- If `$XDG_CONFIG_HOME/dev-cli/hooks/<repo>` exists and is executable, `dev` runs it in the new worktree with the main checkout's path in `DEV_MAIN` (useful for untracked files such as `.env` or keys).
+- A hook may run `dev` for another worktree; if a hook exits non-zero, `dev` prints a message and continues.
+- After the hook runs, if `.dev/` does not exist, `dev` moves the newest archive for `<name>` from `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/` into `.dev/`, or creates `.dev/` if none exists.
+- `dev` creates `notes/`, `resources/`, `outputs/`, and `tmp/` inside `.dev/` when missing, and creates `.dev/.gitignore` listing `outputs/`, `tmp/`, `share/`, and `sessions/` (and adds `sessions/` to an existing non-symlink `.dev/.gitignore` if missing).
+- If `.dev` is a broken symlink, `dev` warns and leaves it untouched.
+- Submodules are not initialized or fetched; run `git submodule update --init --recursive` in the worktree when needed.
+
+## Repository names, moves, and copies
+
+Each repository has a name `<repo>` stored in `git config dev.name` (shared by all its worktrees) and registered in `$XDG_DATA_HOME/dev-cli/names/<repo>`.
+
+```bash
+dev name
+dev name my-repo
+```
+
+- On first use in a repository, `dev` sets `dev.name` to the main checkout's folder name, so moving or renaming the main checkout preserves worktree paths, archive paths, hooks, and session names.
+- Valid names use letters, digits, `.`, `_`, and `-`, or `<name>@<folder>+<folder>...`, with no component equal to `.` or `..`.
+- If another checkout already holds that folder name in `names/`, `dev` appends `@` and as many parent folders (nearest first, joined by `+`) as needed to distinguish them: `hello@work` for `~/Dev/work/hello`, then `hello@work+Dev`, falling back to `@<4-hex>` if a parent name is invalid or all parent forms are taken. `dev` prints the assigned name once.
+- Worktrees, archives, and hooks use `<repo>` directly; tmux session names and browser URLs replace characters outside `[A-Za-z0-9_@+-]` (such as `.`) with `-`.
+- `dev name` prints the current name; `dev name <name>` sets a new name or fixes an invalid or colliding name.
+- `dev name <name>` renames the main checkout's open tmux session and moves the repository's archive and hook folders (leaving the old folder with a warning if the target already exists).
+- `dev name <name>` is refused if the checkout has worktrees managed by `dev`, or if another existing checkout holds `<name>` (a name whose recorded folder no longer exists can be taken over).
+
+Moved and copied checkouts, and unsupported folders:
+
+- Moving a main checkout disconnects its worktrees because each worktree's `.git` file stores the repository's full path; running `dev` in the main checkout runs `git worktree repair` first to reconnect them.
+- Running `dev` inside a disconnected worktree tells you to run `dev` once in the main checkout.
+- In a copy of a main checkout whose worktrees still point to the original repository, `dev` does not run `git worktree repair`; `dev <branch>` and `dev rm` refuse those worktrees, and `dev name <name>` gives the copy its own name while leaving the original's worktrees, archive, and hook untouched.
+- `dev` refuses inside a `.dev/` directory that is a git repository of its own (run one folder up), inside a git submodule (run in the containing repository), or in a bare repository.
+
+## Listing worktrees and sessions (`dev ls`)
+
+In a repository, `dev ls` prints one row per worktree, main checkout first, with columns `KEY`, `WORKTREE`, `BRANCH`, `AGE` (age of the checked-out commit), and `STATE`.
+
+```bash
+dev ls
+dev ls -l
+dev ls -a
+dev ls -la
+```
+
+- `dev ls -l` adds `SIZE` (worktree disk usage, excluding `.git` so shared git objects are not counted) and `.DEV` (disk usage of `.dev/`).
+- `dev ls -l` also prints a section below the table for each open session listed: its browser page link, each busy pane's `window.pane` (matching tmux's status bar and `prefix q`) with its full command line, and each live `herdr-core` agent (`<name>  <state> (hc)`).
+- `dev ls -a` lists every named repository from `names/` (the current repository first), plus open sessions of unregistered repositories.
+- Outside a repository without `-a`, `dev ls` lists open dev sessions with columns `KEY`, `SESSION`, `PATH`, and `STATE` (`-l` adds the detail sections below without `SIZE` or `.DEV`).
+- `dev ls` uses colour only when standard output is a terminal, `NO_COLOR` is unset or empty, and `TERM` is not `dumb`.
+
+| State | Meaning |
+| --- | --- |
+| `changed` | Uncommitted changes or untracked files (dirty submodules are ignored by `dev ls`) |
+| `+<ahead> -<behind>` | Commits ahead or behind the branch's upstream, else its base (`devBase` or default), when non-zero |
+| `merged` | Non-main worktree whose commits are all in its base and whose base has moved past it (based on last fetch) |
+| `no submodules` | Non-main worktree with `.gitmodules` that has uninitialized top-level submodules |
+| `busy: <names>` | Open session running more than an idle shell; shows up to two process names, then `+N` |
+| `<kind>: <state>` | Live `herdr-core` agent in the session (`idle`, `working`, `blocked`, or `running`) |
+| `missing` | Worktree directory (or session path outside a repository) does not exist on disk |
+| `broken` | `git status` failed in the worktree |
+| `not managed by dev` | Non-main worktree not locked by `dev` |
+| `no worktree` | Open session of the repository whose worktree is gone (or any session named like `d<k> <repo>/<x>`) |
+| `not registered` | With `-a`, an open dev session whose repository is not recorded in `names/` |
+
+## Closing and switching tmux sessions
+
+Every dev tmux session is named `<key> <repo>` for the main checkout and `<key> <repo>/<name>` for a worktree.
+
+```bash
+dev
+dev close
+dev close feat/my-fix
+dev close -f feat/my-fix
+```
+
+- `<key>` is `d` plus the first character of `0`–`9`, `a`–`z`, `A`–`Z` that no existing tmux session name starts with (`d0`, `d1`, …, `da`, …, `dA`), so `tmux switch -t <key>` reaches it without colliding with tmux's numeric session names.
+- `dev` without arguments opens an `fzf` picker for the current repository's worktrees, marking the current session with `●` (also named in the header) and other open sessions with `○`.
+- Inside tmux, `dev` determines its session from `TMUX_PANE` and moves only the clients attached to that session; from a session with no attached clients (such as an agent's detached session), `dev` prints the `tmux attach` command instead of moving other clients.
+- Outside tmux on a terminal, `dev` attaches to the session; without a terminal, it prints the `tmux attach` command.
+- Branch names and file names passed to tmux messages are escaped so `#` is displayed as literal text.
+- `dev close [<branch>]` ends the worktree's tmux session and its `herdr-core` agents while keeping the worktree and `.dev/`; `dev <branch>` opens the session again.
+- Without `<branch>`, `dev close` closes the dev session it runs in, or opens a picker on a terminal when run outside a dev session.
+- `dev close` refuses while anything runs in the session's panes or while a live `herdr-core` agent exists for it, unless `-f` is passed.
+- Before ending a session, `dev close` moves every client attached to it to the main checkout's session (or, outside a repository, to another open dev session if one exists).
+- tmux sessions are not saved or restored across reboots; `.dev/` stays on disk and `dev <branch>` recreates the session.
+
+## Working across repositories and outside one
+
+Use `-a` from anywhere to work across every repository `dev` has named, or run session commands outside any repository.
+
+```bash
+dev -a
+dev ls -a
+dev my-repo/feat_login
+dev close my-repo/feat_login
+dev rm my-repo/feat_login
+```
+
+- `dev -a` picks among all existing worktrees of every named repository (closed sessions included), plus any open sessions of unregistered repositories (`not registered`).
+- `dev ls -a` lists all worktrees of every named repository, current repository first; a named checkout whose folder is gone is skipped with a note.
+- Outside a repository, `dev` picks an open dev session and `dev ls` lists open dev sessions with their starting folders and status.
+- Outside a repository, `dev <repo>` or `dev <repo>/<name>` switches to a matching open session first, and otherwise falls back to named repositories' worktrees to reopen a closed session (`<repo>` is the slugged repository name and `<name>` is the branch as a C identifier).
+- Outside a repository, `dev close <repo>/<name>` (or `dev close <repo>`, or `dev close` with the picker) ends an open session.
+- Outside a repository, `dev rm <repo>/<name>` (or `dev rm` with the picker) removes the worktree of an open session managed by `dev`, running through that worktree's repository with all of `dev rm`'s refusals.
+- Creating a new worktree, `dev name`, `dev share`, and `dev init <ref>` require being inside a repository.
+
+## Removing worktrees (`dev rm`)
+
+`dev rm [<branch>]` checks that no work will be lost, archives `.dev/` and agent sessions, removes the worktree and its tmux session, and deletes the branch if it is merged into its base.
+
+```bash
+dev rm feat/my-fix
+dev rm -D feat/my-fix
+dev rm --keep-tmp feat/my-fix
+dev rm
+```
+
+- Without `<branch>`, `dev rm` opens an `fzf` picker of worktrees managed by `dev`.
+- A worktree's folder name (`feat_x` for `feat/x`) addresses that worktree unless a local branch of that exact name exists; this also lets you remove a worktree where you switched to another branch.
+- If `dev rm` runs from the session it removes (or any client is attached to that session), it moves every client on that session to the main checkout's session first and shows the final status message there.
+- `.dev/` is moved to `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<YYYYmmdd-HHMMSS>/` (with `-2`, `-3`, … if another archive was made in the same second), deleting `.dev/tmp/` unless `--keep-tmp` is passed.
+- If `.dev` is a symlink to a directory, its contents (excluding `tmp/` unless `--keep-tmp`) are copied into the archive, the target directory is left intact with its `tmp/`, and only the symlink is removed.
+- Before deleting the branch, `dev rm` fetches the branch's base if the base is a remote-tracking branch (being offline is not an error).
+- The branch is deleted when its base contains it; a branch without `branch.<branch>.devBase` is checked against the default base, and a branch whose base is a raw commit ID (not a branch or tag) is deleted only if another branch, tag, or remote branch also contains its commits.
+- `-D` deletes the branch even if it is not merged; a branch with no commits yet has nothing to delete.
+- For a leftover session whose worktree is gone (`no worktree`, including a session you manually named `d<k> <repo>/<x>`), `dev rm <branch>` ends the session unless it is busy.
+
+Reasons `dev rm` refuses:
+
+| Condition | Details |
+| --- | --- |
+| Uncommitted changes | Any modified, staged, or untracked file (ignoring `status.showUntrackedFiles`) or dirty/untracked submodule |
+| Nested worktrees | Another git worktree existing inside the worktree (such as under `.dev/tmp/<task>/`) |
+| Unpushed submodule commits | Recursive submodule commits not reachable from any remote branch or tag |
+| Unreachable `HEAD` commits | Commits on `HEAD` not reachable from any branch, remote branch, or tag |
+| Busy session | Any pane running more than an idle shell (commands, scripts, background jobs; in `dev rm`'s own pane, anything besides `dev` and its ancestors) or any live `herdr-core` agent; each is listed by `window.pane` and command line |
+| Not managed by `dev` | Main checkout or a worktree not locked with `dev`'s lock reason |
+| Foreign worktree | In a copy of a main checkout, a worktree whose `.git` points to the original repository |
+| Branch mismatch | Worktree matched by folder name has a different branch checked out (unless addressed by folder name that is not a local branch) |
+| Missing worktree | No worktree and no leftover session found for `<branch>` (or outside a repository, no open managed session) |
+| Symlink `sessions/` copy error | `.dev` is a symlink with a `sessions/` directory that fails to copy into the archive |
+
+All safety checks run before agent session archiving and run again after archiving completes, so changes or processes started during export still stop removal.
+
+## Archiving and resuming agent sessions
+
+During `dev rm`, `dev` copies coding-agent sessions that ran in the worktree (or in any subdirectory inside it) into `<archive>/sessions/<cli>/` (mode `0700`) and writes resume commands to `sessions/index.txt`.
+
+| CLI | Source store | Archived files | Resume command in `index.txt` |
+| --- | --- | --- | --- |
+| Claude Code | `$CLAUDE_CONFIG_DIR/projects/<path>/` (default `~/.claude`, non-alphanumeric chars replaced by `-`) | `<id>.jsonl` and `<id>/` (subagent logs) | `claude --resume <id>` (with `cd <folder> &&` for subdirectories) |
+| Codex | `$CODEX_HOME/sessions/` and `archived_sessions/` (default `~/.codex`) | `rollout-*.jsonl` whose first line names the worktree | `codex resume <id>` |
+| Grok | `$GROK_HOME/sessions/<URL-encoded path>/` (default `~/.grok`) | Session folders (including subagents inside) | `grok --resume <id>` (with `cd <folder> &&` for subdirectories) |
+| Antigravity (`agy`) | `~/.gemini/antigravity-cli/` (matched via `conversation_summaries.db`) | `conversations/<id>.db`, `annotations/<id>.pbtxt`, `brain/<id>/` | `agy --conversation <id>` |
+| OpenCode | `$XDG_DATA_HOME/opencode/opencode.db` (default `~/.local/share`) | `<id>.json` from `opencode export --pure <id>` | `opencode -s <id>` |
+
+- `sessions/index.txt` lists top-level sessions oldest first and is also printed by `dev rm`; subagent sessions are copied but not listed.
+- Because the worktree path depends only on `<repo>` and `<branch>`, `dev <branch>` recreates the worktree at the same path so the resume commands work there.
+- Each CLI resumes from its own store, which `dev rm` leaves untouched; the archive preserves sessions the CLI later deletes.
+- To restore a deleted session from the archive, copy Claude Code, Codex, or Grok files back into their store, or run `opencode import opencode/<id>.json` for OpenCode; an Antigravity conversation copied back also requires its row in `conversation_summaries.db`, which the archive does not store.
+- `dev rm` reads SQLite store databases from temporary copies under `$XDG_DATA_HOME/dev-cli/` (so SQLite never writes beside a store database), copies `.db` files as they are (with `-wal` when present), and runs `opencode export --pure` against that copy.
+- All OpenCode exports together have a 5-minute budget (capped at 2 minutes per export); if an export times out or `opencode` is not installed, the remaining exports are skipped with a warning.
+- Archiving runs into `.dev/sessions/` before anything else changes; if `dev rm` is interrupted midway, the partial `sessions/` stays and the next `dev rm` completes it.
+- Restoring `.dev/` from an archive brings `sessions/` along, so subsequent `dev rm` runs keep those entries listed in `index.txt`.
+- If a worktree has no `.dev/` directory, its sessions go into the newest existing archive for `<name>`, or into `<YYYYmmdd-HHMMSS>-sessions` when none exists.
+- Cursor sessions are not copied; T3 Code runs Codex and Claude Code, whose sessions are copied.
+
+## The browser page
+
+When a dev session is open, `dev` serves a web page showing every named repository's worktrees, their live agents, and each worktree's shared files in `.dev/share/`.
+
+- `<base>/` is the overview: the sidebar, blocked agents, and the latest file from up to 12 open worktrees.
+- `<base>/<repo>/` opens the main checkout's shared files, and `<base>/<repo>/<name>/` opens another worktree's files; appending `#<file>` opens that file directly.
+- A link printed by `dev share` opens its worktree without the sidebar; the corner button toggles the sidebar for that browser window until it closes.
+- Each browser tab keeps its own route and sidebar state across reloads, and its window title starts with the worktree name; on narrow screens (phones), the sidebar is a full screen of its own.
+- Only the main checkout and worktrees managed by `dev` are listed (not manual git worktrees); when two checkouts share a slugged address (such as `my.app` and `my-app`), the open session's folder takes that address.
+- Closed worktrees remain viewable while their folder exists, but uploads and the browser terminal are off; the sidebar folds closed worktrees under a count per repository and folds repositories with nothing open under a count at the bottom.
+- The search box at the top of the sidebar (focused with `/`) matches repositories and worktrees, closed ones included; Enter opens the first match.
+- Each agent shows its logo and session description: the task from its terminal title, else the session title recorded by Claude Code or Codex (when the process identifies its session), else the agent's kind name (numbered when several of the same kind run in one worktree).
+- `idle`, `working`, and `blocked` states appear for agents `dev` started in `herdr-core`; other agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`) are detected from the tmux session's pane processes without a state word.
+- On slow links, image thumbnails lazy-load as cards enter view, two at a time, skipping images over 3 MB, and each image is cached immutably; unchanged `/state` polls return HTTP 304 (a few hundred bytes) and pause while the tab is hidden.
+- If `dev` stops answering, the page displays an offline banner and resumes automatically once `dev` responds again.
+
+## Sharing files between the browser and a worktree
+
+Paste, drop, or attach files on a worktree's page to place them in `.dev/share/`, or run `dev share` inside a worktree to publish a file to the page.
+
+```bash
+dev share
+dev share report.png -m "failing test output"
+dev share --from claude --session abc123 report.png
+dev share --curl
+```
+
+From another machine's terminal, use the command printed by `dev share --curl` (replacing `FILE`, and optionally appending `&note=<note>`):
+
+```sh
+curl --data-binary @FILE \
+  'http://<address>:8765/<repo>/<name>/upload?name=FILE'
+```
+
+Sending files to a worktree:
+
+- Files uploaded from the page or `curl` are saved in `.dev/share/` as `YYYYmmdd-HHMMSS-<name>` (sanitized to `[A-Za-z0-9._-]`, no leading `.`, up to 1 GiB) with a JSON line appended to `.dev/share/log.jsonl` recording `name`, `file`, `size`, `time`, `from`, and `note` (up to 4000 characters on HTTP upload).
+- Each upload notifies attached tmux clients on that session: `dev share: you sent .dev/share/<file>`.
+- Text pasted or dropped on the page (including a selection dragged from the page itself) becomes a snippet file: tab-separated lines as `.tsv`, valid JSON as `.json`, anything else as `.md`; click a snippet in the tray to edit its text or filename (whose extension sets the type), or click `Text snippet` to start an empty one.
+- Failed or interrupted uploads remain in the tray to retry and are stored only once even if the file arrived and only the response was lost.
+- Symlinks in `.dev/share/` and a symlinked `.dev/share` or `log.jsonl` are neither served nor written through.
+- Uploads create `.dev/share/` when missing, but never `.dev/` itself except in a main checkout; uploading to a worktree whose `.dev/` is gone (such as during `dev rm`) returns HTTP 409.
+- `.dev/share/` is listed in `.dev/.gitignore` and archived with `.dev/` on `dev rm`, so recreating the worktree restores it.
+
+Sending files from a worktree (`dev share`):
+
+- `dev share <file> [-m <note>]` copies `<file>` into `.dev/share/`, appends to `.dev/share/log.jsonl`, and prints `<base>/<repo>[/<name>]/#<file>`.
+- `dev share` without a file prints the worktree's page link.
+- `dev` detects the sender by walking parent processes for `claude`, `codex`, `agy`, `cursor`, `opencode`, or `grok`, records its session ID (`CLAUDE_CODE_SESSION_ID`, or a `CODEX_`/`CURSOR_`/`OPENCODE_` `*_SESSION_ID`, `*_THREAD_ID`, or `*_CONVERSATION_ID` variable, else its PID) and tmux `window.pane`, and uses `me` when run from your shell; `--from` and `--session` override sender and session ID.
+- On the page, an agent sender shows its session title, or else its kind name (with a letter such as `session A` when multiple unnamed sessions of that kind have shared files).
+
+Previews, copying, and sandboxing:
+
+- The page previews images, video, audio, CSV and TSV tables, Markdown (with fenced Mermaid diagrams), code and text (under 5 MB), HTML, and PDFs.
+- One-click buttons copy the `.dev/share/<file>` path, text (under 5 MB), or an image; copying an image requires HTTPS (or localhost), while plain HTTP copies text only and says so if the browser refuses.
+- Files from one sender shared within three minutes on the same calendar day are grouped into a set; multiple files with the same original name link to every copy, and older copies show a banner linking to the newest.
+- Markdown renders with `marked`, `DOMPurify`, and `highlight.js` from cdnjs (all with `integrity` hashes); Mermaid blocks lazy-load Mermaid from cdnjs (with its `integrity` hash) in sandbox mode, while the `Source` view keeps the original Markdown and stays readable without CDN access.
+- External image URLs in Markdown render as plain links so opening a file makes no request to external sites.
+- HTML files render in a sandboxed iframe (`Source` toggle available) with an opaque origin, no cookies, no access to the dev page, no browser storage, no local relative file reads, no form submission, and no network fetches except scripts, styles, and fonts from jsdelivr, cdnjs, unpkg, and Google Fonts. Because a sandboxed HTML page can still navigate itself to another site carrying its content, do not put untrusted web scripts in an HTML file alongside private data.
+
+## The browser terminal
+
+Every open worktree has a Terminal view at `<base>/<repo>[/<name>]/#/terminal` (or `#/terminal/<window>.<pane>`), which connects to a tmux client on that worktree's session over WebSocket.
+
+- What you type in the browser terminal runs as your user in that worktree's session.
+- Clicking an agent in the sidebar or header opens its tmux window and pane in the terminal.
+- Each browser terminal creates its own tmux session (`web-…`) sharing the worktree session's windows, so changing windows in the browser does not change the window in your local terminal; it ends when the page closes or the worktree's session ends.
+- While a non-browser terminal is viewing the same window, the window keeps that terminal's size; the `Fit` button takes the window size for the browser (and toggles it back).
+- Pasting text types it into the terminal; pasting or dropping a file uploads it to `.dev/share/` and types its path into the terminal.
+- Text copied by tmux goes directly to your clipboard over HTTPS (or localhost); over plain HTTP, a copy button appears in the header so a click copies it.
+- Touch devices (phones) show a row of keys (`esc`, `tab`, shift-tab, `ctrl`, and arrow keys) and support touch scrolling.
+- The terminal loads xterm.js and its Unicode 11 addon from jsdelivr (with `integrity` hashes); any reverse proxy in front of `dev` must forward WebSocket upgrades.
+- Set `"terminal": false` in `$XDG_CONFIG_HOME/dev-cli/share.json` to disable the browser terminal.
+
+## Share server, access, and `share.json`
+
+One background HTTP server per machine serves all worktrees. `dev` starts it detached outside tmux whenever a session opens (or `dev share` runs while a session is open) and no server is running, and the server exits a few seconds after the last dev session closes.
+
+The server listens on `0.0.0.0` (every IPv4 interface), on port `8765` unless `share.json` names another. Anyone who can reach that port, and has the password if you [set one](#a-password-for-the-pages-dev-login), can:
+
+- list your named repositories, their worktrees, and live agents;
+- read all files in each worktree's `.dev/share/`;
+- upload files to open sessions as you;
+- open a terminal on any open session and run commands as you (unless `"terminal": false` is set in `share.json`).
+
+Server behavior and URL resolution:
+
+- The server holds a file lock on `$XDG_DATA_HOME/dev-cli/share/server.json` (recording its PID and port), so a file left after a crash or reboot does not block the next server; its log is `server.log` beside it.
+- If the server cannot start (for example, because its port is in use), `dev` reports the error and still opens the tmux session.
+- `<base>` is `url` from `share.json` when set; otherwise `http://<address>:<port>`, where `<address>` is the third field of `SSH_CONNECTION` or else the machine's hostname.
+- Inside tmux, `SSH_CONNECTION` is read from the current pane's session environment (which each attach updates, and clears on a local attach) rather than the shell's initial environment.
+- An IPv6 address in `SSH_CONNECTION` falls back to the hostname because the listener is IPv4-only; set `url` in `share.json` to override.
+- To block DNS rebinding, the server answers only requests whose `Host` (and every `X-Forwarded-Host`, if sent) is an IP address, a single-label name, a name ending in `.local`, `.localhost`, `.internal`, `.lan`, `.home.arpa`, or `.ts.net`, the machine's hostname, the hostname of `url`, or a name listed in `hosts` in `share.json`; other hostnames get HTTP 421.
+- Uploads and WebSocket connections are accepted only from the page itself or non-browser tools such as `curl`, never from another web page, and the page sends `frame-ancestors 'none'` so no other page can frame it.
+
+Configuration in `$XDG_CONFIG_HOME/dev-cli/share.json` (default `~/.config/dev-cli/share.json`):
+
+```json
+{
+  "url": "https://dev.example.com",
+  "port": 8765,
+  "hosts": ["dev.internal.example"],
+  "terminal": true
+}
+```
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `url` | string | unset | Base `http://` or `https://` URL printed by `dev share` and `dev ls -l`, and allowed in `Host` and `Origin` checks |
+| `port` | integer (`1`–`65535`) | `8765` | TCP port the share server binds on `0.0.0.0` |
+| `hosts` | array of strings | `[]` | Additional hostnames accepted in `Host` and `X-Forwarded-Host` headers |
+| `terminal` | boolean | `true` | Set to `false` to disable the browser terminal (`#/terminal` and its WebSocket endpoint return HTTP 403); unreadable or invalid `share.json` also disables the terminal |
+
+## A password for the pages (`dev login`)
+
+The pages open without a password until you set one. `dev login` asks for it twice:
+
+```bash
+dev login
+```
+
+A setup program gives it on standard input instead:
+
+```bash
+printf %s "$PASSWORD" | dev login
+```
+
+- It then prints `password set`, or `that is the password already` when it is the same as before, which changes nothing and signs nobody out.
+- A password has at least 8 characters. `dev` keeps only a salted hash of it, in `$XDG_CONFIG_HOME/dev-cli/password`, readable by you alone.
+- Every address then answers with the sign-in page, which goes on to the page or file asked for, whether or not there is something at that address.
+- A browser stays signed in for a year, at the address it signed in at: the machine's IP address, its name and a proxy's URL each ask once. A link followed from another site arrives signed in.
+- Another password signs every browser out and ends the terminals open in them.
+- `dev share --curl` prints a command with a key in it that can upload files and do nothing else. Another password makes that key useless too.
+- `dev login --off` removes the password, and the pages open without one again.
+- If the file with the hash cannot be read, nobody gets in until `dev login` sets the password again.
+- Over plain HTTP the password crosses the network as it is typed, so use a network that encrypts, such as Tailscale, or [HTTPS](#putting-the-page-behind-https-caddy-and-nginx).
+
+## Putting the page behind HTTPS (Caddy and nginx)
+
+To use HTTPS (needed for one-click image copying and automatic terminal clipboard copy), place a reverse proxy in front of the share server and set `url` in `~/.config/dev-cli/share.json`:
+
+```json
+{
+  "url": "https://dev.example.com"
+}
+```
+
+Caddy (`Caddyfile`, which forwards `Host` and WebSockets automatically):
+
+```caddyfile
+dev.example.com {
+    reverse_proxy 127.0.0.1:8765
+}
+```
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name dev.example.com;
+    client_max_body_size 1g;
+
+    ssl_certificate /path/to/fullchain.pem;
+    ssl_certificate_key /path/to/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+```
+
+- `dev` accepts requests from the page at `url` whether the proxy forwards the original `Host` header (as Caddy does) or replaces `Host` with `dev`'s address (as nginx does without `proxy_set_header Host $host`).
+- Prefer forwarding `Host` (or adding `X-Forwarded-Host`, which `dev` also checks); a proxy that sends neither must itself answer only for its own hostname.
+- The reverse proxy must forward WebSocket upgrades if the browser terminal is enabled.
+- Direct access at `http://<address>:<port>` continues to work alongside the proxy.
+
+## Shell integration, completion, and the `dev-share` skill
+
+Add `~/.local/bin` to `PATH` and source `dev-shell.bash` afterwards in `~/.bashrc`:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+. "${XDG_DATA_HOME:-$HOME/.local/share}/dev-cli/dev-shell.bash"
+```
+
+- `dev-shell.bash` wraps `claude`, `codex`, and `agy` as shell functions so that interactive runs inside a dev tmux session launch in `dev`'s `herdr-core` terminals (reporting `idle`, `working`, and `blocked` status and surviving closed panes); headless invocations (such as `-p`, `--print`, `--help`, `--version`, `codex exec`, `mcp`), non-terminal runs, runs outside a dev session, and runs without `herdr-core` execute the real binary directly.
+- Before each prompt, `dev-shell.bash` sets `DEV_PROMPT_TAG` (`dev:` inside a dev worktree, empty elsewhere) and `DEV_PROMPT_PWD` (the path inside `worktrees/` shortened to `<repo>/<name>/...`, or `~` for `$HOME` elsewhere) for `PS1`, preserving `$?`.
+- `dev-install` installs bash completion to `$XDG_DATA_HOME/bash-completion/completions/dev`, where `bash-completion` loads it automatically; without `bash-completion`, source it in `~/.bashrc`:
+
+```bash
+. "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/dev"
+```
+
+- Completion covers subcommands and local branches after `dev` (adding remote-only branches when no local candidate matches), refs after `--from` and `dev init`, managed worktrees after `dev rm`, branches with open sessions after `dev close`, open session names outside a repository, flags after `-`, and filenames after `dev share`.
+- `dev-install` installs the `dev-share` skill (`src/install/dev-share.SKILL.md`) to `~/.agents/skills/dev-share/SKILL.md` and `~/.claude/commands/dev-share.md`, instructing agents to read `.dev/share/log.jsonl` when you send a file and run `dev share <file> -m <note>` when sharing a file with you.
+
+## Installing, updating, pinning, and rolling back
+
+`dev` installs for a single user on Linux or macOS from GitHub Releases of `renzbagaporo-labs/dev-cli` using the standalone Python script `dev-install`.
 
 ```bash
 curl -fsSL \
@@ -14,438 +485,101 @@ curl -fsSL \
   | python3 -
 ```
 
-It leaves `~/.bashrc` to you: `~/.local/bin` has to be on `PATH`, and after
-that line comes
+Updating, pinning, and rolling back:
 
 ```bash
-. "${XDG_DATA_HOME:-$HOME/.local/share}/dev-cli/dev-shell.bash"
+dev update
+~/.local/share/dev-cli/releases/<tag>/dev-install --tag <tag>
+~/.local/share/dev-cli/releases/<tag>/dev-install
 ```
 
-which has `claude`, `codex` and `agy` run in dev's own terminals inside a dev
-session, and sets `DEV_PROMPT_TAG` and `DEV_PROMPT_PWD` before each prompt, the
-working directory with a worktree's shortened to `dev:` and `<repo>/<name>`,
-for a `PS1` to use.
+- `dev update` installs the latest release and reports which release it replaced, or reports that the latest release is already installed; `dev` never checks for updates on its own.
+- `dev-install --tag <tag>` installs that release (older or newer) and pins it in `$XDG_CONFIG_HOME/dev-cli/pin.json`, causing `dev update` to refuse.
+- Running `dev-install` without `--tag` clears `pin.json`, keeps the currently installed release (repairing any missing or modified files), and installs the latest release only when none is installed.
+- To roll back a broken release, run `dev-install --tag <previous-tag>` from the previous release's folder still kept in `releases/`.
+- `dev --version` prints the installed release tag (or `no release: run from a checkout` when run from a source checkout).
 
-- `dev update` installs the latest release and says which one it replaced, or
-  that dev is current. dev updates only when you run it, and never mentions a
-  new release by itself.
-- `dev-install --tag <tag>` installs that release, older or newer, and pins it
-  in `~/.config/dev-cli/pin.json`; `dev update` then refuses. `dev-install`
-  without a tag clears the pin and leaves the installed release as it is, and
-  only installs the latest when none is. The installed release's is
-  `~/.local/share/dev-cli/releases/<tag>/dev-install`.
-- A release is one folder, `~/.local/share/dev-cli/releases/<tag>/`: `dev`, the
-  share page and the rest of `src/`, and the herdr-core `herdr-core.json` pins,
-  downloaded from its own site. Both downloads are checked against their
-  SHA-256 before anything is unpacked. The folder is prepared beside the others
-  and named once it is complete, and then `~/.local/bin/dev`, a link to its
-  `dev`, is switched in one step, so an install that fails or is killed leaves
-  the dev there was; run it again to finish. Two at once take turns. A release
-  with a file missing or changed since is downloaded again and put right.
-- On a platform herdr-core has no build for, `dev-install` says so and installs
-  `dev` without it: agents then run in their panes and end with them, unless
-  there is a `herdr-core` on `PATH`.
-- Every run also writes, as copies and only when they differ, the bash
-  completion, `~/.local/share/dev-cli/dev-shell.bash`, and the `dev-share`
-  skill in `~/.agents/skills/dev-share/SKILL.md` and
-  `~/.claude/commands/dev-share.md`, each as the installed release has it. It
-  touches no other file of yours. When one cannot be written, the rest is done
-  all the same, and `dev-install` names it and exits 1.
-- An update removes the older releases, but not the one it replaced, nor any
-  that a process still runs from.
-- When a new release turns out broken, `dev-install --tag <tag>` run from the
-  one before it, still in `releases/`, goes back.
-- A `~/.local/bin/dev` that `dev-install` did not put there is left, and the
-  install refused.
+How releases are laid out and verified:
 
-Nothing has to be restarted after an update:
+- Each release lives in `$XDG_DATA_HOME/dev-cli/releases/<tag>/` containing `dev`, `dev-install`, `src/` contents, `herdr-core.json`, `LICENSE`, `version`, and the `herdr-core` binary pinned by `herdr-core.json` (downloaded from its own release host).
+- Both `dev-cli.tar.gz` and `herdr-core` are verified against their SHA-256 checksums before unpacking.
+- The release directory is prepared beside existing releases and renamed once complete, and `~/.local/bin/dev` is switched to it in one atomic replace, so an interrupted install leaves the previous `dev` working; run it again to finish.
+- Concurrent `dev-install` runs take turns via a lock file; a release with missing or changed files is downloaded again and repaired in place.
+- On platforms without a prebuilt `herdr-core` binary (prebuilt targets are `linux-x86_64`, `linux-aarch64`, and `macos-aarch64`), `dev-install` prints a note and installs `dev` without it; agents then run in their panes and end with them unless `herdr-core` is on `PATH`.
+- Every `dev-install` run updates bash completion, `dev-shell.bash`, and the two `dev-share` skill files as plain copies when their contents differ, touching no other user files; if any copy fails, the rest still run and `dev-install` names the failed path and exits 1.
+- Switching releases removes older release folders, keeping the new release, the release it replaced, and any release still referenced by a running process.
+- If `~/.local/bin/dev` already exists and is not a symlink into the current `$XDG_DATA_HOME/dev-cli/releases/`, `dev-install` leaves it untouched and refuses.
 
-- The share server sees within a few seconds that the link names another
-  release and turns itself into that one's, once no request or upload is open.
-  An upload or a download holds that up for as long as it takes, a connection
-  that is open but silent until it is dropped after two minutes. It keeps its
-  process, port and lock, and connections made at that moment wait, so an open
-  page notices nothing until it is reloaded. When the new release cannot start,
-  the server says so in its log, serves on as it is and tries again every minute.
-- herdr-core's server and the agents in it go on. `dev` talks to it with the new
-  release's herdr-core, and the server itself is the new one after the last dev
-  session closes and another opens.
-- A `dev` run from a checkout, and the share server it starts, stay on the
-  checkout.
+Behavior of running services across updates:
 
-`scripts/build_release.py <tag> <outdir>` writes the files of a release from the
-checkout as it is, `dev-cli.tar.gz`, `dev-install` and `SHA256SUMS`, and
-publishes nothing. The same files give the same bytes.
+- Within a few seconds of `~/.local/bin/dev` changing, the share server hands over in place to the new release once no HTTP request or upload is active (keeping its process, port, and lock while new connections wait); silent connections time out after two minutes, and open browser terminals close and reconnect automatically to the new server.
+- If the new release's share server fails its startup check, the current server logs the error to `server.log`, continues serving, and retries every minute.
+- The `herdr-core` server and its running agents continue uninterrupted; `dev` talks to it with the new release's `herdr-core` binary, and the server itself starts from the new release after the last dev session closes and another opens.
+- `dev` and a share server started from a source checkout stay on that checkout.
+
+Building release files locally without publishing:
 
 ```bash
-scripts/build_release.py v1.0.0 .dev/tmp/release
+scripts/build_release.py v1.0.0 /tmp/dev-release
 ```
 
-## The commands
+- `scripts/build_release.py <tag> <outdir>` writes `dev-cli.tar.gz`, `dev-install`, and `SHA256SUMS` from the checkout as it stands, with deterministic bytes for identical inputs.
 
-- `dev close [<branch>]` ends the worktree's tmux session and keeps the
-  worktree and its `.dev/`; `dev <branch>` opens the session again. Without a
-  branch it closes the session dev runs in, or, outside any dev session, picks
-  one. Refused while something runs there, unless `-f`.
-- Outside a repository dev knows the sessions it made that are open:
-  `dev` picks one, `dev ls` lists them with the folder each started in and
-  what runs there, `dev <repo>` or `dev <repo>/<name>` switches to one,
-  `dev close <repo>/<name>` ends one, and `dev rm <repo>/<name>`, or `dev rm`
-  with the picker, removes the worktree behind one, through that worktree's
-  own repository and with every refusal `dev rm` has there. Making a worktree
-  and `dev name` need a repository.
-- `-a` reaches every repository dev has named, read from
-  `~/.local/share/dev-cli/names/`, wherever it runs: `dev ls -a` (or `-la`)
-  lists all their worktrees in the usual table, this repository's first, and
-  `dev -a` picks among them, closed sessions included. Open sessions of a
-  repository not yet named are listed as `not registered`; a named checkout
-  that is gone is skipped with a note. Outside a repository `dev <repo>/<name>`
-  falls back to those worktrees when no open session matches, so it reopens a
-  closed one, `<name>` being the branch as a C identifier.
-- Bash completes every argument: subcommands and local branches after `dev`,
-  with branches that exist only on a remote once nothing local matches, refs
-  after `--from`, worktrees dev made after `rm`, branches with an open session
-  after `close`, open session names outside a repository, flags after a dash.
-  `dev-install` writes the completion file to
-  `~/.local/share/bash-completion/completions/dev`, where bash-completion loads
-  it; without bash-completion `.bashrc` has to source it.
-- Anything else, a new worktree, `dev name`, `dev share` and `dev init <ref>`
-  among it, needs a repository: its main checkout or any of its worktrees. A
-  `.dev/` that is a git repository of its own is none: `dev` says to run it
-  one folder up.
-- A new worktree goes to `~/.local/share/dev-cli/worktrees/<repo>/<name>`,
-  beside the archive, and outside the main checkout, so nothing that
-  walks the main checkout reaches it. `<name>` is the branch as a C
-  identifier: every character outside `[A-Za-z0-9_]` becomes `_`, and a
-  leading digit gets a `_` in front, so `feat/my-fix` is `feat_my_fix`. The
-  branch keeps its own name.
-- `<repo>` is `git config dev.name` in the repository, which its worktrees
-  share. The first `dev` there sets it to the main checkout's folder name, so
-  moving or renaming the main checkout keeps the same worktree and archive
-  folders and session names. Which checkout holds a name is recorded in
-  `~/.local/share/dev-cli/names/<repo>`, so a second main checkout with the
-  same folder name gets that name `@` as much of its path as tells the two
-  apart, nearest folder first and joined by `+`: `hello@work` for
-  `~/Dev/work/hello` when `hello` is held, `hello@work+Dev` when that is too.
-  It says so once; worktrees, archive, hook and sessions follow the name,
-  `worktrees/hello@work/<name>` and `hello@work/<name>`. `dev name <name>`
-  picks a different name, and fixes a name another checkout holds or a folder
-  name that is none; it renames the main session, moves the archive and the
-  hook to the new name, and is refused while the
-  checkout has worktrees dev made, whose folders and sessions carry the current
-  name, or when another checkout that still exists holds the name.
-- A worktree's `.git` names its repository by full path, so moving the main
-  checkout disconnects the worktrees. `dev` run in the main checkout first
-  runs `git worktree repair`, which reconnects them; from a disconnected
-  worktree `dev` says to do that. In a copy of a main checkout, whose
-  worktrees still name the original, nothing is repaired: `dev <branch>` and
-  `dev rm` there refuse them, and `dev name` gives the copy a name of its own
-  and leaves the original its worktrees, archive and hook.
-- In tmux, the session `dev` runs in is its pane's, and only the clients on
-  that session move with `dev <branch>`; from a session no client is on, an
-  agent's say, `dev` prints the `tmux attach` command rather than move yours.
-  `dev rm` and `dev close` move every client on the session they end to the main
-  checkout's first. A branch's name reaches tmux messages as text.
-- Finding a worktree again, and `dev ls` and `dev rm`, go through git's own
-  list of the repository's worktrees, so a worktree made elsewhere by an
-  earlier `dev` is still listed, and found when its folder name is the
-  branch's C identifier.
-- The tmux session is `<key> <repo>/<name>`, and `<key> <repo>` for the main
-  checkout. The key is `d`
-  and the first of `0`–`9`, `a`–`z`, then `A`–`Z` that makes one no session's
-  name starts with: `d0`, `d1`, … `da`, … `dA`. So `tmux switch -t <key>`
-  reaches it, and the `d` keeps it clear of the digits tmux names an unnamed
-  session with. `dev ls` shows it.
-- A branch or tag that exists locally is checked out as it is; one known only
-  as a remote's branch is fetched first, as it may have moved since, then
-  checked out; when more than one remote has the branch, origin's is taken. One that only
-  another remote has, `upstream` in a fork, tracks that remote's and gets
-  `branch.<branch>.pushRemote origin`, so `git push` sends it to your fork. A name not
-  known locally is looked up on each remote with `git ls-remote`, which asks
-  for that one ref, and fetched alone when a remote has it. A name found
-  nowhere becomes a new branch, with no upstream, from its base, fetched first
-  when it is a remote's branch so it is current; nothing else is fetched.
-- The base is `--from <ref>`, read as git reads it where `dev` runs, so
-  `--from HEAD` in a worktree is that worktree's branch, else picked on a
-  terminal with fzf. The picker
-  lists the default on top, so Enter takes it, then each remote's default
-  branch (`<remote>/HEAD`), then the main checkout's branch unless it only
-  tracks one of those, then every branch and tag: typing searches them all,
-  and what is typed and matches none is taken as a ref, such as a commit. With
-  one base to offer, or no terminal, as for an agent or a script, the default
-  is taken without asking. The default is `git config dev.base`, which
-  `dev init <ref>` records, as `dev init origin/master` in a fork whose own
-  `master` stays where it was; else `origin/HEAD`; else the main checkout's
-  branch. `dev init` without a ref records `origin/HEAD`'s branch, else the
-  main checkout's, and prints the one recorded when there is one; outside a
-  repository it runs `git init -b main` first. The base is recorded with the
-  branch, as `git config branch.<branch>.devBase`, in full
-  (`refs/remotes/upstream/master`), and `dev ls` and `dev rm` measure the
-  branch against it.
-- When `origin/HEAD` is missing, as after
-  `git remote rename origin upstream` and `git remote add origin <fork>`, or
-  names a branch that is gone, origin is asked for its default branch, which
-  becomes `origin/HEAD`, as `git remote set-head origin -a` would set it.
-- At the start of a repository, with no remote named origin or one with
-  nothing pushed yet, a new branch starts from the main checkout's branch, or
-  its commit when detached. Right after `git init`, before any commit, it
-  starts with no commits (`git worktree add --orphan`), and its first commit
-  leaves the main checkout's branch as it was, still without one. Once origin's
-  HEAD names a branch origin has, as after the first push of that branch, the
-  next new branch sets `origin/HEAD` and starts from it. An origin whose HEAD
-  names none of its branches, as a bare repository made by hand with another
-  default branch can, is taken as one with nothing pushed, and `dev` says so.
-- A new worktree is locked, so `git worktree remove` refuses it. It runs
-  `~/.config/dev-cli/hooks/<repo>`, when that is executable, in the worktree with
-  the main checkout's path in `DEV_MAIN`, for files git does not carry (`.env`,
-  keys); then gets a `.dev/` folder, the one last archived for that branch
-  when there is one. `dev` also adds `.dev` to the repository's
-  `info/exclude`. Submodules are not fetched; run
-  `git submodule update --init --recursive` in the worktree when you need them.
-- `dev ls` has a row per worktree, the main checkout first: its session key,
-  worktree, branch, the age of its checked-out commit, and its state. The
-  state lists only what applies: `changed` (uncommitted changes), `+<ahead>
-  -<behind>` against the branch's upstream, else its base, when not level,
-  `merged` (all of it is in its base, which has moved past it, as far as the
-  last fetch knows), `no submodules` (some are not fetched),
-  `busy: <names>` (its session runs more than a shell at its prompt, which
-  `dev rm` would refuse; up to two process names, then `+N`), `missing`,
-  `broken`, and `not managed by dev`. A session of
-  the repository left without its worktree gets a row of its own marked `no worktree`. Colour, only on a terminal and
-  never with `NO_COLOR` set, marks the state words. `dev ls -l` adds two
-  columns, to find what to clean up: `SIZE`, the worktree's disk usage (the
-  main checkout's leaves out `.git`, whose objects every worktree shares), and
-  `.DEV`, how much of it is `.dev/`, which `dev rm` archives but for
-  `.dev/tmp/`. It reads every file, so plain `dev ls` leaves it out. Below
-  the table it adds each busy session with every process it runs: its
-  `window.pane`, that is its tab and pane as the status bar and `prefix q`
-  number them, and its full command line, which tells `idf.py monitor` from
-  another `python3`.
-- `dev rm` refuses a worktree with uncommitted changes, untracked files
-  counted whatever `status.showUntrackedFiles` says, with a worktree inside it,
-  as an agent makes one under `.dev/tmp/<task>/`, with commits no branch or
-  tag reaches, or no remote branch or tag in its submodules, or whose session
-  has a pane running more than a shell at its prompt: a command, a script or
-  a job in the background, naming each by `window.pane` and command line; in
-  the pane `dev rm` runs in, all but `dev` and what runs it. One `dev` at a time makes or removes a
-  worktree, picker, fetches, hook and archiving included: a second of the
-  same worktree says it waits, then checks again what it found, while `dev`
-  for other worktrees goes on. A hook may run `dev` for another worktree. Otherwise it
-  moves `.dev/` to
-  `~/.local/share/dev-cli/archive/<repo>/<name>/<YYYYmmdd-HHMMSS>/`, `-2`
-  after it for a second in the same second, without `tmp/` unless
-  `--keep-tmp`. A `.dev` that is a link is archived as what its folder holds,
-  which stays as it is, `tmp/` included, and only the link goes. Then it
-  removes the worktree and its session, and deletes the branch when its base,
-  fetched first when it is a remote's branch, contains it; a branch made
-  before dev recorded bases is measured against the default, and one whose
-  base is a commit, not a branch or tag, only when another branch, tag or
-  remote branch has its commits too. A name that is a worktree's folder
-  rather than its branch, `feat_x` for `feat/x`, reaches that worktree unless
-  it is a branch of its own. `-D` deletes it anyway. A branch with no commits yet
-  has nothing to delete. Run
-  from the session it removes, it moves the tmux client to the main
-  checkout's session first. For a branch whose worktree is gone but whose
-  session is left, `dev rm <branch>` ends the session, unless it is busy; and
-  `dev <branch>`, making the worktree again, replaces an idle one of those
-  rather than switch into shells whose folder is gone, and refuses while it is
-  busy, naming what it runs. Such a session is known by its name alone, so one
-  you made yourself and named like dev's, `d8 <repo>/<x>`, is listed as
-  `no worktree` too, and `dev rm <x>` ends it.
-- `dev rm` also copies the agent sessions run in the worktree, or in a folder
-  in it, into the archive's `sessions/<cli>/`:
-  - Claude Code's `<id>.jsonl` and `<id>/`, its subagents' logs, from
-    `~/.claude/projects/<path with every character but letters and digits made ->/`;
-  - Codex's rollout files in `~/.codex/sessions/` and
-    `~/.codex/archived_sessions/` whose first line names that folder;
-  - Grok's session folders, its subagents' sessions inside, from
-    `~/.grok/sessions/<URL-encoded path>/`;
-  - Antigravity's `conversations/<id>.db`, `annotations/<id>.pbtxt` and
-    `brain/<id>/` in `~/.gemini/antigravity-cli/`, for each conversation
-    `conversation_summaries.db` lists with that folder among its workspaces;
-  - OpenCode's sessions with that `directory` in
-    `~/.local/share/opencode/opencode.db`, each kept as the `<id>.json` of
-    `opencode export <id>`.
+## Reference tables
 
-  It lists them in `sessions/index.txt`, oldest first, with the command that
-  resumes each: `claude --resume <id>`, `codex resume <id>`,
-  `grok --resume <id>`, `agy --conversation <id>` or `opencode -s <id>`, and
-  prints that list. Claude Code and Grok look a session up by the folder they
-  run in, so a session from a folder in the worktree gets `cd <folder> &&`
-  first.
-  Subagents' sessions are copied but not listed. The worktree's path depends
-  only on the repository and the branch, so `dev <branch>` makes it again
-  where the sessions ran, and the command resumes the session there. Each CLI
-  resumes from its own store, which `dev rm` leaves as it is; the copy keeps a
-  session the CLI has since deleted. Copying a Claude Code, Codex or Grok
-  session back into its store, or `opencode import <file>` for OpenCode,
-  resumes it again; an Antigravity conversation copied back needs its row in
-  `conversation_summaries.db` too, which the archive does not hold. `dev rm`
-  reads the stores' databases from a copy in `~/.local/share/dev-cli/`, since
-  SQLite writes beside a database it opens, copies their files as they are, and
-  runs `opencode export --pure` against that copy. The exports get five minutes
-  together; after one times out, or with no `opencode`, the rest are skipped
-  with a warning. Archiving comes before anything else `dev rm` changes, and it
-  checks again for uncommitted changes and busy panes afterwards; stopped
-  midway, it leaves a partial `sessions/` the next `dev rm` completes. A `.dev/` restored from the
-  archive brings its `sessions/` along, so the next `dev rm` keeps listing
-  them. Cursor and T3 Code sessions are not copied; T3 Code runs Codex
-  and Claude Code, whose sessions are. The `.gitignore` `dev` writes in a new
-  `.dev/` lists `sessions/`, and `dev rm` and `dev <branch>` add it to an older
-  one. A worktree without a `.dev/` folder has its sessions put in the latest
-  archive of its name, or, with none, in an archive `<YYYYmmdd-HHMMSS>-sessions`.
-- The worktrees, the archive and the hooks live under the XDG base directories, in a
-  `dev-cli` folder of their own: `$XDG_DATA_HOME` (default `~/.local/share`)
-  and `$XDG_CONFIG_HOME` (default `~/.config`).
-- tmux sessions are not saved or restored: after a reboot `dev <branch>` makes
-  the session again, and `.dev/` is on disk.
+### Git config keys
 
-## In the browser
+All keys are stored in the repository's local git config (`--local`), which worktrees share.
 
-Over ssh or mosh nothing pastes an image or a file into Claude Code, Codex or
-Cursor. So `dev` serves a page: a sidebar with the worktrees of every named
-repository and the agents in them, and for each worktree the files passed both
-ways, kept in its `.dev/share/`.
+| Key | Set by | Meaning |
+| --- | --- | --- |
+| `dev.name` | First `dev` run or `dev name <name>` | Repository name `<repo>` used for worktree, archive, and hook folders and session names |
+| `dev.base` | `dev init [<ref>]` | Default base ref for new branches |
+| `branch.<branch>.devBase` | `dev <branch>` (when creating a new branch) | Full ref or commit ID the branch started from; used by `dev ls` and `dev rm` |
+| `branch.<branch>.pushRemote` | `dev <branch>` (remote branch only on non-`origin` remote) | Set to `origin` when checking out a branch from another remote such as `upstream` |
 
-- `<base>/` is the overview: the sidebar, the agents that are blocked and the
-  latest file of each open worktree. `<base>/<repo>/` is the main checkout's files
-  and `<base>/<repo>/<name>/` another worktree's, named as its session is;
-  `#<file>` after it opens that file.
-- A link `dev share` prints opens its worktree alone. The button in its
-  corner shows the sidebar, for that window until it closes. Which worktree and file a window
-  shows is in its address, so several stay apart, each through a reload, and the
-  window's title begins with the worktree. On a phone the sidebar is a screen of
-  its own.
-- It lists the main checkout and the worktrees `dev` made, not one you made with
-  git yourself, and each address is one folder's: where two have a name in
-  common, as `my.app` and `my-app` do, it is that of the open session.
-- A worktree goes by its branch, the main checkout with a house. One whose
-  session is closed can be viewed while its folder exists, but not sent to; the
-  sidebar folds these away under a count, by repository, and the repositories
-  with nothing open under one at its end. The search above it, which `/` goes
-  to, finds worktrees by repository and name, closed ones too; Enter opens the
-  first.
-- An agent shows as its logo and what its session is about: the task its
-  terminal title names, else the name Claude Code or Codex itself records for the
-  session, when that process says which session is its, else the agent's name,
-  numbered when there are several. Idle, working or blocked shows for an agent
-  `dev` started, which reports it; others `dev` finds among the processes of
-  the session's panes.
-- An open worktree has two views, Shared files and Terminal, `#/terminal` after
-  its address. The terminal is a tmux client on the worktree's session: what you
-  type there runs as you. Click an agent to go to its window. Each browser's
-  terminal is a tmux session of its own, `web-…`, on the same windows, so going
-  to another window there leaves your own terminal where it is, and it ends with
-  the page or the worktree's session. While your own terminal shows the same
-  window, the window keeps its size there; the Fit button takes it for the
-  browser's. Text you paste is typed; a pasted or dropped file, an image say, is
-  shared and its path typed. What tmux copies goes to your clipboard, over plain
-  HTTP after a click on the copy button that then appears. A phone gets a row of
-  the keys its keyboard lacks. `"terminal": false` in
-  `~/.config/dev-cli/share.json` turns the terminal off. It draws with xterm.js,
-  from jsdelivr; a reverse proxy has to pass WebSockets on.
-- The server answers only requests for an address, a name without a dot or
-  under `.local`, `.localhost`, `.internal`, `.lan`, `.home.arpa` or `.ts.net`,
-  the host's own name and that of `url`, so that no web site can pass itself
-  off as it; list any other name it goes by in `hosts` in
-  `~/.config/dev-cli/share.json`. It takes a file from its own page or from a
-  program such as curl, never from another web page, and no page can frame it.
+### Environment variables
 
-The share pages need no login, so keep the port on a network you trust.
+| Variable | Role | Default |
+| --- | --- | --- |
+| `XDG_DATA_HOME` | Base directory for `dev-cli/` data (`worktrees/`, `archive/`, `names/`, `releases/`, `share/`, `locks/`, `dev-shell.bash`), bash completion, and OpenCode's DB | `~/.local/share` |
+| `XDG_CONFIG_HOME` | Base directory for `dev-cli/` config (`share.json`, `password`, `pin.json`, `hooks/`) | `~/.config` |
+| `XDG_STATE_HOME` | Base directory for `dev-cli/hc/` (`herdr-core` socket and runtime directory) | `~/.local/state` |
+| `DEV_MAIN` | Passed to executable worktree hooks (`hooks/<repo>`) with the main checkout's path | set by `dev` |
+| `DEV_PROMPT_TAG` | Set before each bash prompt by `dev-shell.bash` (`dev:` in a dev worktree, empty elsewhere) | set by `dev-shell.bash` |
+| `DEV_PROMPT_PWD` | Set before each bash prompt by `dev-shell.bash` (shortened working directory for `PS1`) | set by `dev-shell.bash` |
+| `DEV_RELEASES_URL` | Overrides the base release URL used by `dev-install` and `dev update` | `https://github.com/renzbagaporo-labs/dev-cli/releases` |
+| `NO_COLOR` | Disables ANSI colour in `dev ls` when set to any non-empty value | unset |
+| `TERM` | Disables ANSI colour in `dev ls` when set to `dumb` | environment |
+| `SSH_CONNECTION` | Third field provides the default `<address>` for share URLs (read from tmux session env inside tmux) | environment |
+| `TMUX`, `TMUX_PANE` | Used to detect tmux, identify the current session, switch only its clients, skip `dev`'s own pane in busy checks, and record pane in `dev share` | set by tmux |
+| `CLAUDE_CODE_SESSION_ID` | Session ID recorded by `dev share` when run under Claude Code | environment |
+| `CODEX_*`, `CURSOR_*`, `OPENCODE_*` (`_SESSION_ID`, `_THREAD_ID`, `_CONVERSATION_ID`) | Session ID recorded by `dev share` when run under Codex, Cursor, or OpenCode | environment |
+| `CLAUDE_CONFIG_DIR` | Claude Code config directory read when archiving sessions and resolving browser titles | `~/.claude` |
+| `CODEX_HOME` | Codex home directory read when archiving sessions and resolving browser titles | `~/.codex` |
+| `GROK_HOME` | Grok home directory read when archiving sessions | `~/.grok` |
 
-- What you paste, drop or attach on the page lands in `.dev/share/` as
-  `YYYYmmdd-HHMMSS-<name>`, with a line in `.dev/share/log.jsonl` that has the
-  `<name>` alone too, and tmux
-  names it on the clients of that session: `dev share: you sent
-  .dev/share/<file>`. Text you paste or drop, a selection dragged from the
-  page included, becomes a snippet, a file to send like any other:
-  tab-separated lines as `.tsv`, JSON as `.json`, anything else as `.md`. Click it to edit its text or name, whose extension
-  sets the type; Text snippet starts an empty one. A file whose sending failed
-  or was cut off stays in the list to send again, and is kept once even when it
-  had arrived and only the answer was lost.
-- `dev share <file> [-m <note>]`, run by an agent, copies the file there too
-  and prints its link, the page with `#<file>`. The page previews images,
-  video, tables, Markdown (including fenced Mermaid diagrams), code and text,
-  HTML and PDFs, and copies a path, text or an image with one click. Files one
-  sender shared within three minutes of each other stand together, and of
-  several with one name each leads to the others, an older one to the newest.
-  An image that Markdown takes from another site shows as a link to it, so
-  that opening a file tells no other site.
-  HTML shows rendered, with its source a click away, and runs its scripts in
-  a sandbox: an origin of its own, with no cookie and no access to the page,
-  that loads only scripts, styles and fonts from jsdelivr, cdnjs, unpkg and
-  Google Fonts and fetches nothing. It can still navigate itself to another
-  site, taking what it holds along, so don't share one that runs scripts
-  copied from the web next to anything private. A page that keeps things in
-  the browser's storage, reads data from a file beside it or submits a form
-  does not work here. The sender is the agent `dev` runs under, `claude`, `codex`,
-  `agy`, `cursor`, `opencode` or `grok`, found among its parent processes,
-  with the agent's session id (`CLAUDE_CODE_SESSION_ID`, or a
-  `CODEX_…`/`CURSOR_…`/`OPENCODE_…_SESSION_ID`, `_THREAD_ID` or
-  `_CONVERSATION_ID`, else the agent's pid) and the tmux `window.pane`; the
-  page shows its session's name, else the agent's, with a letter when several
-  sessions of it without a name have shared files.
-  From your own shell it is you, `me` in the log. `--from` and `--session` say otherwise. `dev share`
-  alone prints the session's page link, and `dev ls -l` prints each open
-  session's under its name.
-- One server per machine serves the page. `dev` starts it, detached and outside
-  tmux, whenever it opens a session and none runs; it ends a few seconds after
-  the last dev session closes. It holds a lock on
-  `~/.local/share/dev-cli/share/server.json`, which names its pid and port,
-  so a file left by a crash or a reboot does not stop the next one; its log
-  is `server.log` beside it. One that cannot start, say on a port something
-  else holds, is reported and the session opens all the same. After
-  `dev update` it carries on as the new release, as [Install and
-  update](#install-and-update) says.
-- It listens on `0.0.0.0`, on `port` in `~/.config/dev-cli/share.json`, 8765
-  when unset. `<base>` is `url` there when set, else `http://<address>:<port>`, the address your
-  terminal reached the machine at: the third field of `SSH_CONNECTION`, else
-  the host name. In tmux it is the current pane's session's `SSH_CONNECTION`,
-  which each attach updates (none after a local attach), not the shell's,
-  which is what the pane started with. An IPv6 address falls back to the host
-  name, as the listener is IPv4 only; set `url` for one that works.
-- A symlink in `.dev/share/`, or that folder being one, is neither served nor
-  written through.
-  An upload makes `.dev/share/` but never
-  `.dev/` itself, save in a main checkout: one to a worktree that `dev rm` is
-  removing gets 409 rather than being taken and lost. The page's scripts and
-  styles from cdnjs carry `integrity` hashes.
-- From another machine's terminal, send a file with the curl command
-  `dev share --curl` prints for the session, `FILE` replaced by its path and
-  name; add `&note=<note>` for a note. It lands as yours, as an upload from
-  the page does:
+### Files and folders
 
-  ```sh
-  curl --data-binary @FILE \
-    'http://<address>:8765/<repo>/<name>/upload?name=FILE'
-  ```
-
-- On a slow link the page fetches an image only when its card comes into view,
-  two at a time, none over 3 MB, and each once; an unchanged poll is a few
-  hundred bytes. When `dev` does not answer, the page says it is offline and
-  goes on by itself once it does.
-- Copying an image to the clipboard needs HTTPS. Over plain HTTP the page
-  copies text only, and says so when the browser refuses that too.
-- For HTTPS, put a reverse proxy such as Caddy in front of the port and set
-  `url` to its `https://` address. `dev` accepts what the page
-  at `url` sends whether the proxy passes on the `Host` it was asked for, as
-  Caddy does, or puts `dev`'s address there, as nginx does unless told
-  `proxy_set_header Host $host`. Prefer the first: with the address in its place
-  `dev` cannot tell which name was asked for, unless the proxy adds
-  `X-Forwarded-Host`, which `dev` then checks. A proxy that does neither must
-  itself answer for its own name only. `http://<address>:<port>` goes on working
-  beside it.
-- The `.gitignore` `dev` writes in a new `.dev/` lists `share/` too, and
-  `dev rm` archives `.dev/share/` with the rest of `.dev/`, so a worktree made
-  again restores it.
-- `src/install/dev-share.SKILL.md` is the `dev-share` skill, which `dev-install`
-  writes to `~/.agents/skills/dev-share/` and as the Claude Code command
-  `~/.claude/commands/dev-share.md`. It has an agent read the end of
-  `.dev/share/log.jsonl` and open the file when you say you sent something,
-  and run `dev share <file> -m <note>` and give you the link when it has
-  something worth seeing in a browser.
-- The page loads `marked` and `DOMPurify` from cdnjs to render Markdown, and
-  `highlight.js` to colour code. Mermaid fences load Mermaid from cdnjs, with
-  its integrity hash, only when needed and render in its sandbox mode; the
-  Source view keeps the original Markdown. Without the libraries, the source
-  remains readable.
+| Path | Purpose |
+| --- | --- |
+| `~/.local/bin/dev` | Symlink to the installed release's `dev` entry point |
+| `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>/` | Worktrees created by `dev` |
+| `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<time>/` | Archived `.dev/` folders and `sessions/` from `dev rm` |
+| `$XDG_DATA_HOME/dev-cli/names/<repo>` | Main checkout path that holds the repository name `<repo>` |
+| `$XDG_DATA_HOME/dev-cli/releases/<tag>/` | Installed release files (including `dev`, `dev-install`, and `herdr-core`) |
+| `$XDG_DATA_HOME/dev-cli/share/server.json` | Share server lock file holding its PID and port |
+| `$XDG_DATA_HOME/dev-cli/share/server.log` | Share server log file |
+| `$XDG_DATA_HOME/dev-cli/locks/` | Exclusive lock files for `dev-install`, sessions, repositories, and worktrees |
+| `$XDG_DATA_HOME/dev-cli/dev-shell.bash` | Bash prompt variables and `herdr-core` agent wrappers |
+| `$XDG_DATA_HOME/bash-completion/completions/dev` | Bash tab completion script |
+| `$XDG_CONFIG_HOME/dev-cli/share.json` | Browser server settings (`url`, `port`, `hosts`, `terminal`) |
+| `$XDG_CONFIG_HOME/dev-cli/password` | Hash of the password `dev login` set |
+| `$XDG_CONFIG_HOME/dev-cli/pin.json` | Pinned release tag written by `dev-install --tag` |
+| `$XDG_CONFIG_HOME/dev-cli/hooks/<repo>` | Optional executable hook run in each new worktree |
+| `$XDG_STATE_HOME/dev-cli/hc/core.sock` | Unix socket of `dev`'s `herdr-core` server |
+| `~/.agents/skills/dev-share/SKILL.md` | `dev-share` skill installed by `dev-install` |
+| `~/.claude/commands/dev-share.md` | Claude Code command copy of the `dev-share` skill |
+| `<worktree>/.dev/` | Per-branch scratch folder (`notes/`, `resources/`, `outputs/`, `tmp/`, `.gitignore`) |
+| `<worktree>/.dev/share/` | Files shared with the browser and their `log.jsonl` |
+| `<worktree>/.dev/sessions/` | Archived agent transcripts and `index.txt` (preserved when `.dev/` is restored) |
