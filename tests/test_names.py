@@ -8,11 +8,13 @@ import re
 import sqlite3
 import sys
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from support import DEV, DevCase
 
 sys.path.insert(0, str(DEV.parent))
-from common.names import Titles, codex_on_screen, kind_in, serves, shown_names, title_slug  # noqa: E402
+from common.names import Titles, codex_loaded, codex_on_screen, kind_in, lock_device, serves, shown_names, title_slug  # noqa: E402
 
 CODEX_ID, AGY_ID = "01a2adb5-f9ca-76f3-aa2f-b7d8be237895", "8c0f1d6e-0000-4000-8000-000000000001"
 
@@ -223,7 +225,8 @@ class NameTests(DevCase):
         self.wait_for(lambda: len(self.hc_live()) == 1, "it to end")
 
     def test_a_codex_title_is_a_whole_field_that_is_a_name_and_not_the_project(self):
-        names = {"# fix", "# fix | it", "\U0001f680 launch it", "Fix | the login", "Fix", "homelab", "master", "Fix CI", "power-board: fix it", "A long one that Codex cuts short somewhere"}
+        names = {"# fix", "# fix | it", "\U0001f680 launch it", "Fix | the login", "Fix", "homelab", "master", "Fix CI", "power-board: fix it", "A long one that Codex cuts short somewhere",
+                 "A long one that is cut short...", "A long one that is cut short by Codex"}
         for title, places, found in (
                 ("Fix CI | homelab", ("homelab",), "Fix CI"), ("homelab | Fix CI", ("homelab",), "Fix CI"),
                 ("# fix | b", ("b",), "# fix"), ("\u280b # fix | b", ("b",), "# fix"), ("# fix | it | b", ("b",), "# fix | it"),
@@ -234,8 +237,29 @@ class NameTests(DevCase):
                 ("Fix CI | master | homelab", ("homelab",), ""), ("Fix CI now | homelab", ("homelab",), ""), ("x | y", (), ""),
                 ("[ ! ] Action Required | gpt | power-board: fix it | b", ("b",), "power-board: fix it"),
                 ("A long one that Codex cuts... | b", ("b",), "A long one that Codex cuts\u2026"),
+                ("A long one that is cut short... | b", ("b",), "A long one that is cut short\u2026"),
                 ("Fix CI | a-very-long-folder-name-cut-...", ("a-very-long-folder-name-cut-short",), "Fix CI")):
             self.assertEqual(found, codex_on_screen(title, names, places), title)
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc")
+    def test_a_codex_has_loaded_what_it_has_locked_itself(self):
+        folder = self.root / "codex/thread-writer-locks"
+        folder.mkdir(parents=True)
+        at = {}
+        for name in ("ours", "both", "anothers", "elsewhere"):
+            (folder / f"{name}.lock").write_text("")
+            at[name] = f"{lock_device(folder)}:{(folder / f'{name}.lock').stat().st_ino}"
+        self.assertRegex(at["ours"], "^[0-9a-f]{2,}:[0-9a-f]{2,}:[0-9]+$")
+        with (folder / "ours.lock").open() as file:  # As the system has it.
+            fcntl.flock(file, fcntl.LOCK_EX)
+            self.assertIn(f"{at['ours']} ", Path("/proc/locks").read_text())
+        locks = "".join(f"{n}: FLOCK  ADVISORY  {way} {pid} {where} 0 EOF\n" for n, (way, pid, where) in enumerate((
+            ("WRITE", 7, at["ours"]), ("READ", 7, at["both"]), ("READ", 8, at["both"]), ("WRITE", 8, at["anothers"]),
+            ("WRITE", 7, "ff:ff:" + at["elsewhere"].rpartition(":")[2]))))
+        read = Path.read_text
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(folder.parent)}), mock.patch.object(
+                Path, "read_text", lambda path, *more, **given: locks if str(path) == "/proc/locks" else read(path, *more, **given)):
+            self.assertEqual(({"ours", "both"}, {"anothers"}), codex_loaded(7)[1:])
 
     def test_a_claude_title_is_found_however_far_back_and_read_on_from_there(self):
         titles, big = Titles(), {"type": "user", "message": "x" * 700000}

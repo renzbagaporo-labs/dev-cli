@@ -103,8 +103,9 @@ def codex_on_screen(title, names, places):
             if None in (run := fields[at:at + size]):
                 continue
             for text in (" | ".join(run), bare(" | ".join(run))):
-                if text in names or any(same(text, name) for name in names):
-                    found.add(text if text in names else text[:-3].rstrip() + "\N{HORIZONTAL ELLIPSIS}")
+                fit = {name for name in names if same(text, name)}
+                if fit:  # One that is a name as it stands may still be another, cut short.
+                    found.add(text if fit == {text} else text[:-3].rstrip() + "\N{HORIZONTAL ELLIPSIS}")
                     fields[at:at + size] = [None] * size
                     break
     return found.pop() if len(found) == 1 else ""
@@ -129,6 +130,22 @@ def opened(pid, pattern):
     return found
 
 
+def lock_device(folder):
+    """The device of the file system the folder is on, as /proc/locks has it, "00:2f" say; "" where nothing tells. On Btrfs
+    stat gives another."""
+    with contextlib.suppress(OSError):
+        at = os.open(folder, os.O_RDONLY)
+        try:
+            mount = re.search(r"^mnt_id:\s*(\d+)", Path(f"/proc/self/fdinfo/{at}").read_text(), re.M)[1]
+        finally:
+            os.close(at)
+        for line in Path("/proc/self/mountinfo").read_text().splitlines():
+            words = line.split()  # <mount> <its parent> <major>:<minor>, in decimal.
+            if words[0] == mount:
+                return "{:02x}:{:02x}".format(*map(int, words[2].split(":")))
+    return ""
+
+
 def codex_loaded(pid):
     """(Codex's folder, the ids of the sessions the process has loaded, those of the sessions other processes have), by the
     locks held on them; those of a Codex on the server several share are the server's."""
@@ -139,12 +156,13 @@ def codex_loaded(pid):
         for line in Path("/proc/locks").read_text().splitlines():
             words = line.split()  # 4: FLOCK ADVISORY WRITE <pid> <device>:<inode> 0 EOF
             if words[1:2] == ["FLOCK"]:
-                held[int(words[5].rpartition(":")[2])] = words[4] == str(pid)
+                held.setdefault(words[5], set()).add(words[4])  # A file can have several.
     ours, others = set(), set()
-    for file in (folder / "thread-writer-locks").glob("*.lock") if held else ():
+    device = lock_device(folder / "thread-writer-locks") if held else ""
+    for file in (folder / "thread-writer-locks").glob("*.lock") if device else ():
         with contextlib.suppress(OSError):
-            if (own := held.get(file.stat().st_ino)) is not None:
-                (ours if own else others).add(file.stem)
+            if pids := held.get(f"{device}:{file.stat().st_ino}"):
+                (ours if str(pid) in pids else others).add(file.stem)
     return folder, ours, others
 
 
@@ -154,12 +172,18 @@ def codex_log(folder, session):
 
 
 def codex_meta(log):
-    """What the first line of a Codex session's log says of it: thread_source, user, subagent or tui_side_chat, and
-    forked_from_id among it."""
+    """What the first line of a Codex session's log says of it, forked_from_id and cwd say, with "kind" added: "user" for an
+    ordinary one, "side" for a side chat, "hidden" for one Codex has for itself or for a subagent, which is never on the
+    screen, and "" for any other and where the line cannot be read."""
+    meta = {}
     with contextlib.suppress(OSError, ValueError, AttributeError, RecursionError), log.open() as file:
         meta = json.loads(file.readline()).get("payload")
-        return meta if isinstance(meta, dict) else {}
-    return {}
+    meta = meta if isinstance(meta, dict) else {}
+    # An older Codex wrote no thread_source, and a session it began has none when a newer one goes on with it: then source
+    # tells, which is an object for a session that is not one of yours.
+    source = meta.get("thread_source") or ("user" if meta.get("source") in ("cli", "vscode", "exec", "mcp") else "")
+    return {**meta, "kind": {"user": "user", "tui_side_chat": "side", "subagent": "hidden", "guardian_review": "hidden",
+                             "memory_consolidation": "hidden"}.get(source if isinstance(source, str) else "", "")}
 
 
 def called(names, shown):
@@ -234,23 +258,26 @@ class Titles:
         return self.read(folder / "session_index.jsonl", codex_titles, {})
 
     def codex_metas(self, folder, ids):
-        """{session id: codex_meta of its log, {} without one}, each log read once."""
-        for one in ids - self.metas.keys():
-            if (log := codex_log(folder, one)) and (meta := codex_meta(log)):  # Which stays as it is.
-                self.metas[one] = meta
-        return {one: self.metas.get(one, {}) for one in ids}
+        """{session id: codex_meta of its log}, each log read once; of one without a log yet, as before the first prompt,
+        only that it is the user's."""
+        found = {one: self.metas[one] for one in ids if one in self.metas}
+        for one in ids - found.keys():
+            log = codex_log(folder, one)
+            found[one] = codex_meta(log) if log else {"kind": "user"}
+            if log and found[one]["kind"]:  # Which stays as it is.
+                self.metas[one] = found[one]
+        return found
 
     def of_codex(self, pid, title, session, folders):
         """(session id, its name, why the id is not certain) of the Codex that is the process pid in the open session, by
         the sessions the process has loaded and its terminal title. folders has the folder of each open session.
 
         The id is that of the loaded session whose name the title has, and "" with a why: "none" is loaded, the title has
-        no "title" of a session, or that of one "elsewhere", as Codex shows a session that is open in another Codex without
-        loading it, of a "folder", of "two" that are loaded, of a "side" chat, or of a "namesake" that another process has
-        loaded, which may be the one shown."""
+        no "title" of a session, one that is loaded is of no "kind" dev knows, or the title is that of one "elsewhere", as
+        Codex shows a session that is open in another Codex without loading it, of a "folder", of "two" that are loaded, of
+        a "side" chat, or of a "namesake" that another process has loaded, which may be the one shown."""
         home, ours, others = codex_loaded(pid) if pid else (None, set(), set())
-        # A subagent's session is never on the screen.
-        ours = {one: meta for one, meta in self.codex_metas(home, ours).items() if meta.get("thread_source") != "subagent"}
+        ours = {one: meta for one, meta in self.codex_metas(home, ours).items() if meta["kind"] != "hidden"}
         names = self.codex_names(home)
         shown = codex_on_screen(title or "", {name for given in names.values() for name in given},
                                 (Path(folders.get(session, "")).name, session.partition("/")[0]))
@@ -259,6 +286,8 @@ class Titles:
         if not shown:
             only = names.get(next(iter(ours)), []) if len(ours) == 1 else []
             return "", only[-1] if only else "", "title"
+        if any(not meta["kind"] for meta in ours.values()):
+            return "", shown, "kind"
         fits = [one for one in ours if called(names.get(one, [])[-1:], shown)]
         if len(ours) == 1:  # Its title may still have the name before.
             fits = [one for one in ours if called(names.get(one, []), shown)]
@@ -270,9 +299,9 @@ class Titles:
             return "", "", "folder"
         if len(fits) > 1:
             return "", shown, "two"
-        if ours[fits[0]].get("thread_source") == "tui_side_chat":
+        if ours[fits[0]]["kind"] == "side":
             return "", shown, "side"
-        if any(called(names.get(one, []), shown) and meta.get("thread_source") not in ("subagent", "tui_side_chat")
+        if any(called(names.get(one, []), shown) and meta["kind"] in ("user", "")
                for one, meta in others.items()):
             return "", shown, "namesake"
         return fits[0], names[fits[0]][-1], ""
@@ -396,15 +425,17 @@ def agent_lines(name):
     return [f"{names_now().get(terminal['name'], terminal['name'])}  {agent_word(terminal)} (hc)" for terminal in agents_of(name)]
 
 
-def live_agents(titles, places):
+def live_agents(titles, places, terminals=None):
     """{session name: its agents} for the open sessions, in the order of their panes: [{kind, title, state, session,
-    pane, name, ref, id, first, pid}]. title is what the session is about, state one of idle, working and blocked, session its id
-    and pane the tmux window.pane, each "" when nothing tells it for certain. name is the one shown, by shown_names, ref
+    pane, name, ref, id, first, pid, terminal}]. title is what the session is about, state one of idle, working and blocked,
+    session its id and pane the tmux window.pane, each "" when nothing tells it for certain. name is the one shown, by shown_names, ref
     the one in herdr-core, id what tells it from any other for good and first its name until it has a title; all are ""
-    for an agent outside herdr-core. pid is its process's.
+    for an agent outside herdr-core. pid is its process's, terminal what herdr-core has of it, {} outside. terminals
+    are hc_agents, asked for here without.
     places has (folder, words its title may be made of) for each session."""
     try:
-        terminals = hc_agents() if hc_binary() else []
+        if terminals is None:
+            terminals = hc_agents() if hc_binary() else []
     except (Fail, HcDown, OSError):
         terminals = []
     hc = {t["name"]: t for t in terminals}
@@ -428,8 +459,9 @@ def live_agents(titles, places):
 
     def add(name, kind, pid, title, pane_at):
         state, ref, own, (folder, words) = "", "", "", places.get(name, ("", ()))
-        if isinstance(kind, dict):
-            terminal, state, ref, labels = kind, agent_word(kind), kind["name"], kind["labels"]
+        terminal = kind if isinstance(kind, dict) else {}
+        if terminal:
+            state, ref, labels = agent_word(terminal), terminal["name"], terminal["labels"]
             kind, title, own, firsts[ref] = labels.get("dev.kind") or "agent", terminal.get("title"), labels.get("dev.id", ""), \
                 labels.get("dev.first") or ref
             pid = next((p for k, p in agents_in(str(terminal.get("pid"))) if k == kind), "")
@@ -441,7 +473,7 @@ def live_agents(titles, places):
         found.setdefault(name, []).append({
             "kind": kind, "title": recorded or task_in(title or "", words), "session": session, "pane": pane_at,
             "state": state if state in ("idle", "working", "blocked") else "", "name": ref, "ref": ref, "id": own,
-            "first": firsts.get(ref, ""), "pid": pid})
+            "first": firsts.get(ref, ""), "pid": pid, "terminal": terminal})
 
     found, firsts, host = {}, {}, socket.gethostname()
     # The title last, as it may hold anything; tmux's own is the host's name.

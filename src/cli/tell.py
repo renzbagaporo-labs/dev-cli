@@ -234,6 +234,8 @@ def to_codex(agent, who):
         "title": "has no session's name in its terminal title, by which dev tells which one it shows; nothing is sent. A session "
                  "gets its name some seconds after its first prompt, before which it takes no message; the setting "
                  "terminal_title can leave it out for good",
+        "kind": "has a session loaded of a kind dev does not know, so nothing tells which it shows; nothing is sent. Its Codex may "
+                "be newer than dev",
         "elsewhere": "shows a session that it has not loaded, as it is open in another Codex; nothing is sent. Close it there, then "
                      "press R in this one",
         "folder": "shows a session with the name of another worktree's folder, so its terminal title does not tell which of the two "

@@ -52,7 +52,7 @@ def session(number, prompted, source="user", name="", fork="", locked=True):
     if prompted:
         with open(f"{day}/rollout-2026-12-26T00-00-00-{own}.jsonl", "w") as f:
             f.write(json.dumps({"type": "session_meta", "payload": {
-                "cwd": os.getcwd(), "thread_source": source, "forked_from_id": own[:-1] + fork}}) + "\n")
+                "cwd": os.getcwd(), "source": "cli", "thread_source": source, "forked_from_id": own[:-1] + fork}}) + "\n")
         with open(home + "/.codex/session_index.jsonl", "a") as f:
             f.write(json.dumps({"id": own, "thread_name": name or f"Look at {os.path.basename(os.getcwd())}"}) + "\n")
 if kind == "codex" and sys.argv[1:2] == ["queue"]:
@@ -302,6 +302,23 @@ class TellTests(DevCase):
         self.assertEqual(len(ours), self.came("one", "codex").count("hello"))
         self.assertEqual("", self.came("other", "codex"))
         self.assertIn("queued", self.dev("tell", other, "hello"))
+
+    def test_a_codex_gets_nothing_while_it_has_a_session_loaded_that_may_be_the_one_shown(self):
+        name = self.started("one", "codex", marks=("new",))
+        logs = sorted((self.home / ".codex/sessions/2026/12/26").iterdir())
+        lines = [log.read_text() for log in logs]
+        kinds = lambda **given: json.dumps({"payload": {**json.loads(lines[1])["payload"], **given}}) + "\n"
+        # An older Codex wrote no thread_source.
+        for line, why in ((kinds(thread_source=None), ""), (kinds(thread_source=None, source={"subagent": "review"}), "kind"), ("{", "kind"),
+                          (kinds(thread_source="of_tomorrow"), "kind"), (kinds(thread_source=["user"]), "kind"), (kinds(thread_source="guardian_review"), "")):
+            logs[1].write_text(line)
+            self.assertIn(why or "queued", self.dev("tell", name, "hello", ok=not why), line)
+        logs[1].write_text(lines[1])
+        # A title cut short may be of another session than the one that is called just that.
+        self.write(".codex/session_index.jsonl", {"id": logs[0].stem[-36:], "thread_name": "Look at the wiring of the whole board"},
+                   {"id": logs[1].stem[-36:], "thread_name": "Look at the wiring of..."})
+        self.titled(name, "Look at the wiring of... | one")
+        self.assertIn("two sessions", self.dev("tell", name, "hello", ok=False))
 
     def titled(self, name, title):
         self.type(name, f"title {title}")
