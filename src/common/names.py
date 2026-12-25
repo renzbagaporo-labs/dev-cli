@@ -291,13 +291,14 @@ class Titles:
         fits = [one for one in ours if called(names.get(one, [])[-1:], shown)]
         if len(ours) == 1:  # Its title may still have the name before.
             fits = [one for one in ours if called(names.get(one, []), shown)]
+        had = sum(called(names.get(one, []), shown) for one in ours)  # The title may still have a name one had.
         if not fits:
-            return "", shown, "elsewhere"
+            return "", shown, "two" if had > 1 else "elsewhere"
         others = self.codex_metas(home, others)
         beside = {Path(folder).name for name, folder in folders.items() if name != session}
         if called(beside | {Path(str(meta.get("cwd", ""))).name for meta in others.values()} - {""}, shown):
             return "", "", "folder"
-        if sum(called(names.get(one, []), shown) for one in ours) > 1:  # The title may still have a name one had.
+        if had > 1:
             return "", shown, "two"
         if ours[fits[0]]["kind"] == "side":
             return "", shown, "side"

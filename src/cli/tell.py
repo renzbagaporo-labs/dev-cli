@@ -142,7 +142,7 @@ def plain(text):
         at += len(letter_)
         tag = char in "<\uff1c\ufe64" and after.startswith(("crosssession", "systemreminder"), at)
         out.append("&lt;" if tag else char)
-    said = lambda line: "".join(letters(c) or (":" if c in ":\uff1a" else "") for c in line)
+    said = lambda line: "".join(letters(c) or (":" if unicodedata.normalize("NFKC", c) == ":" else "") for c in line)
     return "\n".join(f"> {line}" if line[:1] != ">" and said(line).startswith(("messagefrom", "toanswer:")) else line
                      for line in "".join(out).split("\n"))
 
