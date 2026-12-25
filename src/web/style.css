@@ -160,6 +160,7 @@ body.at-tree .void h2 { color: inherit; font-weight: 500; }
 #tray { position: fixed; z-index: 5; right: 0; bottom: 0; width: min(420px, 100%); max-height: 100%; overflow: auto; padding: 14px 16px max(16px, env(safe-area-inset-bottom));
   display: flex; flex-direction: column; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px 10px 0 0; box-shadow: 0 -4px 28px rgba(0,0,0,.25); }
 #tray > header { display: flex; align-items: center; gap: 8px; }
+#dest { overflow-wrap: anywhere; }
 #pending { display: flex; flex-direction: column; gap: 10px; }
 .item { display: flex; align-items: center; gap: 10px; }
 .item > img, .item > .ext { flex: none; width: 56px; height: 40px; border-radius: 4px; object-fit: cover; background: var(--inset); }

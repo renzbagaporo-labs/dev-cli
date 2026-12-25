@@ -473,7 +473,7 @@ function renderHead(name, w) {
   $('about').replaceChildren(...(!w ? [] : [el('span', { textContent: w.repo + (w.main ? ', main checkout' : '') + (!w.open ? ', closed' : names.length ? '' : ', no agent') }),
     ...(w.open ? w.agents : []).map((a, i) => mark(el(leads(a) ? 'a' : 'span', { className: 'who', ...(leads(a) ? { href: termUrl(w.name, a.pane) } : {}) }, logo(a.kind), el('span', { className: 'cut', textContent: names[i], title: agentTip(a, names[i]) }), ...(a.state ? [stateWord(a.state)] : [])), { title: [agentTip(a, names[i]), a.state].filter(Boolean).join(', ') }))]));
   $('shut').hidden = !w || w.open;
-  $('open-tray').hidden = !w?.open;
+  $('open-tray').hidden = !w?.open; paintOther();
   $('views').hidden = !canTerm(w);
   if (canTerm(w)) {
     $('to-term').href = termUrl(name); $('to-files').href = urlOf(name);
@@ -667,14 +667,19 @@ function openTerminal(name, pane) {
     async share(files) {
       for (const [i, file] of files.entries()) {
         toast('Sending ' + file.name);
+        const id = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
         try {
-          const id = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
           const r = await fetch(urlOf(name) + 'upload?' + new URLSearchParams({ name: file.name, id }), { method: 'POST', body: file });
           if (!r.ok) throw new Error(await r.text());
           const sent = await r.json();
-          if (closed || !live()) { toast('Shared ' + file.name); continue; }
-          term.paste('.dev/share/' + sent.file + ' '); toast('Shared, and its path typed');
-        } catch { if (here() === name) addFiles(files.slice(i)); return; }  // In the tray it can be sent again.
+          if (closed || !live()) { toast('Sent ' + file.name); continue; }
+          term.paste('.dev/share/' + sent.file + ' '); toast('Sent, path typed');
+        } catch (err) {  // In the tray it can be sent again, under the same id in case it did arrive.
+          if (here() !== name || (pending.length && dest !== name) || !openTray()) { toast('Not sent: ' + file.name); return; }
+          ids.set(file, id); addFiles(files.slice(i));
+          $('failed').textContent = 'Not sent: ' + (err instanceof TypeError ? 'connection lost' : err.message); $('failed').hidden = false; renderPending();
+          return;
+        }
       }
     },
     close() {
@@ -724,10 +729,15 @@ function openTray() {
   $('dest').textContent = 'Send to ' + dest; $('tray').hidden = false; renderPending();
   return true;
 }
+// Files wait for another worktree than the open one on view: what is pasted or dropped here would go there with them.
+const elsewhere = () => pending.length > 0 && dest !== here() && !!current()?.open;
+function paintOther() { $('other').hidden = !elsewhere(); $('other').textContent = $('other').hidden ? '' : `Send or remove files queued for ${dest} first.`; }
+function take(files) { elsewhere() ? openTray() : addFiles(files); }
 function addFiles(files) { if (!files.length || !openTray()) return; pending.push(...files); renderPending(); $('note').focus(); }
 function renderPending() {
   const at = [...$('pending').children].findIndex(row => row.contains(document.activeElement));  // Whose row has the focus.
-  $('pending').replaceChildren(...pending.map(f => {
+  paintOther();
+  $('pending').replaceChildren(...!pending.length ? [el('p', { className: 'mut', textContent: 'Add a file or text snippet to send.' })] : pending.map(f => {
     if (f.type.startsWith('image/') && !thumbs.has(f)) thumbs.set(f, URL.createObjectURL(f));
     const label = pasted.has(f) ? el('button', { type: 'button', className: 'edit cut', title: 'Edit', textContent: f.name, onclick: () => edit(f) }) : el('div', { className: 'cut', textContent: f.name });
     const row = el('div', { className: 'item' }, thumbs.has(f) ? el('img', { src: thumbs.get(f), alt: '' }) : el('span', { className: 'ext', textContent: extOf(f.name) }),
@@ -803,7 +813,7 @@ function guess(text) {
 // Pasted or dropped text is attached as a file; its name in the tray opens it in this editor, and the button an empty one.
 let editing = null;
 const drafts = new Map();  // What was typed and not attached, [name, text] by the file edited, null for a new one: kept when the editor is closed.
-function attachText(text) { const f = new File([text], 'snippet.' + guess(text), { type: 'text/plain' }); pasted.add(f); addFiles([f]); }
+function attachText(text) { const f = new File([text], 'snippet.' + guess(text), { type: 'text/plain' }); pasted.add(f); take([f]); }
 async function edit(f) { const [name, text] = drafts.get(f) || (f ? [f.name, await f.text()] : ['', '']); editing = f; $('sname').value = name; $('sbody').value = text; $('snippet').showModal(); $('sbody').focus(); }
 function save() {
   const i = editing ? pending.indexOf(editing) : -1, name = $('sname').value.trim() || 'snippet', text = $('sbody').value;
@@ -824,7 +834,7 @@ document.addEventListener('paste', ev => {
   const files = [...ev.clipboardData.files], text = ev.clipboardData.getData('text');
   if (terminal && !ev.target.closest?.('input, textarea')) { ev.preventDefault(); isFiles(files, text) ? terminal.share(files) : terminal.paste(text); return; }
   if (!files.length && (!text.trim() || ev.target.closest?.('input, textarea'))) return;  // Text pasted into the note is the note's.
-  ev.preventDefault(); files.length ? addFiles(files) : attachText(text);
+  ev.preventDefault(); files.length ? take(files) : attachText(text);
 });
 // A text selection dragged from this page becomes a snippet like any dropped text; an image or a link dragged from it does not.
 let inside = false;
@@ -836,7 +846,7 @@ document.addEventListener('drop', ev => {
   if (inside) return;
   ev.preventDefault(); document.body.classList.remove('drag');
   if (!canSend()) return;
-  if (ev.dataTransfer.files.length) return terminal && $('tray').hidden ? terminal.share([...ev.dataTransfer.files]) : addFiles([...ev.dataTransfer.files]);
+  if (ev.dataTransfer.files.length) return terminal && $('tray').hidden ? terminal.share([...ev.dataTransfer.files]) : take([...ev.dataTransfer.files]);
   const text = ev.dataTransfer.getData('text/plain');
   if (text.trim()) terminal && $('tray').hidden ? terminal.paste(text) : attachText(text);
 });

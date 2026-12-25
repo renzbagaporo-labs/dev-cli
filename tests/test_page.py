@@ -473,6 +473,17 @@ class PageTests(DevCase):
         window.js("$('sbody').value = '# A heading'; $('sname').value = 'plan'")
         window.click("#ssave")
         window.until("document.querySelector('.item .edit')?.innerText === 'plan.md'")
+        # On another worktree nothing pasted or dropped joins what waits for this one.
+        window.click("#show-side")
+        window.click('#tree a[href$="/proj/other/"]')
+        window.until("$('title').textContent === 'other'")
+        window.click("#shut-tray")
+        window.js(drop % json.dumps([["wrong.txt", "x"]]))
+        self.assertTrue(window.sees("#other"))
+        self.assertEqual(1, window.js("pending.length"))
+        window.click('#tree a[href$="/proj/feat/"]')
+        window.until("$('title').textContent === 'feat'")
+        self.assertFalse(window.sees("#other"))
         # Closed, the worktree can still be read, and nothing sent to it.
         window.click(".item .square")
         self.dev("close", "feat")
@@ -1053,6 +1064,13 @@ x = 1
         window.js(paste % ("[['cells.png', 'x', 'image/png']]", "true", "'a b'"))  # A spreadsheet's, with their picture.
         window.until(f"{self.ROWS}.includes('a b')")
         self.assertEqual(["image.png"], [e["file"][16:] for e in self.shared(self.wt("one"))])
+        # One that arrived, its answer lost, waits in the tray with the reason, and is not stored again.
+        window.js("""{ const real = fetch; window.fetch = (...of) => !of[0].includes('upload') ? real(...of) : real(...of).then(() => { window.fetch = real; throw new TypeError('cut'); }); }""")
+        window.js(paste % ("[['lost.png', 'x', 'image/png']]", "false", "''"))
+        window.until("!$('failed').hidden && !$('tray').hidden")
+        window.click("#send")
+        window.until("$('tray').hidden")
+        self.assertEqual(["image.png", "lost.png"], [e["file"][16:] for e in self.shared(self.wt("one"))])
         self.no_errors()
 
     @real_server

@@ -313,7 +313,8 @@ Sending files to a worktree:
 - Files uploaded from the page or `curl` are saved in `.dev/share/` as `YYYYmmdd-HHMMSS-<name>` (sanitized to `[A-Za-z0-9._-]`, no leading `.`, up to 1 GiB) with a JSON line appended to `.dev/share/log.jsonl` recording `name`, `file`, `size`, `time`, `from`, and `note` (up to 4000 characters on HTTP upload).
 - Each upload notifies attached tmux clients on that session: `dev share: you sent .dev/share/<file>`.
 - Text pasted or dropped on the page (including a selection dragged from the page itself) becomes a snippet file: tab-separated lines as `.tsv`, valid JSON as `.json`, anything else as `.md`; click a snippet in the tray to edit its text or filename (whose extension sets the type), or click `Text snippet` to start an empty one.
-- Failed or interrupted uploads remain in the tray to retry and are stored only once even if the file arrived and only the response was lost.
+- While files for one worktree wait in the tray, files pasted or dropped on another open worktree's page are refused; send or remove the waiting ones first.
+- Failed or interrupted uploads remain in the tray to retry and are stored only once even if the file arrived and only the response was lost. So does one from the terminal, unless you have left the worktree, its session has closed, or the tray holds files for another worktree; then the page only says that it was not sent.
 - Symlinks in `.dev/share/` and a symlinked `.dev/share` or `log.jsonl` are neither served nor written through.
 - Uploads create `.dev/share/` when missing, but never `.dev/` itself except in a main checkout; uploading to a worktree whose `.dev/` is gone (such as during `dev rm`) returns HTTP 409.
 - `.dev/share/` is listed in `.dev/.gitignore` and archived with `.dev/` on `dev rm`, so recreating the worktree restores it.
