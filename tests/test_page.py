@@ -1034,6 +1034,10 @@ x = 1
         self.typed(window, "hello\r")
         window.until(f"{self.ROWS}.includes('got: hello')")
         self.assertEqual([], window.fits())
+        window.click("#to-files")
+        window.until("!$('term')")
+        window.click('#tree a[href$="/proj/one/"] .said')
+        window.until("!!$('term') && location.hash.endsWith('1.0')")
         # dev in a pane a browser is on too still knows its session.
         window.reload()
         self.wait_for(lambda: self.clients("proj/one").get(True) == "1", "the same window after a reload")

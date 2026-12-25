@@ -340,7 +340,7 @@ Previews, copying, and sandboxing:
 Every open worktree has a Terminal view at `<base>/<repo>[/<name>]/#/terminal` (or `#/terminal/<window>.<pane>`), which connects to a tmux client on that worktree's session over WebSocket.
 
 - What you type in the browser terminal runs as your user in that worktree's session.
-- Clicking an agent in the sidebar or header opens its tmux window and pane in the terminal.
+- Clicking an agent, its logo, or its state in the sidebar or header opens its tmux window and pane in the terminal.
 - Each browser terminal creates its own tmux session (`web-…`) sharing the worktree session's windows, so changing windows in the browser does not change the window in your local terminal; it ends when the page closes or the worktree's session ends.
 - While a non-browser terminal is viewing the same window, the window keeps that terminal's size; the `Fit` button takes the window size for the browser (and toggles it back).
 - Pasting text types it into the terminal; pasting or dropping a file uploads it to `.dev/share/` and types its path into the terminal.

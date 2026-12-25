@@ -58,6 +58,7 @@ a { color: var(--acc); }
 .wt > .top > .ic { width: 14px; height: 14px; margin-left: 6px; color: var(--mut); }
 .wt > .agent { min-height: 26px; padding-left: 34px; font-size: 13px; color: var(--mut); }
 .wt > .agent.one { min-height: 20px; margin-top: -5px; }
+.said { display: flex; align-items: center; gap: 8px; }
 .logo { width: 14px; height: 14px; }
 .wt .logo { color: var(--fg); }
 .wt > .agent:last-child { padding-bottom: 4px; }

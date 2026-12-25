@@ -297,7 +297,7 @@ function renderTree() {
     if (w.main) mark(house, { role: 'img', 'aria-label': 'Main checkout', title: 'Main checkout' });
     // One agent goes on the worktree's own row, with what it is about below; several get a row each.
     const said = !w.open ? [el('span', { className: 'word', textContent: 'closed' })] : names.length !== 1 ? []
-      : [logo(w.agents[0].kind), ...(w.agents[0].state ? [stateWord(w.agents[0].state)] : [])];
+      : [mark(el('span', { className: 'said' }, logo(w.agents[0].kind), ...(w.agents[0].state ? [stateWord(w.agents[0].state)] : [])), to(w.agents[0]))];
     return mark(el('a', { className: 'wt' + (w.open ? '' : ' shut'), href: atTerm() && canTerm(w) ? termUrl(w.name, w.agents.length === 1 ? w.agents[0].pane : '') : urlOf(w.name) },
       el('span', { className: 'top' }, house, el('span', { className: 'name grow cut', textContent: w.label, title: w.label }), ...said),
       ...(many ? w.agents.map((a, i) => mark(el('span', { className: 'agent' }, logo(a.kind), mark(el('span', { className: 'grow cut', textContent: names[i] }), { title: agentTip(a, names[i]) }), ...(a.state ? [stateWord(a.state)] : [])), to(a)))
