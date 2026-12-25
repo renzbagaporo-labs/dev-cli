@@ -837,13 +837,15 @@ x = 1
         self.dev("feat")
         self.log_of(self.wt("feat"), *((f"{n // 3600:02}:{n // 60 % 60:02}:{n % 60:02}", f"plot-{n:04}.txt", "claude", f"aaaaaaaa-{n % 5}", {}) for n in range(0, 80000, 40)))
         window = self.window()
-        window.js("window.long = []; new PerformanceObserver(l => l.getEntries().forEach(e => long.push(e.duration))).observe({ entryTypes: ['longtask'] })")
+        window.call("Performance.enable", timeDomain="threadTicks")  # Of the processor, which other tests leave alone.
+        spent = lambda: next(m["value"] for m in window.call("Performance.getMetrics")["metrics"] if m["name"] == "TaskDuration")
+        before = spent()
         window.click('#tree a[href$="/proj/feat/"]')
         window.until("document.querySelectorAll('.card').length === 2000")
         window.js("document.querySelector('.card').click()")
         window.until("!!$('reader')")
         time.sleep(0.5)
-        self.assertLess(window.js("Math.max(0, ...long)"), 4000)  # Milliseconds, a fraction of it on an idle machine.
+        self.assertLess(spent() - before, 4)
 
     @real_server
     def test_a_sender_is_named_only_by_what_is_known_of_it(self):
