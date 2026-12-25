@@ -53,6 +53,14 @@
       tmux window.pane, else from you, me in the log; --from and --session say otherwise.
       Without a file, print the page's link. With --curl, print a curl
       command that sends FILE to the page from another machine.
+  dev tell <agent> <message> [--file <path>]...
+      Send a message to a Claude Code or a Codex that dev runs, with who sent
+      it: the agent dev runs under, else you. <agent> is a name the agent has
+      or had, as dev ls -l and the page show it, or a part of one that fits a
+      single agent; dev-<kind>-<n> is always one agent's alone. A kind alone,
+      codex, is the one in this worktree first. --file, as often as needed,
+      copies a file into the agent's .dev/share/ and names its path in the
+      message. When the agent cannot take it, nothing is sent.
   dev login [--off]
       Set the password the pages in the browser ask for, typed twice, or read
       from standard input when that is no terminal. The same one again changes
@@ -88,11 +96,13 @@ Bash completes every argument: dev __complete <words> prints the candidates.
 In a repository, its main checkout or any of its worktrees, dev works on that
 repository. In the main checkout it first runs git worktree repair, which
 reconnects the worktrees after the main checkout moved.
-A branch named ls, rm, name, close, share, login, init or update needs dev -- <branch>.
+A branch named ls, rm, name, close, share, tell, login, init or update
+needs dev -- <branch>.
 """
 
 import argparse
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -100,9 +110,9 @@ from common.repositories import label, main_checkout, worktrees
 from common.runtime import HERE, LOCK, Fail, git, same, version
 from common.sessions import dev_sessions, managed_sessions
 
-SUBCOMMANDS = ("ls", "rm", "close", "name", "share", "login", "init", "update")
+SUBCOMMANDS = ("ls", "rm", "close", "name", "share", "tell", "login", "init", "update")
 FLAGS = {"ls": ["-l", "-a"], "rm": ["-D", "--keep-tmp"], "close": ["-f"], "name": [], "init": [], "update": [], "login": ["--off"],
-         "share": ["-m", "--from", "--session", "--curl"], None: ["--from", "--", "-a", "--version"]}
+         "share": ["-m", "--from", "--session", "--curl"], "tell": ["--file"], None: ["--from", "--", "-a", "--version"]}
 
 
 def cmd_complete(words):
@@ -112,14 +122,20 @@ def cmd_complete(words):
     sub = given[0] if given[:1] and given[0] in SUBCOMMANDS else None
     positional, skip = [], False  # The arguments already given that take the slot being completed.
     for word in given[1 if sub else 0:]:
-        if skip or word in ("--", "--from") or word.startswith("-") and word != "--from":
-            skip = word == "--from"
+        if skip or word.startswith("-"):
+            skip = word in ("--from", "--file") and not skip
             continue
         positional.append(word)
 
     def out(candidates):
         print("\n".join(c for c in sorted(dict.fromkeys(candidates)) if c.startswith(cur)))
 
+    if sub == "tell":  # Bash completes the files itself.
+        if positional or given[-1:] == ["--file"]:
+            return
+        if not cur.startswith("-"):
+            from cli.tell import agents
+            return out(name for agent in agents() for name in (agent["name"], agent["ref"]))
     try:
         main = main_checkout(repair=False)  # Completion only looks.
     except Fail:
@@ -180,6 +196,10 @@ def main(argv):
     if argv[:1] == ["__attach"] and len(argv) == 2:
         from common.names import cmd_attach
         return cmd_attach(argv[1])
+    if argv[:1] in (["share"], ["tell"]):
+        for ended in (signal.SIGTERM, signal.SIGHUP):  # So that a file half written is removed.
+            if signal.getsignal(ended) != signal.SIG_IGN:  # As under nohup.
+                signal.signal(ended, lambda number, _: sys.exit(128 + number))
     if argv[:1] == ["share"]:
         parser = argparse.ArgumentParser(prog="dev share", description="Copy a file into this worktree's "
                                          ".dev/share/, log it and print its link on the session's share page.")
@@ -192,6 +212,16 @@ def main(argv):
         args = parser.parse_args(argv[1:])
         from cli.share import cmd_share
         return cmd_share(args.file, args.note, args.sender, args.session, args.curl)
+    if argv[:1] == ["tell"]:
+        parser = argparse.ArgumentParser(prog="dev tell", description="Send a message to a Claude Code or Codex dev runs, "
+                                         "with who sent it; dev ls -l lists the agents.")
+        parser.add_argument("agent", help="a name of the agent, or a part of one that fits a single agent")
+        parser.add_argument("message")
+        parser.add_argument("--file", dest="files", action="append", default=[], type=Path, metavar="PATH",
+                            help="a file to copy into the agent's worktree, its path given in the message; repeatable")
+        args = parser.parse_args(argv[1:])
+        from cli.tell import cmd_tell
+        return cmd_tell(args.agent, args.message, args.files)
     if argv[:1] == ["login"]:
         parser = argparse.ArgumentParser(prog="dev login", description="Set the password the pages in the browser "
                                          "ask for: typed twice, or read from standard input when that is no terminal.")

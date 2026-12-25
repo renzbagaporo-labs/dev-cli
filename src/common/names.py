@@ -129,6 +129,20 @@ def opened(pid, pattern):
     return found
 
 
+def claude_record(pid):
+    """(the file in which the Claude Code that is the process pid keeps up to date what its session is, what reads it)."""
+    def parse(path):
+        own = json.loads(path.read_text())
+        return own if isinstance(own, dict) and str(own.get("pid")) == str(pid) and isinstance(own.get("sessionId"), str) else {}
+
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "sessions" / f"{pid}.json", parse
+
+
+def claude_session(pid):
+    """What claude_record's file has, {} without one."""
+    return Titles().read(*claude_record(pid), {})
+
+
 class Titles:
     """The names agents' own files give their sessions, each file read again only when it changed."""
     AGY = Path.home() / ".gemini/antigravity-cli"
@@ -184,13 +198,10 @@ class Titles:
     def of_process(self, kind, pid, folder):
         """(session id, its name) of the agent that is the process pid, by what the agent itself records of it; both ""
         when that leaves a doubt which session is on its screen."""
-        if kind == "claude":  # Its sessions/<pid>.json, which it keeps up to date.
-            home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-            own = self.read(home / "sessions" / f"{pid}.json", lambda path: json.loads(path.read_text()), {})
-            if isinstance(own, dict) and str(own.get("pid")) == str(pid) and own.get("sessionId"):
-                # One it made itself stays there after /clear, when it is the last session's.
-                name = clean(own.get("name") or "") if own.get("nameSource") == "user" else ""
-                return own["sessionId"], name or self.of_session(kind, own["sessionId"], own.get("cwd") or folder)
+        if kind == "claude" and (own := self.read(*claude_record(pid), {})):
+            # One it made itself stays there after /clear, when it is the last session's.
+            name = clean(own.get("name") or "") if own.get("nameSource") == "user" else ""
+            return own["sessionId"], name or self.of_session(kind, own["sessionId"], own.get("cwd") or folder)
         if kind == "codex":  # Its own process has a lock per session it has loaded, unless codex share a server.
             session = opened(pid, r"/(?:rollout-.*?-|thread-writer-locks/)([0-9a-f]{8}(?:-[0-9a-f]+){4})\.(?:jsonl|lock)$")
         elif kind == "agy":
@@ -307,9 +318,10 @@ def agent_lines(name):
 
 def live_agents(titles, places):
     """{session name: its agents} for the open sessions, in the order of their panes: [{kind, title, state, session,
-    pane, name, ref, id}]. title is what the session is about, state one of idle, working and blocked, session its id
+    pane, name, ref, id, first, pid}]. title is what the session is about, state one of idle, working and blocked, session its id
     and pane the tmux window.pane, each "" when nothing tells it for certain. name is the one shown, by shown_names, ref
-    the one in herdr-core and id what tells it from any other for good; all are "" for an agent outside herdr-core.
+    the one in herdr-core, id what tells it from any other for good and first its name until it has a title; all are ""
+    for an agent outside herdr-core. pid is its process's.
     places has (folder, words its title may be made of) for each session."""
     try:
         terminals = hc_agents() if hc_binary() else []
@@ -347,7 +359,8 @@ def live_agents(titles, places):
                                                   (Path(folder).name, name.partition("/")[0]))
         found.setdefault(name, []).append({
             "kind": kind, "title": recorded or task_in(title or "", words), "session": session, "pane": pane_at,
-            "state": state if state in ("idle", "working", "blocked") else "", "name": ref, "ref": ref, "id": own})
+            "state": state if state in ("idle", "working", "blocked") else "", "name": ref, "ref": ref, "id": own,
+            "first": firsts.get(ref, ""), "pid": pid})
 
     found, firsts, host = {}, {}, socket.gethostname()
     # The title last, as it may hold anything; tmux's own is the host's name.

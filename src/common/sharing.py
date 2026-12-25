@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -83,10 +84,25 @@ def safe_name(name):
     return re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name).name).lstrip(".") or "file"
 
 
-def share_file(share, src, name, note, sender, session_id="", pane="", upload="", agent="", by=""):
+def open_file(path):
+    """The file at path, opened to be read. Only a regular one: a device or a pipe has no end."""
+    if not stat.S_ISREG(os.stat(path).st_mode):  # Before it is opened, which a device may act on.
+        raise Fail(f"{path} is not a regular file")
+    file = os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb")
+    try:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):  # Another has come in its place.
+            raise Fail(f"{path} is not a regular file")
+    except BaseException:
+        file.close()
+        raise
+    return file
+
+
+def share_file(share, src, name, note, sender, session_id="", pane="", upload="", agent="", by="", to="", to_name=""):
     """Write src, a file object, into the folder share as a new file named for now and name, and log it; its entry.
 
-    agent is the id of the agent the file is from, by the name it has now.
+    agent is the id of the agent the file is from, by the name it has now; to and to_name are those of the one agent it is
+    for, by dev tell.
 
     upload names one sending of a file: when the log has it, as after an answer that got lost, src is not kept and
     the entry is the one there.
@@ -102,12 +118,12 @@ def share_file(share, src, name, note, sender, session_id="", pane="", upload=""
     except FileNotFoundError:
         raise Fail(f"{share.parent} is gone, as dev rm takes it; nothing is shared")
     try:
-        return write_share(share, src, name, note, sender, session_id, pane, upload, agent, by)
+        return write_share(share, src, name, note, sender, session_id, pane, upload, agent, by, to, to_name)
     except FileNotFoundError:
         raise Fail(f"{share} went while the file was written, as dev rm takes it; nothing is shared")
 
 
-def write_share(share, src, name, note, sender, session_id, pane, upload, agent, by):
+def write_share(share, src, name, note, sender, session_id, pane, upload, agent, by, to, to_name):
     if (share / "log.jsonl").is_symlink():
         raise Fail(f"{share / 'log.jsonl'} is a link, which dev share does not write through")
     # A file being written has a leading dot, which safe_name gives none, so none that was shared is taken for one.
@@ -132,7 +148,7 @@ def write_share(share, src, name, note, sender, session_id, pane, upload, agent,
              "name": safe_name(name[-100:]), "size": 0, "note": note,
              **({"session": session_id} if session_id else {}),
              **({"pane": pane} if pane else {}), **({"upload": upload} if upload else {}),
-             **({"agent": agent, "by": by} if agent else {})}
+             **({"agent": agent, "by": by} if agent else {}), **({"to": to, "to_name": to_name} if to_name else {})}
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
     try:
         with out:

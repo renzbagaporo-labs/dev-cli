@@ -17,8 +17,10 @@ tail -n 5 "$(git rev-parse --show-toplevel)/.dev/share/log.jsonl"
 
 Each line is JSON: `time`, `from`, `file`, `name`, `size`, `note`. `"from": "me"` is
 the developer, and their latest such line is what they mean; `note` is their
-message. Open `.dev/share/<file>` by that path, an image with your image
-reader. When nothing is there, `dev share` prints the page's link to give them.
+message. A line with `to_name` came with a message to that one agent, so pass over
+it unless you got that message. Open `.dev/share/<file>` by that path, an image with
+your image reader. When nothing is there, `dev share` prints the page's link to
+give them.
 
 ## Showing them something
 

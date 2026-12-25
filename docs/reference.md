@@ -10,6 +10,7 @@ Rules, configuration, and edge cases for `dev`. See [README.md](../README.md) fo
 - [Repository names, moves, and copies](#repository-names-moves-and-copies)
 - [Listing worktrees and sessions (`dev ls`)](#listing-worktrees-and-sessions-dev-ls)
 - [Agent names](#agent-names)
+- [Messages to agents (`dev tell`)](#messages-to-agents-dev-tell)
 - [Closing and switching tmux sessions](#closing-and-switching-tmux-sessions)
 - [Working across repositories and outside one](#working-across-repositories-and-outside-one)
 - [Removing worktrees (`dev rm`)](#removing-worktrees-dev-rm)
@@ -41,7 +42,7 @@ New worktrees are created at `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>` (d
 
 - `<name>` is the branch converted to a C identifier: every character outside `[A-Za-z0-9_]` becomes `_`, and a leading digit gets a `_` prefix (for example, `feat/my-fix` becomes `feat_my_fix`).
 - The git branch keeps its own name.
-- A branch named `ls`, `rm`, `name`, `close`, `share`, `login`, `init`, or `update` requires `dev -- <branch>` (or `dev --from <ref> -- <branch>`).
+- A branch named `ls`, `rm`, `name`, `close`, `share`, `tell`, `login`, `init`, or `update` requires `dev -- <branch>` (or `dev --from <ref> -- <branch>`).
 - If `<branch>` is currently checked out in the main checkout and `--from` is not given, `dev <branch>` opens the main checkout's session.
 - Existing worktrees are found through `git worktree list`, matching first by checked-out branch and then by folder basename equal to `<name>`, so a managed worktree located outside `worktrees/` is still found.
 - If a worktree managed by `dev` was deleted from disk outside `dev`, `dev <branch>` removes the stale git entry and creates the worktree again.
@@ -193,6 +194,44 @@ dev ls -la
 - `dev close` and `dev rm` list the agents they refuse for by the shown name.
 - An agent whose pane was closed runs on. `dev __attach <name>`, with either of its names, as `dev ls -l` lists it, puts the terminal you are in on it.
 - `$XDG_DATA_HOME/dev-cli/agents.jsonl` has every name an agent was shown by, with an id that is never given twice. Without that file, numbers start again after the highest of the running agents. An agent starts without it too: when the number is taken, `dev-<kind>-<16 letters and digits>` is its name in `herdr-core`.
+
+## Messages to agents (`dev tell`)
+
+`dev tell <agent> <message>` sends a message to a Claude Code or a Codex that `dev` runs in `herdr-core`, in any worktree, and says who sent it: the agent `dev tell` runs under, else you.
+
+```bash
+dev tell power-board-codex-move-the-gauge-connector "the tests pass, go on"
+dev tell dev-codex-7 "see the plan" --file plan.md --file drawing.svg
+dev tell codex "is the parser done?"
+```
+
+Which agent a name reaches:
+
+- `dev-<kind>-<n>`, or `<kind>-<n>` for short, is always one agent's alone.
+- Any other name an agent has or had reaches it when no other agent, running or ended, had the same. The name an agent has until its session has a title goes to the running agent it was given to.
+- Then a kind alone (`codex`): the one in the worktree you are in, else the only one anywhere.
+- Then a part of a name, such as `gauge`, that fits one running agent.
+- When several fit, or the agent has ended, nothing is sent. `dev tell` lists the agents, each with its `dev-<kind>-<n>`, and exits 1.
+
+How a message goes in, and what `dev tell` can say of it:
+
+| Agent | Way | Result |
+| --- | --- | --- |
+| Codex | `codex queue`, Codex's own command, to the session its process has loaded | `queued`: Codex starts on it as a prompt of its own once it is idle, which can take some ten seconds, or after its turn |
+| Claude Code | The socket each session has for messages from other sessions | `delivered`, `held`, or that the session shows no sign of it, by the session's transcript |
+| Antigravity and others | None | Refused |
+
+- After you interrupt a turn, Codex leaves what is queued until its next turn ends. `dev tell` says so when the last turn was interrupted.
+- A message queued when you quit Codex waits in its session until you resume that and a turn ends there.
+- `dev` never types into an agent's terminal. A draft in its input stays as it is, and a menu or a question it asks is not answered.
+- When something is not as expected, nothing is sent and `dev tell` says why.
+- Codex takes no message before the first prompt of its session. Nor does `dev` send one while its process has several sessions loaded, as nothing tells which one is on the screen: for up to a minute after `/new` or `/resume`, longer while the session before still works, and for good after `/fork`, until you start Codex again.
+- `dev` finds a Codex session by the files its process has open, which only Linux tells. A Codex on the background server they share has none, so it gets no messages; `dev` starts Codex [without that server](#agent-names).
+- `held` means that Claude Code asks you whether to let the message in, as it does when it runs without permission prompts. Whether it asks, accepts or refuses is its setting `crossSessionInbound`, which `dev` leaves to you. A refused message leaves no trace, so `dev tell` then says it saw no sign of it.
+- Claude Code tells its model that any such message comes from another session and was not typed by you, also when you send it with `dev tell`. The message itself names you.
+- A message begins with its sender (`Message from <name>:` in Codex) and ends with how to answer. Lines and tags in the text that look like those get a `>` or lose their `<`. When `dev` cannot tell which agent sends it, the message gives its kind and worktree, and `dev` refuses to send it to an agent that could be the sender itself.
+- "The developer" as the sender means that `dev` found no agent above the process that sent it. A command that an agent starts through tmux, in a pane or a server of its own, therefore counts as yours.
+- `--file` copies a regular file into the `.dev/share/` of the agent's worktree, as `dev share` does, and names its path in the message. A message can have 20,000 characters; put more in a file.
 
 ## Closing and switching tmux sessions
 
@@ -349,6 +388,7 @@ Sending files from a worktree (`dev share`):
 - `dev share` without a file prints the worktree's page link.
 - `dev` detects the sender by walking parent processes for `claude`, `codex`, `agy`, `cursor`, `opencode`, or `grok`, records its session ID (`CLAUDE_CODE_SESSION_ID`, or a `CODEX_`/`CURSOR_`/`OPENCODE_`/`ANTIGRAVITY_` `*_SESSION_ID`, `*_THREAD_ID`, or `*_CONVERSATION_ID` variable, else its PID) and tmux `window.pane`, and uses `me` when run from your shell; `--from` and `--session` override sender and session ID.
 - A file shared by an agent `dev` started in `herdr-core` has the agent's id (`agent`) and its name then (`by`) in `log.jsonl`. The page shows the name the agent has now, or had last, also on a file that is open.
+- A file sent to an agent with `dev tell --file` also has whom it is for in `log.jsonl`: the agent's id (`to`) and its name then (`to_name`). The page shows both names, the sender's and the receiver's.
 - Files from a Codex or an Antigravity on the background server several of them share have neither, as nothing tells which one runs the command. The page shows them, and those of other agents, by the title of their session, or else the kind name (with a letter such as `session A` when multiple unnamed sessions of that kind have shared files).
 
 Previews, copying, and sandboxing:
@@ -498,7 +538,7 @@ export PATH="$HOME/.local/bin:$PATH"
 . "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/dev"
 ```
 
-- Completion covers subcommands and local branches after `dev` (adding remote-only branches when no local candidate matches), refs after `--from` and `dev init`, managed worktrees after `dev rm`, branches with open sessions after `dev close`, open session names outside a repository, flags after `-`, and filenames after `dev share`.
+- Completion covers subcommands and local branches after `dev` (adding remote-only branches when no local candidate matches), refs after `--from` and `dev init`, managed worktrees after `dev rm`, branches with open sessions after `dev close`, open session names outside a repository, flags after `-`, the names of running agents after `dev tell`, and filenames after `dev share` and `--file`.
 - `dev-install` installs the `dev-share` skill (`src/install/dev-share.SKILL.md`) to `~/.agents/skills/dev-share/SKILL.md` and `~/.claude/commands/dev-share.md`, instructing agents to read `.dev/share/log.jsonl` when you send a file and run `dev share <file> -m <note>` when sharing a file with you.
 
 ## Installing, updating, pinning, and rolling back
@@ -581,7 +621,7 @@ All keys are stored in the repository's local git config (`--local`), which work
 | `TMUX`, `TMUX_PANE` | Used to detect tmux, identify the current session, switch only its clients, skip `dev`'s own pane in busy checks, and record pane in `dev share` | set by tmux |
 | `CLAUDE_CODE_SESSION_ID` | Session ID recorded by `dev share` when run under Claude Code | environment |
 | `CODEX_*`, `CURSOR_*`, `OPENCODE_*`, `ANTIGRAVITY_*` (`_SESSION_ID`, `_THREAD_ID`, `_CONVERSATION_ID`) | Session ID recorded by `dev share` when run under Codex, Cursor, OpenCode, or Antigravity | environment |
-| `CLAUDE_CONFIG_DIR` | Claude Code config directory read when archiving sessions and resolving browser titles | `~/.claude` |
+| `CLAUDE_CONFIG_DIR` | Claude Code config directory read when archiving sessions, resolving titles, and sending messages | `~/.claude` |
 | `CODEX_HOME` | Codex home directory read when archiving sessions and resolving browser titles | `~/.codex` |
 | `GROK_HOME` | Grok home directory read when archiving sessions | `~/.grok` |
 

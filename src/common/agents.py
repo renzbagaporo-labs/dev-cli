@@ -46,6 +46,17 @@ class HcDown(Exception):
     """dev's hc server is not running."""
 
 
+class HcBarred(HcDown):
+    """This process may not connect to dev's hc server, as in Codex's sandbox."""
+
+
+class HcSilent(Fail):
+    """dev's hc server runs and gives no answer."""
+
+    def __init__(self):
+        super().__init__("herdr-core, which the agents run in, gives no answer")
+
+
 def hc_binary():
     """herdr-core, beside dev, as it is installed, else on PATH; None without it."""
     beside = HERE / "herdr-core"
@@ -63,20 +74,24 @@ def hc_call(method, timeout=30, **params):
     conn = socket.socket(socket.AF_UNIX)
     conn.settimeout(timeout)
     try:
-        conn.connect(str(HC_SOCKET))
+        with conn:
+            conn.connect(str(HC_SOCKET))
+            with conn.makefile("rw", encoding="utf-8") as stream:
+                stream.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n")
+                stream.flush()
+                for line in stream:
+                    message = json.loads(line)
+                    if message.get("id") == 1:
+                        if "error" in message:
+                            error = message["error"]
+                            raise Fail(f"hc {method}: {error.get('message')} ({(error.get('data') or {}).get('kind', '')})")
+                        return message["result"]
+    except PermissionError:
+        raise HcBarred()
+    except (TimeoutError, socket.timeout):  # Two of them before Python 3.10.
+        raise HcSilent()
     except OSError:
-        conn.close()
-        raise HcDown()
-    with conn, conn.makefile("rw", encoding="utf-8") as stream:
-        stream.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n")
-        stream.flush()
-        for line in stream:
-            message = json.loads(line)
-            if message.get("id") == 1:
-                if "error" in message:
-                    error = message["error"]
-                    raise Fail(f"hc {method}: {error.get('message')} ({(error.get('data') or {}).get('kind', '')})")
-                return message["result"]
+        pass
     raise HcDown()
 
 
@@ -84,7 +99,7 @@ def hc_running():
     try:
         hc_call("server.status", timeout=5)
         return True
-    except (HcDown, OSError):
+    except (HcDown, HcSilent):
         return False
 
 
@@ -129,7 +144,7 @@ def agents_of(name):
     if not hc_binary():
         return []
     try:
-        return [t for t in hc_terminals(labels={"dev.session": name}) if t.get("state") == "live"]
+        return [t for t in hc_terminals(timeout=5, labels={"dev.session": name}) if t.get("state") == "live"]
     except HcDown:
         return []
 

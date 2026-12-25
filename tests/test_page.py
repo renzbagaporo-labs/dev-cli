@@ -905,6 +905,25 @@ x = 1
         self.no_errors()
 
     @real_server
+    def test_a_file_shows_the_agent_it_is_for_by_the_name_it_has_now(self):
+        self.agent_setup()
+        self.dev("feat")
+        agent = self.start_agent(self.pane_of("proj/feat"))
+        own = self.hc_live()[0]["labels"]["dev.id"]
+        self.log_of(self.wt("feat"), ("01:00:00", "a.txt", "me", "", {"to": own, "to_name": "proj-claude-before"}),
+                    ("01:01:00", "b.txt", "me", "", {}), ("01:02:00", "c.txt", "me", "", {"to": "e" * 16, "to_name": "proj-codex-old\nwork"}))
+        window = self.window("proj/feat/")
+        window.until("document.querySelectorAll('.set').length === 3")  # Those for one agent are not among those for all.
+        window.until("document.querySelectorAll('.set h2')[2].innerText.replace(/\\s+/g, ' ').includes('feat 1')")
+        self.assertIn("old work", window.js("document.querySelectorAll('.set h2')[0].innerText.replace(/\\s+/g, ' ')"))
+        self.assertNotIn("for", window.js("document.querySelectorAll('.set h2')[1].innerText.replace(/\\s+/g, ' ')"))
+        self.sh("herdr-core", "send", agent, "title Fix the login", env=self.hc_env())
+        window.until("document.querySelectorAll('.set h2')[2].innerText.replace(/\\s+/g, ' ').includes('fix-the-login')")
+        window.click(".card")
+        window.until("document.querySelector('.by')?.innerText.replace(/\\s+/g, ' ').includes('old work')")
+        self.no_errors()
+
+    @real_server
     def test_all_files_leaves_a_page_whatever_its_links_did(self):
         self.dev("feat")
         self.share(self.wt("feat"), "toc.html", "<body>hi<script>setTimeout(() => { for (let n = 0; n < 5; n++) location.hash = 'x' + n; document.title = 'done'; }, 300)</script>")

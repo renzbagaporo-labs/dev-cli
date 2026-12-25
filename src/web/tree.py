@@ -121,7 +121,7 @@ class Tree:
             agents = live_agents(self.titles, {name: places_of(name, path, branch, repo_name)
                                                for repo_name, rows in repos.items() for name, branch, path, _ in rows})
             self.state = {"version": version(), "terminal": terminal_on(), "repos": [{"name": repo_name, "worktrees": [
-                {"name": name, "label": branch, "main": is_main, "open": name in live, "agents": agents.get(name, []),
+                {"name": name, "label": branch, "main": is_main, "open": name in live, "agents": [{key: value for key, value in agent.items() if key not in ("first", "pid")} for agent in agents.get(name, [])],
                  "files": self.shared(path)} for name, branch, path, is_main in rows]}
                 for repo_name, rows in repos.items()]}
             self.looked = time.monotonic()
@@ -134,8 +134,9 @@ class Tree:
         with self.lock:
             names = self.titles.read(NAMED, lambda path: named(), {})
             for entry in entries:
-                if isinstance(entry.get("agent"), str) and entry["agent"] in names:
-                    entry["by"] = names[entry["agent"]]
+                for who, name in (("agent", "by"), ("to", "to_name")):
+                    if isinstance(entry.get(who), str) and entry[who] in names:
+                        entry[name] = names[entry[who]]
                 if title := self.titles.of_session(entry.get("from"), entry.get("session"), folder):
                     entry["title"] = title
         return entries

@@ -11,7 +11,7 @@ from common.names import kind_in, name_of, serves
 from common.repositories import require_repo
 from common.runtime import Fail, run, tmux
 from common.sessions import dev_sessions, session
-from common.sharing import page_url, share_file, start_server
+from common.sharing import open_file, page_url, share_file, start_server
 
 def parents():
     """(pid, its command line's words) of the processes dev runs under, the nearest first. The first process counts: in
@@ -73,10 +73,10 @@ def cmd_share(file, note, sender, given_session, curl):
         return print(url)
     found, pid, own = agent()
     try:
-        with open(file, "rb") as src:
+        with open_file(file) as src:
             entry = share_file(top / ".dev/share", src, file.name, note, sender or found,
                                given_session or (session_id(pid) if pid else ""), pane(),
                                **({} if sender or given_session or not own else {"agent": own, "by": name_of(own)}))
-    except (FileNotFoundError, IsADirectoryError, PermissionError) as error:
+    except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
         raise Fail(f"cannot share {file}: {error.strerror}")
     print(f"{url}#{quote(entry['file'])}")

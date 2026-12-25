@@ -339,7 +339,7 @@ const extOf = name => (/\.([^.]+)$/.exec(name)?.[1] || 'file').toUpperCase().sli
 // What the log says as a whole, worked out once when it is loaded rather than for each card: the entries of each name,
 // the sets, and each agent's sessions, in the order they first sent something.
 let copies = new Map(), groups = [], sessions = new Map();
-const senderKey = e => (e.agent ? [e.agent] : [e.from, e.session || '', e.pane || '']).join('\t');
+const senderKey = e => [...(e.agent ? [e.agent] : [e.from, e.session || '', e.pane || '']), e.to || e.to_name].join('\t');
 function digest() {
   copies = new Map(); groups = sets(); sessions = new Map();
   const of = (map, key) => map.get(key) || map.set(key, []).get(key);
@@ -368,8 +368,13 @@ function sender(e) {
   return { kind, name: plain(kindName(kind) + (of.length > 1 ? ', session ' + (n < 26 ? String.fromCharCode(65 + n) : n + 1) : '')),
     tip: [e.session && 'session ' + e.session, e.pane && 'tmux pane ' + e.pane].filter(Boolean).join(', ') };
 }
+// The one agent a file is for, sent with dev tell, by the name it has now or had last.
+function sentTo(e) {
+  const to = e.to && current()?.agents.find(a => a.id === e.to), name = to?.name || e.to_name, kind = to?.kind || /-(claude|codex)-/.exec(name)?.[1] || '';
+  return name ? [el('span', { className: 'mut', textContent: 'for' }), ...(kind ? [logo(kind)] : []), named(parted(shortName(name, here().split('/')[0], kind)), name)] : [];
+}
 // The logo and name; the name alone for you.
-const from = e => { const s = sender(e); return mark(el('span', { className: 'from' }, ...(s.kind ? [logo(s.kind)] : []), named(s.name, whole(s.name) + (s.tip ? ': ' + s.tip : ''))), { 'data-from': e.file }); };
+const from = e => { const s = sender(e); return mark(el('span', { className: 'from' }, ...(s.kind ? [logo(s.kind)] : []), named(s.name, whole(s.name) + (s.tip ? ': ' + s.tip : '')), ...sentTo(e)), { 'data-from': e.file }); };
 // The senders on the page by what they are called now, with nothing around them drawn again.
 let painted = [];
 function paintSenders() {
@@ -569,7 +574,7 @@ async function load(name) {
     const got = await ask(urlOf(name) + 'log');
     if (here() !== name || got === raw && logOf === name && looked === file) return;
     raw = got;
-    log = got.filter(e => typeof e?.file === 'string' && typeof e.time === 'string').map(e => ({ ...e, size: Number(e.size) || 0, from: String(e.from || 'me'), ...Object.fromEntries(['agent', 'by'].map(k => [k, typeof e[k] === 'string' ? e[k] : ''])), note: typeof e.note === 'string' ? e.note : '' }));
+    log = got.filter(e => typeof e?.file === 'string' && typeof e.time === 'string').map(e => ({ ...e, size: Number(e.size) || 0, from: String(e.from || 'me'), ...Object.fromEntries(['agent', 'by', 'to', 'to_name'].map(k => [k, typeof e[k] === 'string' ? e[k] : ''])), note: typeof e.note === 'string' ? e.note : '' }));
     digest(); logOf = name; looked = file; route();
   } catch { /* The next poll asks again. */ } finally { if (loading === name) loading = ''; }
 }
