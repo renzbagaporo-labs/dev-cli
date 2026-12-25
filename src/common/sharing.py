@@ -167,12 +167,12 @@ def share_file(root, src, name, note, sender, session_id="", pane="", upload="",
              **({"agent": agent, "by": by} if agent else {}), **({"to": to, "to_name": to_name} if to_name else {})}
     with share_folder(root, linked) as (share, path):
         try:
-            return write_share(share, path, src, entry)
+            return write_share(share, path, src, entry, linked)
         except FileNotFoundError:
             raise Fail(f"{path} went while the file was written, as dev rm takes it; nothing is shared")
 
 
-def write_share(share, path, src, entry):
+def write_share(share, path, src, entry, linked):
     """share_file's work in the open folder share, which is the one at path."""
     # A log that is a pipe does not hold it up.
     at = lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666, dir_fd=share)
@@ -209,6 +209,8 @@ def write_share(share, path, src, entry):
                     raise
                 raise Fail(f"{path / 'log.jsonl'} is a link, which dev share does not write through")
             with log:
+                if not linked and os.fstat(log.fileno()).st_nlink != 1:
+                    raise Fail(f"{path / 'log.jsonl'} is a file somewhere else too, which an agent's tools do not write to")
                 fcntl.flock(log, fcntl.LOCK_EX)  # The server's threads and dev share append alike.
                 log.seek(0)
                 before = logged(log.read()) if entry.get("upload") else []
@@ -217,12 +219,21 @@ def write_share(share, path, src, entry):
                     return sent
                 if not os.path.samestat(os.stat(path), os.fstat(share)):
                     raise FileNotFoundError  # Another folder is there now, where nobody would find the file.
+                line, size = (json.dumps(entry) + "\n").encode(), os.fstat(log.fileno()).st_size
                 os.rename(part, target, src_dir_fd=share, dst_dir_fd=share)
-                log.write(json.dumps(entry) + "\n")
+                part = ""  # From here on that name may be another upload's.
+                try:
+                    if os.write(log.fileno(), line) < len(line):  # Not by log, which would try again as it closes.
+                        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+                except BaseException:
+                    os.unlink(target, dir_fd=share)
+                    os.ftruncate(log.fileno(), size)
+                    raise
         return entry
-    except BaseException:  # Only on failure: once renamed, the .part name may be another upload's.
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(part, dir_fd=share)
+    except BaseException:
+        if part:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(part, dir_fd=share)
         raise
 
 

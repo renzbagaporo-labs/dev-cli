@@ -224,6 +224,32 @@ class NameTests(unittest.TestCase):
                 self.assertEqual([Path("share")], [path.relative_to(root / "outside") for path in (root / "outside").rglob("*")])
                 self.assertTrue(written)
 
+    def test_a_file_that_cannot_be_logged_is_not_kept_and_no_other_upload_is_touched(self):
+        with tempfile.TemporaryDirectory() as root:
+            share, write = Path(root) / ".dev/share", os.write
+            share.mkdir(parents=True)
+            send = lambda **given: sharing.share_file(root, io.BytesIO(b"x"), "a", "", "me", upload="1", **given)
+
+            def full(file, line):
+                [target] = share.glob("*-a")
+                (share / f".{target.name}.part").write_text("another's")
+                return write(file, line[:9])
+
+            with mock.patch.object(sharing.os, "write", full), self.assertRaises(OSError):
+                send()
+            [left] = share.glob(".*.part")
+            self.assertEqual(("another's", "", []), (left.read_text(), (share / "log.jsonl").read_text(), [*share.glob("2*-a*")]))
+            left.unlink()
+            self.assertEqual(send(), send())
+            self.assertEqual(1, len([*share.glob("2*-a*")]))
+            # A log that is a file elsewhere too is not for an agent's tools.
+            os.link(share / "log.jsonl", Path(root) / "elsewhere")
+            text = (share / "log.jsonl").read_text()
+            with self.assertRaises(Fail):
+                sharing.share_file(root, io.BytesIO(b"x"), "b", "", "codex", linked=False)
+            self.assertEqual((text, []), ((Path(root) / "elsewhere").read_text(), [*share.glob("*-b*")] + [*share.glob(".*.part")]))
+            sharing.share_file(root, io.BytesIO(b"x"), "b", "", "me")
+
     def test_a_message_that_may_have_arrived_is_not_said_to_have_failed(self):
         session = {"sessionId": "x", "peerProtocol": 1, "messagingSocketPath": "/x"}
         agent = {**an_agent("dev-claude-1"), "state": ""}
