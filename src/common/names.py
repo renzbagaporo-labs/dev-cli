@@ -214,6 +214,45 @@ def places():
                             configured_name(path)) for _, name, path in dev_sessions()}
 
 
+def program_at(words):
+    """Where in a command line, given as its words, the program is: a script follows the runtime that runs it, and the
+    runtime's own options."""
+    if not words or not re.fullmatch(r"node(js)?|bun|deno|python[\d.]*", Path(words[0]).name.lower()):
+        return 0
+    at = 1
+    while at < len(words) and (words[at].startswith("-") or words[at] == "run"):
+        at += 2 if words[at] in ("-r", "--require", "--import", "--loader", "-C", "-W", "-X") else 1  # With its value.
+    return at
+
+
+def kind_in(words):
+    """Which agent a command line, given as its words, is of; "" for none."""
+    if any("/cursor-agent/" in word for word in words[:3]):
+        return "cursor"  # Which its command agent does not tell.
+    at = program_at(words)
+    if at >= len(words):
+        return ""
+    if re.search(r"/claude-code/cli\.m?js$|/claude/versions/[^/]+$", words[at]):
+        return "claude"
+    # codex-<platform> say, or codex.js. cursor itself is the editor, in whose terminal you may be.
+    match = re.fullmatch(AGENTS + (r"(\.js|-[^.]*)?" if at else r"(-.*)?"), Path(words[at]).name.lower())
+    return match[1] if match and match[0] != "cursor" else ""
+
+
+def serves(words):
+    """Whether a command line, given as its words, is of the background server that several codex or agy share: by its first
+    argument that is no option, as its prompt may say anything."""
+    if kind_in(words) not in ("codex", "agy"):
+        return False
+    rest = iter(words[program_at(words) + 1:])
+    for word in rest:
+        if not word.startswith("-"):
+            return word in ("app-server", "server")
+        if word in ("-c", "--config", "--enable", "--disable", "-p", "--profile", "-C", "--cd", "-m", "--model"):
+            next(rest, "")  # Its value.
+    return False
+
+
 def title_slug(title):
     """The first words of a title as a part of a name: small letters and digits of any language, and -."""
     kept = "".join(c if unicodedata.category(c)[0] in "LM" or c.isdecimal() else " " for c in unicodedata.normalize("NFC", title.lower()))
@@ -283,25 +322,16 @@ def live_agents(titles, places):
         commands[pid] = command[0].split() if command else []
         children.setdefault(parent, []).append(pid)
 
-    def kind_of(pid):
-        words = commands.get(pid) or [""]
-        if any("/cursor-agent/" in word for word in words[:3]):
-            return "cursor"  # Which its command agent does not tell.
-        names = [Path(word).name.lower() for word in words[:2]]
-        # The program, or the script a runtime runs.
-        for name in names if re.fullmatch(r"node|bun|deno|python[\d.]*", names[0]) else names[:1]:
-            if match := re.fullmatch(AGENTS + r"(\.js|-.*)?", name):
-                return match[1]
-        return ""
-
     def agents_in(pid):
         """(kind, pid) of the agents under the process pid, kind an hc terminal for one attached there; what an agent
         itself runs is not looked at."""
         words = commands.get(pid) or [""]
         if len(words) > 2 and Path(words[0]).name == "herdr-core" and words[1] == "attach":
             return [(hc.pop(words[2]), "")] if words[2] in hc else []
-        if kind := kind_of(pid):
-            return [(kind, pid)]
+        if kind := kind_in(words):
+            # A script that runs the program itself, as Codex's from npm does, stands for it.
+            inner = [child for child in children.get(pid, []) if program_at(words) and kind_in(commands[child]) == kind]
+            return agents_in(inner[0]) if inner else [(kind, pid)]
         return [found for child in children.get(pid, []) for found in agents_in(child)]
 
     def add(name, kind, pid, title, pane_at):

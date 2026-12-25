@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from common.runtime import DATA, HERE, Fail, held, read_lines, unmarked
+from common.runtime import DATA, HERE, Fail, held, read_lines, run, unmarked
 from common.sessions import client_session, is_dev_session
 
 AGENTS = r"(claude|codex|agy|cursor|opencode|grok)"
@@ -194,6 +194,15 @@ def names_for(kind, session, terminals):
     return f"dev-{kind}-{last + 1}", next(name for name in first if name not in taken)
 
 
+def own_process(real, args):
+    """What codex is to be started with besides args so that its commands and MCP servers are its own children, and its
+    sessions its own. By default all of a user's codex share one background server, which has them all, with the
+    environment of the codex that started it."""
+    if any(arg.split("=")[0] in ("--no-daemon", "--remote") for arg in args):
+        return []
+    return ["--no-daemon"] if "--no-daemon" in run(real, "--help", check=False).stdout else []
+
+
 def cmd_agent(kind, args):
     """dev __agent <kind> [args]: the agent in an hc terminal, this pane on it; as it is outside a dev
     session, off a terminal, for a headless run, or without herdr-core."""
@@ -206,6 +215,8 @@ def cmd_agent(kind, args):
     if not wrap:
         os.execv(real, [kind, *args])
     hc_start()
+    if kind == "codex":
+        args = [*own_process(real, args), *args]
     env = {k: v for k, v in unmarked().items() if not k.startswith("HC_")}
     with contextlib.ExitStack() as locked:
         with contextlib.suppress(OSError):  # Better an agent without the lock than none.
@@ -213,15 +224,15 @@ def cmd_agent(kind, args):
         name, first = names_for(kind, full[3:], hc_terminals())
         # The id tells it from any other for good, also should NAMED get lost and its number be given again.
         own = secrets.token_hex(8)
-        run = lambda name: hc_call("terminal.run", argv=[real, *args], cwd=os.getcwd(), name=name, env=env, no_parent=True,
-                                   no_notify=True, rm=True, labels={
-                                       "dev.session": full[3:], "dev.kind": kind, "dev.pane": os.environ.get("TMUX_PANE", ""),
-                                       "dev.id": own, "dev.first": first})
+        start = lambda name: hc_call("terminal.run", argv=[real, *args], cwd=os.getcwd(), name=name, env=env, no_parent=True,
+                                     no_notify=True, rm=True, labels={
+                                         "dev.session": full[3:], "dev.kind": kind, "dev.pane": os.environ.get("TMUX_PANE", ""),
+                                         "dev.id": own, "dev.first": first})
         try:
-            run(name)
+            start(name)
         except Fail:  # Its number is taken after all.
             name = f"dev-{kind}-{own}"
-            run(name)
+            start(name)
         record([{"id": own, "name": first, "ref": name, "kind": kind, "worktree": full[3:]}])
     attach(name, kind)
 

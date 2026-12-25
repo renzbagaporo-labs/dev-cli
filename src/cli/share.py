@@ -5,46 +5,41 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
-from common.agents import AGENTS, HcDown, hc_agents
+from common.agents import HcDown, hc_agents
 from common.login import stored, upload_key
-from common.names import name_of
+from common.names import kind_in, name_of, serves
 from common.repositories import require_repo
 from common.runtime import Fail, run, tmux
 from common.sessions import dev_sessions, session
 from common.sharing import page_url, share_file, start_server
 
-def serves(words):
-    """Whether the arguments of a codex or agy, words, run it as a background server: by the first that is no option."""
-    words = iter(words)
-    for word in words:
-        if not word.startswith("-"):
-            return word in ("app-server", "server")
-        if word in ("-c", "--config", "--enable", "--disable", "-p", "--profile", "-C", "--cd", "-m", "--model"):
-            next(words, "")  # Its value.
-    return False
+def parents():
+    """(pid, its command line's words) of the processes dev runs under, the nearest first. The first process counts: in
+    Codex's sandbox it is Codex's."""
+    pid = os.getppid()
+    while pid > 0:
+        out = run("ps", "-ww", "-o", "ppid=,command=", "-p", str(pid), check=False).stdout.split()
+        if len(out) < 2:
+            break
+        yield str(pid), out[1:]
+        pid = int(out[0])
 
 
 def agent():
     """(claude, codex, agy, cursor, opencode or grok, its pid, its id where dev started it), from the processes dev runs
     under, else ("me", "", "")."""
-    pid, kind, own = os.getppid(), "", ""
+    kind, own = "", ""
     try:
         ours = {str(t["pid"]): t["labels"] for t in hc_agents()}
     except (Fail, HcDown, OSError):
         ours = {}
-    while pid > 1:
-        out = run("ps", "-o", "ppid=,command=", "-p", str(pid), check=False).stdout.split()
-        if len(out) < 2:
+    for pid, words in parents():
+        if found := kind_in(words):
+            kind, own = kind or found, own or pid
+        if serves(words):  # The one several codex or agy share, under any of them.
             break
-        # The program, or the script a runtime such as node runs: claude, codex-<platform>, cursor-agent.
-        for n, word in enumerate(out[1:3], 2):
-            if match := re.match(AGENTS, Path(word).name.lower()):
-                kind, own = kind or match[1], own or str(pid)
-                if match[1] in ("codex", "agy") and serves(out[n:]):  # The one several codex or agy share, under any of them.
-                    return kind, own, ""
-        if str(pid) in ours:
-            return kind or "me", own, ours[str(pid)].get("dev.id", "") if kind == ours[str(pid)].get("dev.kind") else ""
-        pid = int(out[0])
+        if pid in ours:
+            return kind or "me", own, ours[pid].get("dev.id", "") if kind == ours[pid].get("dev.kind") else ""
     return kind or "me", own, ""
 
 

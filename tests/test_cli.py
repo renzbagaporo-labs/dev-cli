@@ -1455,7 +1455,8 @@ class CliTests(DevCase):
         agents = self.root / "agents"
         agents.mkdir(exist_ok=True)
         script = agents / name
-        script.write_text(f'#!/bin/sh\necho $$ > "{self.root}/{name}.pid"\n"{sys.executable}" "{DEV}" share "$@"\n')
+        script.write_text(f'#!{sys.executable}\nimport os, subprocess, sys\nopen("{self.root}/{name}.pid", "w").write(str(os.getpid()))\n'
+                          f'sys.exit(subprocess.run([sys.executable, "{DEV}", "share", *sys.argv[1:]]).returncode)\n')
         script.chmod(0o755)
         return script
 
@@ -1506,6 +1507,10 @@ class CliTests(DevCase):
         self.sh(str(self.fake_agent("agy")), "a.txt", cwd=wt)
         entry = self.shared(wt)[-1]
         self.assertEqual(("agy", (self.root / "agy.pid").read_text().strip()), (entry["from"], entry["session"]))
+        # A script of yours that only begins like one is none.
+        (self.root / "claude-ping.sh").write_text(f'"{sys.executable}" "{DEV}" share a.txt\ntrue\n')
+        self.sh("bash", str(self.root / "claude-ping.sh"), cwd=wt)
+        self.assertEqual("me", self.shared(wt)[-1]["from"])
         # Claude Code's other *_SESSION_ID say nothing; --from and --session say otherwise.
         self.sh(str(self.fake_agent("claude")), "a.txt", "--from", "reviewer", "--session", "s-42", cwd=wt,
                 env={"CLAUDE_CODE_SSE_SESSION_ID": "no"})
@@ -1527,7 +1532,7 @@ class CliTests(DevCase):
         def told(name, program, args):
             """Whether the entry of a file shared by program, run with args under the agent name, has the agent's id."""
             script = self.fake_agent(program)
-            script.write_text(script.read_text().replace('"$@"', "a.txt"))
+            script.write_text(script.read_text().replace("*sys.argv[1:]", '"a.txt"'))
             count = len(self.shared(wt)) if (wt / ".dev/share/log.jsonl").exists() else 0
             self.sh("herdr-core", "send", name, f"run {script} {args}", env=self.hc_env())
             self.wait_for(lambda: (wt / ".dev/ran_0.txt").exists(), "the file")

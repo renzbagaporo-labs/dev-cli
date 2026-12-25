@@ -45,6 +45,9 @@ GITCONFIG = """\
 # has it run a command, "work" keeps it working until "rest", and a line with block in it leaves it blocked.
 FAKE_AGENT = r"""#!/usr/bin/env python3
 import os, subprocess, sys
+if "--help" in sys.argv:
+    print("--no-daemon")
+    sys.exit(0)
 if "--version" in sys.argv:
     print("fake claude 1.0")
     sys.exit(0)

@@ -12,7 +12,7 @@ import unittest
 from support import DEV, DevCase
 
 sys.path.insert(0, str(DEV.parent))
-from common.names import Titles, codex_on_screen, shown_names, title_slug  # noqa: E402
+from common.names import Titles, codex_on_screen, kind_in, serves, shown_names, title_slug  # noqa: E402
 
 CODEX_ID, AGY_ID = "01a2adb5-f9ca-76f3-aa2f-b7d8be237895", "8c0f1d6e-0000-4000-8000-000000000001"
 
@@ -274,6 +274,33 @@ class NameTests(DevCase):
             self.sh("tmux", "send-keys", "-t", pane, f"export PATH={self.root / 'bin'}:$PATH; {sys.executable} {DEV} __agent claude", "Enter")
             self.wait_for(lambda: "waiting for another agent to start" in self.sh("tmux", "capture-pane", "-p", "-t", pane).stdout, "the message")
         self.shows("proj-claude-one-1", "proj-claude-two-1")
+
+    def test_only_an_agents_own_program_is_taken_for_it(self):
+        for line, kind in (("claude --resume x", "claude"), ("/opt/bin/codex-x86_64-unknown-linux-musl", "codex"), ("node /usr/lib/codex.js", "codex"),
+                           ("python3 /tmp/bin/agy", "agy"), ("/home/x/.local/bin/cursor-agent", "cursor"),
+                           ("node /home/x/.local/share/cursor-agent/versions/1/index.js", "cursor"), ("bash claude-ping.sh", ""),
+                           ("nodejs --max-old-space-size=9 -r /x/y.js /usr/bin/claude -c", "claude"), ("node -r claude", ""), ("node", ""),
+                           ("node /x/@anthropic-ai/claude-code/cli.js", "claude"), ("/home/x/.local/share/claude/versions/2.1.358 -c", "claude"),
+                           ("python3 claude-ping.py", ""), ("/usr/share/cursor/cursor --type=utility", ""), ("vim codex", ""), ("", "")):
+            self.assertEqual(kind, kind_in(line.split()), line)
+        for line, server in (("codex app-server --listen unix://", True), ("node /x/codex -c a=b app-server", True), ("agy server", True),
+                             ("codex --no-daemon the app-server crashed", False), ("codex", False), ("claude server", False),
+                             ("bash -c dev share codex app-server", False)):
+            self.assertEqual(server, serves(line.split()), line)
+
+    def test_codex_runs_without_the_server_its_sessions_share(self):
+        self.start("one", "codex")
+        self.assertEqual([["--no-daemon"]], [t["argv"][1:] for t in self.hc_live()])
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc")
+    def test_the_program_a_script_runs_is_the_agent(self):
+        (self.root / "bin/codex").rename(self.root / "codex")
+        (self.root / "bin/codex").write_text(f"#!{sys.executable}\nimport subprocess, sys\nsubprocess.run(['{self.root}/codex', *sys.argv[1:]])\n")
+        (self.root / "bin/codex").chmod(0o755)
+        self.start("one", "codex")
+        self.write(".codex/session_index.jsonl", {"id": CODEX_ID, "thread_name": "My own"})
+        self.say("dev-codex-1", f"open {self.write(f'.codex/thread-writer-locks/{CODEX_ID}.lock')}")
+        self.shows("proj-codex-my-own")
 
     def test_a_title_becomes_a_short_part_of_a_name(self):
         for title, slug in (("Move the gauge connector", "move-the-gauge-connector"), ("Caf\u00e9: fix #12!", "caf\u00e9-fix-12"),
