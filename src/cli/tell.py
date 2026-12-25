@@ -12,7 +12,7 @@ import unicodedata
 from pathlib import Path
 
 from cli.share import agent as sender
-from cli.share import session_id
+from cli.share import session_id, within
 from common.agents import AGENTS, HC_SOCKET, LASTING, HcBarred, HcDown, hc_agents, recorded
 from common.names import Titles, claude_session, live_agents, opened, places, program_at
 from common.runtime import Fail, unmarked
@@ -270,7 +270,7 @@ def send_files(files, message, me, agent):
     pid = (me or {}).get("via", "")
     with contextlib.ExitStack() as opened_files:
         try:
-            sources = [opened_files.enter_context(open_file(file)) for file in files]  # All, before the first is sent.
+            sources = [opened_files.enter_context(open_file(file, within())) for file in files]  # All, before the first is sent.
         except Fail as error:
             raise Fail(f"{error}; nothing is sent")
         except OSError as error:

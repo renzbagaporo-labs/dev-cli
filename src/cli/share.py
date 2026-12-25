@@ -2,6 +2,7 @@
 
 import os
 import re
+import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
@@ -51,6 +52,17 @@ def session_id(pid):
     return next((os.environ[k] for k in keys if os.environ.get(k)), pid)
 
 
+def within():
+    """The folders an agent may share files from with the tools of dev mcp, which run outside its sandbox: its worktree
+    and the one for temporary files. None for any, in a shell."""
+    if not os.environ.get("DEV_MCP"):
+        return None
+    top = run("git", "rev-parse", "--show-toplevel", check=False).stdout.strip()
+    top = Path(top).resolve() if top else None
+    home = Path.home().resolve()
+    return [*([top] if top and top not in (home, *home.parents) else []), Path(tempfile.gettempdir()).resolve()]
+
+
 def pane():
     """The tmux window.pane dev runs in, as dev ls -l lists it, or ""."""
     if not os.environ.get("TMUX_PANE"):
@@ -73,10 +85,10 @@ def cmd_share(file, note, sender, given_session, curl):
         return print(url)
     found, pid, own = agent()
     try:
-        with open_file(file) as src:
+        with open_file(file, within()) as src:
             entry = share_file(top / ".dev/share", src, file.name, note, sender or found,
                                given_session or (session_id(pid) if pid else ""), pane(),
-                               **({} if sender or given_session or not own else {"agent": own, "by": name_of(own)}))
+                               **({} if sender or not own else {"agent": own, "by": name_of(own)}))
     except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
         raise Fail(f"cannot share {file}: {error.strerror}")
     print(f"{url}#{quote(entry['file'])}")

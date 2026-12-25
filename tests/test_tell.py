@@ -6,12 +6,18 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from support import DEV, FAKE_AGENT, DevCase
 
 sys.path.insert(0, str(DEV.parent))
 from cli.tell import find, letter, plain  # noqa: E402
+from common import sharing  # noqa: E402
 from common.runtime import Fail  # noqa: E402
 
 # What Claude Code and Codex have for others' messages. Claude Code: a socket, named in a file for its process, and a
@@ -63,6 +69,8 @@ if os.path.exists(".dev/fork"):
 if os.path.exists(".dev/first"):
     loaded = [*session(3, False)]
 """ + FAKE_AGENT.partition("\n")[2]
+
+META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
 
 
 def an_agent(ref, name="", worktree="proj/one", first="", kind=""):
@@ -133,6 +141,29 @@ class NameTests(unittest.TestCase):
             self.assertNotIn("<", plain(f"x {tag}"))
         same = "if a < b and c <d>: # A message from x\n\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \U0001f468\u200d\U0001f469"
         self.assertEqual(same, plain(same))
+
+    def test_a_file_outside_is_never_opened_however_its_folders_change_meanwhile(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root).resolve()
+            for folder in ("worktree", "worktree/inside", "outside"):
+                (root / folder).mkdir()
+                (root / folder / "id").write_text(folder)
+            inside = root / "worktree/inside"
+            swapping = subprocess.Popen([sys.executable, "-c", "import os, sys\ninside, outside = sys.argv[1:]\nwhile True:\n"
+                                         "    os.rename(inside, inside + '-'); os.symlink(outside, inside)\n"
+                                         "    os.unlink(inside); os.rename(inside + '-', inside)", str(inside), str(root / "outside")])
+            read, end = set(), time.monotonic() + 3
+            while time.monotonic() < end:
+                try:
+                    with sharing.open_file(inside / "id", [root / "worktree"]) as file:
+                        read.add(file.read())
+                except (Fail, OSError):
+                    pass
+            swapping.kill()
+            swapping.wait()
+            self.assertEqual({b"worktree/inside"}, read)
+            with mock.patch.object(sharing, "path_of", return_value=None), self.assertRaises(Fail):  # Where nothing tells.
+                sharing.open_file(root / "worktree/id", [root / "worktree"])
 
     def test_a_sender_is_the_developer_only_without_an_agent(self):
         self.assertIn("developer", letter("x", None, [])[0])
@@ -325,6 +356,147 @@ class TellTests(DevCase):
         self.addCleanup(self.sh, "kill", "-CONT", *serves, check=False)  # Before it is told to stop.
         for command in (("tell", "claude", "x"), ("ls", "-l")):
             self.assertEqual(1, len(self.dev(*command, ok=False).splitlines()))
+
+    def serve(self, cwd=None):
+        process = subprocess.Popen([sys.executable, str(self.program), "mcp"], cwd=cwd or self.main, env=self.env, text=True,
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for end in (process.stderr.close, process.stdout.close, process.stdin.close, process.wait, process.kill):  # Last first.
+            self.addCleanup(end)
+
+        def ask(line):
+            """The answer to a line, or to a request of the method and params given."""
+            process.stdin.write((line if isinstance(line, str) else json.dumps({"jsonrpc": "2.0", "id": 1, **line})) + "\n")
+            process.stdin.flush()
+            timer = threading.Timer(60, process.kill)
+            timer.start()
+            answer = json.loads(process.stdout.readline())
+            timer.cancel()
+            self.assertEqual("2.0", answer["jsonrpc"])
+            return answer
+
+        ask.process = process
+        return ask
+
+    def use(self, ask, name, meta=META, **arguments):
+        result = ask({"method": "tools/call", "params": {"name": name, "arguments": arguments, "_meta": meta}})["result"]
+        return result["isError"], result["content"][0]["text"]
+
+    def test_mcp_speaks_each_revision_and_refuses_what_is_none_of_it(self):
+        ask = self.serve()
+        code = lambda line: ask(line)["error"]["code"]
+        # With a version in each request.
+        found = ask({"method": "server/discover", "params": {"_meta": META}})["result"]
+        self.assertEqual((["2026-07-28"], "complete"), (found["supportedVersions"], found["resultType"]))
+        self.assertEqual("dev-cli", found["_meta"]["io.modelcontextprotocol/serverInfo"]["name"])
+        listed = ask({"method": "tools/list", "params": {"_meta": META}})["result"]
+        self.assertEqual(["agents", "tell", "share"], [tool["name"] for tool in listed["tools"]])
+        self.assertEqual([True, False, False], [tool["annotations"]["readOnlyHint"] for tool in listed["tools"]])
+        self.assertLessEqual({"ttlMs", "cacheScope"}, set(listed))
+        wrong = ask({"method": "tools/list", "params": {"_meta": {**META, "io.modelcontextprotocol/protocolVersion": "1900-01-01"}}})
+        self.assertEqual((-32022, ["2026-07-28"], "1900-01-01"),
+                         (wrong["error"]["code"], wrong["error"]["data"]["supported"], wrong["error"]["data"]["requested"]))
+        self.assertEqual(-32602, code({"method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}}))
+        self.assertEqual(-32602, code({"method": "tools/list"}))
+        self.assertEqual(-32601, code({"method": "prompts/list", "params": {"_meta": META}}))
+        self.assertEqual(-32602, code({"method": "tools/call", "params": {"name": "rm", "_meta": META}}))
+        self.assertEqual(-32602, code({"method": "tools/call", "params": {"name": "agents", "arguments": [], "_meta": META}}))
+        # What is no message at all; a notification and an answer get nothing, so the next line read is the next one's.
+        for line, expected in (("{", -32700), ("[" * 100000, -32700), ("\u00e9", -32700), ("[]", -32600), ("3", -32600),
+                               ('{"jsonrpc":"2.0","id":null,"method":"ping"}', -32600), ('{"jsonrpc":"2.0","id":7}', -32600),
+                               ('{"id":7,"method":"ping"}', -32600), ('{"jsonrpc":"2.0","id":7,"method":"ping","params":3}', -32602)):
+            with self.subTest(line=line[:60]):
+                self.assertEqual(expected, code(line))
+        ask.process.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n\n{"jsonrpc":"2.0","id":5,"result":{}}\n'
+                                '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":[]}}\n')
+        self.assertEqual("x", ask({"id": "x", "method": "ping"})["id"])
+        # A tool's own arguments are for the agent to mend: a result, not a protocol error.
+        for arguments in ({}, {"agent": "x"}, {"agent": "x", "message": 3}, {"agent": "x", "message": "y", "files": "z"},
+                          {"agent": "x", "message": "y", "more": "z"}, {"agent": "x", "message": None},
+                          {"agent": "x", "message": "half \ud800"}, {"agent": "x", "message": "y" * 300000}):
+            self.assertTrue(self.use(ask, "tell", **arguments)[0], arguments)
+        # Begun with initialize.
+        old = self.serve()
+        for asked, given in (("2025-06-18", "2025-06-18"), ("2025-11-25", "2025-11-25"), ("2024-11-05", "2025-11-25")):
+            begun = old({"method": "initialize", "params": {"protocolVersion": asked, "capabilities": {}, "clientInfo": {}}})["result"]
+            self.assertEqual((given, "dev-cli"), (begun["protocolVersion"], begun["serverInfo"]["name"]))
+        self.assertEqual({"tools"}, set(old({"method": "tools/list"})["result"]))
+        self.assertEqual((False, "[]"), self.use(old, "agents", meta={}))
+        old.process.stdin.close()
+        self.assertEqual(0, old.process.wait(timeout=20))
+
+    def test_mcp_tools_do_what_the_commands_do(self):
+        claude, codex = self.started("one", title="Fix the login"), self.started("two", "codex")
+        self.dev("main")
+        ask = self.serve()
+        failed, text = self.use(ask, "agents")
+        self.assertFalse(failed)
+        self.assertEqual([{"name": "proj-claude-fix-the-login", "id_name": claude, "worktree": "proj/one",
+                           "kind": "claude", "title": "Fix the login", "state": "idle"},
+                          {"name": "proj-codex-two-1", "id_name": codex, "worktree": "proj/two", "kind": "codex", "title": "",
+                           "state": "idle"}], sorted(json.loads(text), key=lambda agent: agent["worktree"]))
+        (self.main / "-n.txt").write_text("notes")
+        failed, text = self.use(ask, "tell", agent="codex", message="--look at this", files=["-n.txt"])
+        self.assertFalse(failed, text)
+        self.assertIn("queued", text)
+        self.assertIn("\n--look at this\n", self.came("two", "codex"))
+        # It is no agent dev knows that started this server, and still not the developer.
+        self.assertIn("Message from a program in proj:", self.came("two", "codex"))
+        self.assertEqual(("proj-codex-two-1", "agent"), tuple(self.shared(self.wt("two"))[0][key] for key in ("to_name", "from")))
+        self.assertFalse(self.use(ask, "share", file="first.txt", note=None)[0])
+        self.assertEqual("", self.shared(self.main)[-1]["note"])
+        failed, text = self.use(ask, "tell", agent="nobody", message="x")
+        self.assertTrue(failed)
+        self.assertIn(claude, text)
+        failed, text = self.use(ask, "share", file="-n.txt", note="-the notes")
+        self.assertFalse(failed, text)
+        entry = self.shared(self.main)[-1]
+        self.assertTrue(text.endswith(f"/proj/#{entry['file']}"), text)
+        self.assertEqual(("-the notes", "agent"), (entry["note"], entry["from"]))
+        self.assertTrue(self.use(ask, "share", file="nope")[0])
+
+    def test_mcp_takes_files_only_from_the_worktree_and_the_folder_for_temporary_ones(self):
+        self.started("one")
+        other = self.started("two")
+        temporary, wt = self.root / "temporary", self.wt("one")
+        temporary.mkdir()
+        self.env["TMPDIR"] = str(temporary)
+        for file in (self.home / "id", self.main / "id", wt / "id", temporary / "id"):
+            file.write_text("x")
+        (wt / "link").symlink_to(self.home / "id")
+        (wt / "folder").symlink_to(self.home)
+        (wt / "inside").symlink_to(wt / "id")
+        ask = self.serve(wt)
+        for file, taken in (("id", True), ("inside", True), (temporary / "id", True), (self.home / "id", False), (self.main / "id", False),
+                            ("link", False), ("folder/id", False), (os.path.relpath(self.home / "id", wt), False), ("/dev/zero", False)):
+            for tool, more in (("share", {"file": str(file)}), ("tell", {"agent": other, "message": "x", "files": [str(file)]})):
+                failed, text = self.use(ask, tool, **more)
+                self.assertEqual(taken, not failed, text)
+                self.assertRegex(text, "http|delivered" if taken else "from there alone|not a regular file")
+        self.assertEqual((3, 3), (len(self.shared(wt)), len(self.shared(self.wt("two")))))
+        self.assertEqual(0, self.sh(sys.executable, str(self.program), "share", str(self.home / "id"), cwd=wt).returncode)
+
+    def test_mcp_started_by_an_agent_sends_as_that_agent_without_its_environment(self):
+        claude, codex = self.started("one"), self.started("two", "codex")
+        lines = [{"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": name, "arguments": arguments, "_meta": META}}
+                 for n, (name, arguments) in enumerate([("agents", {}), ("tell", {"agent": "claude", "message": "by mcp"}),
+                                                        ("share", {"file": "seen.txt"})])]
+        (self.wt("two") / "seen.txt").write_text("seen")
+        (self.root / "asked").write_text("".join(json.dumps(line) + "\n" for line in lines))
+        # As Codex starts one: with little more than HOME and PATH, elsewhere than the agent works.
+        script = self.root / "serve.sh"
+        script.write_text(f"cd /; (cat {self.root}/asked; sleep 12) | env -i HOME={self.home} PATH={self.env['PATH']} "
+                          f"GIT_CEILING_DIRECTORIES=/tmp {sys.executable} {self.program} mcp > {self.root}/answers\n")
+        self.type(codex, f"run sh {script}")
+        self.wait_for(lambda: "by mcp" in self.came("one"), "the message")
+        self.assertIn(codex, self.came("one"))
+        self.wait_for(lambda: (self.wt("two") / ".dev/share/log.jsonl").exists(), "the file")
+        entry, [terminal] = self.shared(self.wt("two"))[0], [t for t in self.hc_live() if t["name"] == codex]
+        self.assertEqual(("codex", terminal["labels"]["dev.id"], "proj-codex-two-1"), tuple(entry[key] for key in ("from", "agent", "by")))
+        self.assertTrue(entry["session"].endswith("-000000000001"), entry)
+        self.wait_for(lambda: len((self.root / "answers").read_text().splitlines()) == 3, "the answers")
+        answers = {a["id"]: a["result"] for a in map(json.loads, (self.root / "answers").read_text().splitlines())}
+        self.assertEqual([False] * 3, [answers[n]["isError"] for n in range(3)], answers)
+        self.assertEqual([codex], [a["id_name"] for a in json.loads(answers[0]["content"][0]["text"]) if a.get("you")])
 
 
 if __name__ == "__main__":

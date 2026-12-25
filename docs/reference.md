@@ -11,6 +11,7 @@ Rules, configuration, and edge cases for `dev`. See [README.md](../README.md) fo
 - [Listing worktrees and sessions (`dev ls`)](#listing-worktrees-and-sessions-dev-ls)
 - [Agent names](#agent-names)
 - [Messages to agents (`dev tell`)](#messages-to-agents-dev-tell)
+- [Tools for agents (`dev mcp`)](#tools-for-agents-dev-mcp)
 - [Closing and switching tmux sessions](#closing-and-switching-tmux-sessions)
 - [Working across repositories and outside one](#working-across-repositories-and-outside-one)
 - [Removing worktrees (`dev rm`)](#removing-worktrees-dev-rm)
@@ -42,7 +43,7 @@ New worktrees are created at `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>` (d
 
 - `<name>` is the branch converted to a C identifier: every character outside `[A-Za-z0-9_]` becomes `_`, and a leading digit gets a `_` prefix (for example, `feat/my-fix` becomes `feat_my_fix`).
 - The git branch keeps its own name.
-- A branch named `ls`, `rm`, `name`, `close`, `share`, `tell`, `login`, `init`, or `update` requires `dev -- <branch>` (or `dev --from <ref> -- <branch>`).
+- A branch named `ls`, `rm`, `name`, `close`, `share`, `tell`, `mcp`, `login`, `init`, or `update` requires `dev -- <branch>` (or `dev --from <ref> -- <branch>`).
 - If `<branch>` is currently checked out in the main checkout and `--from` is not given, `dev <branch>` opens the main checkout's session.
 - Existing worktrees are found through `git worktree list`, matching first by checked-out branch and then by folder basename equal to `<name>`, so a managed worktree located outside `worktrees/` is still found.
 - If a worktree managed by `dev` was deleted from disk outside `dev`, `dev <branch>` removes the stale git entry and creates the worktree again.
@@ -232,6 +233,30 @@ How a message goes in, and what `dev tell` can say of it:
 - A message begins with its sender (`Message from <name>:` in Codex) and ends with how to answer. Lines and tags in the text that look like those get a `>` or lose their `<`. When `dev` cannot tell which agent sends it, the message gives its kind and worktree, and `dev` refuses to send it to an agent that could be the sender itself.
 - "The developer" as the sender means that `dev` found no agent above the process that sent it. A command that an agent starts through tmux, in a pane or a server of its own, therefore counts as yours.
 - `--file` copies a regular file into the `.dev/share/` of the agent's worktree, as `dev share` does, and names its path in the message. A message can have 20,000 characters; put more in a file.
+
+## Tools for agents (`dev mcp`)
+
+`dev mcp` is an MCP server on standard input and output, named `dev-cli`, that an agent starts itself once you have registered it there. It has what an agent does through `dev`:
+
+| Tool | What it does |
+| --- | --- |
+| `agents` | Lists the agents: `name`, `id_name` (`dev-codex-7`), `worktree`, `kind`, `title`, `state`, and `you` for the one that asks |
+| `tell` | `dev tell`, with `agent`, `message`, and `files` |
+| `share` | `dev share <file> -m <note>`, for you; returns the link |
+
+- Codex keeps its commands from connecting to `herdr-core` unless its sandbox allows them the network, so `dev tell` fails there and says so. It starts MCP servers outside the sandbox, so the tools work.
+- The tools run outside Codex's sandbox and could read files it keeps from the agent's commands. So `tell` and `share` take only files that, with links resolved, are in the worktree the agent runs in or in the folder for temporary files.
+- Codex runs these tools without asking you. To be asked, set this for the server in Codex's `config.toml`:
+
+  ```toml
+  [mcp_servers.dev-cli]
+  default_tools_approval_mode = "prompt"
+  ```
+
+- Codex gives an MCP server few variables of its environment. If you set `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or `TMUX_TMPDIR`, name them in the server's `env_vars` in Codex's `config.toml`.
+- A Codex on the background server they share has its MCP servers run by that, so its messages do not say which Codex sent them.
+- The server speaks MCP revision `2026-07-28` and, for clients that begin with `initialize`, `2025-11-25` and `2025-06-18`.
+- A tool answers within 50 seconds, as Codex waits 60. A command that takes longer is stopped.
 
 ## Closing and switching tmux sessions
 

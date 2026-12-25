@@ -1365,7 +1365,7 @@ class CliTests(DevCase):
         self.dev("feat")
         self.dev("main")
         # dev <Tab>: subcommands and local branches; remote-only branches once nothing local matches.
-        self.assertEqual(["close", "feat", "init", "local-only", "login", "ls", "main", "name", "rm", "share", "tell", "update"],
+        self.assertEqual(["close", "feat", "init", "local-only", "login", "ls", "main", "mcp", "name", "rm", "share", "tell", "update"],
                          self.complete(""))
         self.assertEqual(["local-only", "login", "ls"], self.complete("l"))
         self.assertEqual(["remote-only"], self.complete("rem"))

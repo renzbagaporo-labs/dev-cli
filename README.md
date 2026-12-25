@@ -101,6 +101,7 @@ dev update
 | `dev close [<branch>] [-f]` | End the tmux session and keep the worktree (`-f` ends busy sessions) |
 | `dev rm [<branch>] [-D] [--keep-tmp]` | Archive `.dev/` and agent sessions, remove worktree, session, and merged branch |
 | `dev tell <agent> <message> [--file <path>]...` | Send a message, with copies of files, to a running Claude Code or Codex |
+| `dev mcp` | Serve MCP for an agent: tools to list the agents, send one a message, and share a file with you |
 | `dev share [<file>] [-m <note>] [--curl]` | Print the page link, copy a file to `.dev/share/`, or print a `curl` upload command |
 | `dev login [--off]` | Set the password the pages ask for, or remove it |
 | `dev init [<ref>]` | Record or show the default base ref (`git config dev.base`), or initialize a repo if none |
@@ -162,7 +163,7 @@ Then it copies the Claude Code, Codex, Grok, Antigravity and OpenCode sessions r
 `src/` matches the layout of an installed release, so `src/dev` runs directly from a checkout:
 
 - `src/dev`: entry point
-- `src/cli/`: command implementations (`main.py`, `worktrees.py`, `branches.py`, `ls.py`, `remove.py`, `share.py`, `tell.py`, `archive.py`)
+- `src/cli/`: command implementations (`main.py`, `worktrees.py`, `branches.py`, `ls.py`, `remove.py`, `share.py`, `tell.py`, `mcp.py`, `archive.py`)
 - `src/common/`: shared code (`runtime.py`, `repositories.py`, `sessions.py`, `agents.py`, `names.py`, `sharing.py`); `cli/` and `web/` import from `common/` and not from each other
 - `src/web/`: HTTP and WebSocket server (`server.py`, `tree.py`, `terminal.py`) and frontend (`index.html`, `style.css`, `app.js`)
 - `src/dev-install`: the installer, a file that needs none of the others, and `src/install/`, what it copies out of a release

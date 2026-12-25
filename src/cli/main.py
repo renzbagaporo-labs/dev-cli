@@ -61,6 +61,10 @@
       codex, is the one in this worktree first. --file, as often as needed,
       copies a file into the agent's .dev/share/ and names its path in the
       message. When the agent cannot take it, nothing is sent.
+  dev mcp
+      Serve MCP on standard input and output, for an agent to start: the tools
+      agents, tell and share, which also work where a sandbox keeps the
+      agent's own commands from the other agents, as Codex's does.
   dev login [--off]
       Set the password the pages in the browser ask for, typed twice, or read
       from standard input when that is no terminal. The same one again changes
@@ -96,7 +100,7 @@ Bash completes every argument: dev __complete <words> prints the candidates.
 In a repository, its main checkout or any of its worktrees, dev works on that
 repository. In the main checkout it first runs git worktree repair, which
 reconnects the worktrees after the main checkout moved.
-A branch named ls, rm, name, close, share, tell, login, init or update
+A branch named ls, rm, name, close, share, tell, mcp, login, init or update
 needs dev -- <branch>.
 """
 
@@ -110,9 +114,9 @@ from common.repositories import label, main_checkout, worktrees
 from common.runtime import HERE, LOCK, Fail, git, same, version
 from common.sessions import dev_sessions, managed_sessions
 
-SUBCOMMANDS = ("ls", "rm", "close", "name", "share", "tell", "login", "init", "update")
+SUBCOMMANDS = ("ls", "rm", "close", "name", "share", "tell", "mcp", "login", "init", "update")
 FLAGS = {"ls": ["-l", "-a"], "rm": ["-D", "--keep-tmp"], "close": ["-f"], "name": [], "init": [], "update": [], "login": ["--off"],
-         "share": ["-m", "--from", "--session", "--curl"], "tell": ["--file"], None: ["--from", "--", "-a", "--version"]}
+         "share": ["-m", "--from", "--session", "--curl"], "tell": ["--file"], "mcp": [], None: ["--from", "--", "-a", "--version"]}
 
 
 def cmd_complete(words):
@@ -146,7 +150,7 @@ def cmd_complete(words):
         return out(FLAGS[sub])
     if sub == "init" and not positional:
         return out(refs(main)) if main else None
-    if sub in ("ls", "name", "share", "login", "init", "update") or positional:  # Bash completes dev share's file itself.
+    if sub in ("ls", "name", "share", "mcp", "login", "init", "update") or positional:  # Bash completes dev share's file itself.
         return
     if not main:
         return out(n for _, n, _ in (managed_sessions() if sub == "rm" else dev_sessions()))
@@ -222,6 +226,11 @@ def main(argv):
         args = parser.parse_args(argv[1:])
         from cli.tell import cmd_tell
         return cmd_tell(args.agent, args.message, args.files)
+    if argv[:1] == ["mcp"]:
+        argparse.ArgumentParser(prog="dev mcp", description="Serve MCP on standard input and output, with the tools "
+                                                            "agents, tell and share, for an agent to start.").parse_args(argv[1:])
+        from cli.mcp import cmd_mcp
+        return cmd_mcp()
     if argv[:1] == ["login"]:
         parser = argparse.ArgumentParser(prog="dev login", description="Set the password the pages in the browser "
                                          "ask for: typed twice, or read from standard input when that is no terminal.")

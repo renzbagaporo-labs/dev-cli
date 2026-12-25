@@ -84,14 +84,30 @@ def safe_name(name):
     return re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name).name).lstrip(".") or "file"
 
 
-def open_file(path):
-    """The file at path, opened to be read. Only a regular one: a device or a pipe has no end."""
+def path_of(file):
+    """The path of an open file, links resolved, None where the system does not tell. By its name one could get another
+    file, as an agent may change a folder in it meanwhile."""
+    with contextlib.suppress(OSError):
+        if sys.platform == "darwin":
+            return Path(os.fsdecode(fcntl.fcntl(file, fcntl.F_GETPATH, bytes(1024)).partition(b"\0")[0]))
+        return Path(os.readlink(f"/proc/self/fd/{file.fileno()}"))
+    return None
+
+
+def open_file(path, within=None):
+    """The file at path, opened to be read. Only a regular one: a device or a pipe has no end. With within, folders, only
+    one that is in one of them, links resolved."""
     if not stat.S_ISREG(os.stat(path).st_mode):  # Before it is opened, which a device may act on.
         raise Fail(f"{path} is not a regular file")
     file = os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb")
     try:
         if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):  # Another has come in its place.
             raise Fail(f"{path} is not a regular file")
+        if within is not None:
+            real = path_of(file)
+            if not real or not any(folder in real.parents for folder in within):
+                raise Fail(f"{path} is not in {' or '.join(map(str, within))}, and an agent's tools take files from there alone. "
+                           "The developer can send it with dev in a shell")
     except BaseException:
         file.close()
         raise
