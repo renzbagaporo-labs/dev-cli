@@ -423,7 +423,7 @@ class TellTests(DevCase):
     def test_no_answer_from_herdr_core_is_said_in_a_line(self):
         self.started("one")
         serves = [pid for pid in self.sh("pgrep", "-f", f"herdr-core hold --socket {self.home}|herdr-core serve").stdout.split()
-                  if str(self.home) in self.sh("ps", "eww", "-o", "command=", "-p", pid).stdout]
+                  if str(self.home) in self.sh("ps", "eww", "-o", "command=", "-p", pid, check=False).stdout]
         self.assertTrue(serves)
         self.sh("kill", "-STOP", *serves)
         self.addCleanup(self.sh, "kill", "-CONT", *serves, check=False)  # Before it is told to stop.
