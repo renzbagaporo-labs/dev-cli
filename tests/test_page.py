@@ -426,7 +426,8 @@ class PageTests(DevCase):
         self.assertTrue(window.js("location.hash").endswith(newer))
         if CDN_HOSTS:  # Markdown rendered, its source a click away.
             shown("notes.md", "document.querySelector('.md h1')?.innerText === 'Title'")
-            self.assertIn("Source", window.js("[...document.querySelectorAll('.tools .btn')].map(e => e.title)"))
+            window.js("[...document.querySelectorAll('.tools .btn')].find(e => e.title === 'Source' && !e.disabled).click()")
+            window.until("!document.querySelector('.md') && document.querySelector('#stage pre')?.innerText.includes('# Title')")
         # Through a set, and back to the list from wherever it led.
         window.open(self.url + "proj/feat/")
         window.click(f'[data-file="{kept["plot.png"]}"]')
@@ -470,7 +471,7 @@ class PageTests(DevCase):
         window.until("$('tray').hidden && !sending")
         window.click("#open-tray")
         window.click("#snip")
-        window.js("$('sbody').value = '# A heading'; $('sname').value = 'plan'")
+        window.js("$('sbody').value = '# A heading'; $('sname').value = 'plan'; $('sbody').oninput()")
         window.click("#ssave")
         window.until("document.querySelector('.item .edit')?.innerText === 'plan.md'")
         # On another worktree nothing pasted or dropped joins what waits for this one.

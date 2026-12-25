@@ -330,7 +330,7 @@ Previews, copying, and sandboxing:
 
 - The page previews images, video, audio, CSV and TSV tables, Markdown (with fenced Mermaid diagrams), code and text (under 5 MB), HTML, and PDFs.
 - One-click buttons copy the `.dev/share/<file>` path, text (under 5 MB), or an image; copying an image requires HTTPS (or localhost), while plain HTTP copies text only and says so if the browser refuses.
-- Files from one sender shared within three minutes on the same calendar day are grouped into a set; multiple files with the same original name link to every copy, and older copies show a banner linking to the newest.
+- Files from one sender shared within three minutes on the same calendar day are grouped into a set; files with the same original name link to one another, and an older one shows a banner linking to the newest.
 - Markdown renders with `marked`, `DOMPurify`, and `highlight.js` from cdnjs (all with `integrity` hashes); Mermaid blocks lazy-load Mermaid from cdnjs (with its `integrity` hash) in sandbox mode, while the `Source` view keeps the original Markdown and stays readable without CDN access.
 - External image URLs in Markdown render as plain links so opening a file makes no request to external sites.
 - HTML files render in a sandboxed iframe (`Source` toggle available) with an opaque origin, no cookies, no access to the dev page, no browser storage, no local relative file reads, no form submission, and no network fetches except scripts, styles, and fonts from jsdelivr, cdnjs, unpkg, and Google Fonts. Because a sandboxed HTML page can still navigate itself to another site carrying its content, do not put untrusted web scripts in an HTML file alongside private data.
@@ -344,7 +344,7 @@ Every open worktree has a Terminal view at `<base>/<repo>[/<name>]/#/terminal` (
 - Each browser terminal creates its own tmux session (`web-…`) sharing the worktree session's windows, so changing windows in the browser does not change the window in your local terminal; it ends when the page closes or the worktree's session ends.
 - While a non-browser terminal is viewing the same window, the window keeps that terminal's size; the `Fit` button takes the window size for the browser (and toggles it back).
 - Pasting text types it into the terminal; pasting or dropping a file uploads it to `.dev/share/` and types its path into the terminal.
-- Text copied by tmux goes directly to your clipboard over HTTPS (or localhost); over plain HTTP, a copy button appears in the header so a click copies it.
+- Text copied by tmux goes directly to your clipboard over HTTPS (or localhost); over plain HTTP, a green copy button appears in the header, and a click copies it.
 - Touch devices (phones) show a row of keys (`esc`, `tab`, shift-tab, `ctrl`, and arrow keys) and support touch scrolling.
 - The terminal loads xterm.js and its Unicode 11 addon from jsdelivr (with `integrity` hashes); any reverse proxy in front of `dev` must forward WebSocket upgrades.
 - Set `"terminal": false` in `$XDG_CONFIG_HOME/dev-cli/share.json` to disable the browser terminal.

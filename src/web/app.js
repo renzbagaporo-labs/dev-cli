@@ -70,26 +70,26 @@ function paintTheme() {
 $('theme').onclick = () => { stored('theme', document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); paintTheme(); recolourMermaid(); };
 systemDark.onchange = () => { paintTheme(); recolourMermaid(); }; paintTheme();
 
-function copyText(text) {
-  if (secure) { navigator.clipboard.writeText(text).then(() => toast('Copied'), () => copySelected(text)); return; }
-  copySelected(text);
+function copyText(text, done = 'Copied') {
+  if (secure) { navigator.clipboard.writeText(text).then(() => toast(done), () => copySelected(text, done)); return; }
+  copySelected(text, done);
 }
 // Off HTTPS the clipboard API is missing; selected text and execCommand still copy.
-function copySelected(text) {
+function copySelected(text, done) {
   const had = document.activeElement, ta = mark(el('textarea', { value: text, readOnly: true }), { 'aria-hidden': 'true' });
   ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
   document.body.append(ta); ta.select(); ta.setSelectionRange(0, text.length);
-  let done = false;
-  try { done = document.execCommand('copy'); } catch { /* Then it failed. */ }
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch { /* Then it failed. */ }
   ta.remove(); had?.focus?.();
-  if (done) toast('Copied');
+  if (copied) toast(done);
   else if (text.length < 2000) prompt('Not copied: the browser refused. Copy it from here:', text);
   else toast('Not copied: the browser refused');
 }
 function copyImage(url) {
   // ClipboardItem takes a promise, so write() runs within the click, as Safari needs.
   const png = fetch(url).then(r => r.blob()).then(b => b.type === 'image/png' ? b : toPng(b));
-  navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(() => toast('Copied'), e => toast('Copy failed: ' + e));
+  navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(() => toast('Image copied'), e => toast('Not copied: ' + e));
 }
 function toPng(blob) {
   return new Promise((resolve, reject) => {
@@ -271,14 +271,14 @@ function renderTree() {
     $('tree').replaceChildren(...(found.length ? found.map(([r, rows]) => el('div', {}, el('div', { className: 'repo' }, el('span', { className: 'cut', textContent: r.name, title: r.name })), ...rows.map(row)))
       : [mark(el('p', { className: 'none mut', textContent: 'No worktree matches' }), { role: 'status' })]));
   } else $('tree').replaceChildren(...live.map(r => repo(r, r.worktrees.filter(isLive), r.worktrees.filter(w => !isLive(w)))),
-    ...(rest.length ? [el('div', {}, more('', rest.flatMap(r => r.worktrees).length)),
+    ...(rest.length ? [el('div', {}, more('', rest.flatMap(r => r.worktrees).length, live.length ? ' in other repositories' : '')),
       ...(unfolded.has('') ? rest.map(r => repo(r, r.worktrees, [])) : [])] : []));
   if (focus) $('tree').querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
-  function more(name, count) {
+  function more(name, count, where = '') {
     const open = unfolded.has(name);
     return mark(el('button', { className: 'more', type: 'button', onclick: () => {
       open ? unfolded.delete(name) : unfolded.add(name); inWindow('unfolded', JSON.stringify([...unfolded])); renderTree(); } },
-      icon('next'), el('span', { textContent: count + ' closed' })),
+      icon('next'), el('span', { textContent: count + ' closed' + where })),
       { 'aria-expanded': String(open), 'data-key': 'closed ' + name, 'aria-label': `${count} closed ${name ? 'in ' + name : 'in repositories with nothing open'}` });
   }
   function repo(r, rows, closed) {
@@ -382,7 +382,7 @@ function card(e) {
   const f = e.file, name = here(), same = copiesOf(e), newest = same.at(-1) === e, thumb = el('span', { className: 'thumb' });
   if (IMG.test(f) && e.size <= THUMB_MAX) { const img = mark(el('img', { alt: '', decoding: 'async' }), { 'data-src': fileUrl(name, f) }); inView.observe(img); thumb.append(img); }
   else thumb.append(el('b', { textContent: extOf(nameOf(e)) }));
-  if (same.length > 1) thumb.append(el('span', { className: 'pill' + (newest ? ' plain' : ''), textContent: newest ? same.length + ' copies' : 'newer exists' }));
+  if (same.length > 1) thumb.append(el('span', { className: 'pill' + (newest ? ' plain' : ''), textContent: newest ? 'latest of ' + same.length : 'newer exists' }));
   return mark(el('a', { className: 'card' + (f === lit ? ' lit' : ''), href: urlOf(name) + '#' + encodeURIComponent(f) }, thumb,
     el('span', { className: 'cap' }, el('span', { className: 'top' }, el('strong', { className: 'grow cut', textContent: nameOf(e), title: f }), el('span', { className: 'mut', textContent: size(e.size) })),
       ...(e.note ? [el('span', { className: 'note', textContent: e.note })] : []))), { 'data-file': f });
@@ -390,7 +390,7 @@ function card(e) {
 function empty(title, text, ...rest) { return el('div', { className: 'void' }, el('h2', { textContent: title }), el('p', { textContent: text }), ...rest); }
 
 function feed(open) {
-  if (!log.length) return empty('Nothing shared yet', open ? 'Files from the agents here appear on this page. Paste or drop one to send it.' : 'No files were shared in this worktree.');
+  if (!log.length) return open ? empty('Nothing shared yet', 'Files from you and the agents appear here. To send one, use the upload arrow at the top, or paste or drop it.') : empty('Nothing shared', '');
   return el('div', { id: 'feed' }, ...groups.map(set => el('section', { className: 'set' },
     el('h2', {}, el('span', { textContent: when(set[0]) }), el('span', { className: 'mut', textContent: `${set.length} file${set.length > 1 ? 's' : ''} from` }), ...from(set[0])),
     el('div', { className: 'grid' }, ...set.map(card)))));
@@ -400,16 +400,16 @@ function feed(open) {
 function closeReader() { history.replaceState({}, '', urlOf(here())); route(); }
 function reader(e) {
   const f = e.file, name = here(), url = fileUrl(name, f), link = x => urlOf(name) + '#' + encodeURIComponent(x.file), same = copiesOf(e), called = nameOf(e);
-  const set = groups.find(s => s.includes(e)), at = set.indexOf(e), stage = el('div', { id: 'stage' }), tools = el('div', { className: 'tools' });
+  const set = groups.find(s => s.includes(e)), at = set.indexOf(e), stage = el('div', { id: 'stage' }), tools = el('div', { className: 'tools' }), acts = el('div', { className: 'group' });
   const labelled = (e, label) => mark(e, { 'aria-label': label, title: label });
-  const button = (label, ic, fn, cls = '') => { const b = labelled(el('button', { type: 'button', className: 'btn square ' + cls, onclick: fn }, icon(ic)), label); tools.append(b); return b; };
-  tools.append(labelled(el('button', { type: 'button', id: 'close-file', className: 'btn quiet square', onclick: closeReader }, icon('back')), 'All files'), el('strong', { className: 'cut', textContent: called, title: f }));
-  button('Copy path', 'copy', () => copyText('.dev/share/' + f), 'primary');
+  const button = (label, ic, fn, cls = '') => { const b = labelled(el('button', { type: 'button', className: 'btn square ' + cls, onclick: fn }, icon(ic)), label); acts.append(b); return b; };
+  tools.append(labelled(el('button', { type: 'button', id: 'close-file', className: 'btn quiet square', onclick: closeReader }, icon('x')), 'Close'), el('strong', { className: 'cut', textContent: called, title: f }), acts);
+  button('Copy path', 'copy', () => copyText('.dev/share/' + f, 'Path copied'), 'primary');
   const doc = (...kids) => el('div', { className: 'doc' }, ...kids), show = node => stage.replaceChildren(node);
   // A page's script runs in an origin of its own: no cookie, no page, no network but the CDNs the server's CSP allows.
   const frame = () => el('iframe', HTML.test(f) ? { sandbox: 'allow-scripts', src: url, title: called } : { src: url, title: called });
-  const flip = (a, b) => { let first = true; const btn = button('Source', 'code', () => { first = !first; show(first ? a : b()); labelled(btn, first ? 'Source' : 'Rendered'); mark(btn, { 'aria-pressed': String(!first) }); }); show(a); };
-  let text = null;
+  let text = null, other = null;  // The button from what a file shows to its source; there from the start, so that none moves.
+  const flip = (a, b) => { let first = true; other.onclick = () => { first = !first; show(first ? a : b()); labelled(other, first ? 'Source' : 'Rendered'); mark(other, { 'aria-pressed': String(!first) }); }; other.disabled = false; show(a); };
   if (IMG.test(f)) {
     const img = el('img', { src: url, alt: called, title: 'Actual size', onclick: () => { img.title = img.classList.toggle('actual') ? 'Fit' : 'Actual size'; } });
     if (SVG.test(f)) img.classList.add('svg');
@@ -421,8 +421,9 @@ function reader(e) {
   else if (TEXT.test(f) && e.size < TEXT_MAX) show(empty('Loading', called));
   else show(empty(extOf(called) + ', ' + size(e.size), TEXT.test(f) ? 'Too large to show here. Download it, or copy its path.' : 'No preview for this type. Download it, or copy its path.'));
   if (TEXT.test(f) && !SVG.test(f) && e.size < TEXT_MAX) {
-    const copy = button('Copy text', 'text', () => copyText(text));  // Loaded up front, so a copy runs within the click.
+    const copy = button('Copy text', 'text', () => copyText(text, 'Text copied'));  // Loaded up front, so a copy runs within the click.
     copy.disabled = true;
+    if (HTML.test(f) || MD.test(f)) { other = button('Source', 'code'); other.disabled = true; }
     Promise.all([fetch(url).then(r => r.ok ? r.text() : Promise.reject(new Error(r.status + ' ' + r.statusText))), libraries]).then(([t]) => {
       text = t; copy.disabled = false;
       const source = () => doc(...codeView(t, f));
@@ -445,14 +446,14 @@ function reader(e) {
       } else show(source());
     }).catch(err => { if (!HTML.test(f)) show(empty('Could not load it', err.message)); });
   }
-  tools.append(labelled(el('a', { className: 'btn square', href: url, download: f }, icon('download')), 'Download'),
+  acts.append(labelled(el('a', { className: 'btn square', href: url, download: f }, icon('download')), 'Download'),
     labelled(el('a', { className: 'btn square', href: url, target: '_blank', rel: 'noopener' }, icon('tab')), 'Open in a new tab'));
   const step = (label, ic, x) => labelled(el('a', { className: 'btn square', href: link(x) }, icon(ic)), label);
   const about = el('div', { className: 'about' }, el('div', { className: 'note' }, ...(e.note ? [e.note, '\n'] : []), el('span', { className: 'mut by' }, ...from(e), el('span', { textContent: `${when(e)}, ${size(e.size)}` }))),
-    ...(same.length > 1 ? [el('span', { className: 'mut', textContent: 'Same name' }), mark(el('div', { className: 'copies' }, ...same.map((x, i) =>
-      mark(el('a', { href: link(x), textContent: i + 1, title: when(x) }), { 'aria-current': x === e && 'true', 'aria-label': `Copy ${i + 1}, ${when(x)}` }))), { role: 'group', 'aria-label': 'Copies with this name' })] : []),
-    ...(set.length > 1 ? [step('Previous in this set', 'back', set[(at || set.length) - 1]), el('span', { className: 'mut', textContent: `${at + 1} of ${set.length}` }), step('Next in this set', 'next', set[(at + 1) % set.length])] : []));
-  const newer = same.at(-1) === e ? [] : [el('div', { className: 'band' }, 'You opened an older copy. A newer file has this name. ', el('a', { href: link(same.at(-1)), textContent: 'Show newest' }))];
+    ...(same.length > 1 ? [el('div', { className: 'group' }, el('span', { className: 'mut', textContent: 'Same name' }), mark(el('div', { className: 'copies' }, ...same.map((x, i) =>
+      mark(el('a', { href: link(x), textContent: i + 1, title: when(x) }), { 'aria-current': x === e && 'true', 'aria-label': `File ${i + 1} of ${same.length}, ${when(x)}` }))), { role: 'group', 'aria-label': 'Files with the same name' }))] : []),
+    ...(set.length > 1 ? [el('div', { className: 'group' }, step('Previous in this set', 'back', set[(at || set.length) - 1]), el('span', { className: 'mut', textContent: `${at + 1} of ${set.length}` }), step('Next in this set', 'next', set[(at + 1) % set.length]))] : []));
+  const newer = same.at(-1) === e ? [] : [el('div', { className: 'band' }, 'A newer file has this name. ', el('a', { href: link(same.at(-1)), textContent: 'Show newest' }))];
   return el('div', { id: 'reader' }, tools, ...newer, stage, about);
 }
 
@@ -555,7 +556,7 @@ async function poll() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 addEventListener('online', poll);
 document.addEventListener('keydown', ev => {
-  const step = label => $('reader').querySelector(`.about > [aria-label="${label}"]`)?.click();  // Not one in the file shown.
+  const step = label => $('reader').querySelector(`.about > .group > [aria-label="${label}"]`)?.click();  // Not one in the file shown.
   if (!$('reader') || $('snippet').open || ev.metaKey || ev.ctrlKey || ev.altKey || /^(INPUT|TEXTAREA|VIDEO|AUDIO)$/.test(document.activeElement?.tagName)) return;
   if (ev.key === 'Escape') closeReader();
   else if (ev.key === 'ArrowLeft') step('Previous in this set');
@@ -710,7 +711,7 @@ function openTerminal(name, pane) {
       let text = '';
       try { text = new TextDecoder().decode(Uint8Array.from(atob(data.split(';')[1] || ''), c => c.charCodeAt(0))); } catch { return true; }
       if (!text) return true;
-      const ask = () => { $('copied').hidden = false; $('copied').onclick = () => { copyText(text); $('copied').hidden = true; if (!touch.matches) term.focus(); }; };
+      const ask = () => { $('copied').hidden = false; $('copied').onclick = () => { copyText(text); $('copied').hidden = true; if (!touch.matches) term.focus(); }; toast('Use the copy button above.'); };
       if (secure) navigator.clipboard.writeText(text).then(() => toast('Copied'), ask); else ask();
       return true;
     });
@@ -819,7 +820,9 @@ function guess(text) {
 let editing = null;
 const drafts = new Map();  // What was typed and not attached, [name, text] by the file edited, null for a new one: kept when the editor is closed.
 function attachText(text) { const f = new File([text], 'snippet.' + guess(text), { type: 'text/plain' }); pasted.add(f); take([f]); }
-async function edit(f) { const [name, text] = drafts.get(f) || (f ? [f.name, await f.text()] : ['', '']); editing = f; $('sname').value = name; $('sbody').value = text; $('snippet').showModal(); $('sbody').focus(); }
+async function edit(f) { const [name, text] = drafts.get(f) || (f ? [f.name, await f.text()] : ['', '']); editing = f; $('sname').value = name; $('sbody').value = text; $('ssave').textContent = f ? 'Save' : 'Attach'; paintSave(); $('snippet').showModal(); $('sbody').focus(); }
+function paintSave() { $('ssave').disabled = !editing && !$('sbody').value.trim(); }
+$('sbody').oninput = paintSave;
 function save() {
   const i = editing ? pending.indexOf(editing) : -1, name = $('sname').value.trim() || 'snippet', text = $('sbody').value;
   if (!editing && !text.trim()) return;

@@ -27,7 +27,7 @@
     <a id="back" class="btn quiet square" aria-label="All worktrees" title="All worktrees" data-icon="back"></a>
     <button id="show-side" class="btn quiet square" type="button" aria-label="Show worktrees" title="Show worktrees" data-icon="side"></button>
     <div class="grow"><h1 id="title" class="cut"></h1><div id="about" class="mut"></div></div>
-    <button id="copied" class="btn square" type="button" aria-label="Copy what the terminal copied" title="Copy what the terminal copied" data-icon="copy" hidden></button>
+    <button id="copied" class="btn square primary" type="button" aria-label="Copy from terminal" title="Copy from terminal" data-icon="copy" hidden></button>
     <button id="fit" class="btn square" type="button" data-icon="fit" hidden></button>
     <div id="views" class="views" role="group" aria-label="View" hidden><a id="to-term" class="btn square" aria-label="Terminal" title="Terminal" data-icon="terminal"></a><a id="to-files" class="btn square" aria-label="Shared files" title="Shared files" data-icon="files"></a></div>
     <button id="open-tray" class="btn square" type="button" aria-label="Send files" title="Send files" data-icon="upload" hidden></button>
@@ -47,8 +47,8 @@
   <input id="picker" type="file" multiple hidden>
 </section>
 <dialog id="snippet" aria-label="Text snippet">
-  <input id="sname" class="field" placeholder="snippet" aria-label="File name" title="The extension sets the type" autocomplete="off" autocapitalize="off" spellcheck="false">
-  <textarea id="sbody" class="field" spellcheck="false" aria-label="Snippet text"></textarea>
+  <input id="sname" class="field" placeholder="File name (optional)" aria-label="File name" title="The extension sets the type" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <textarea id="sbody" class="field" spellcheck="false" placeholder="Snippet text" aria-label="Snippet text"></textarea>
   <div class="acts"><button class="btn" id="scancel" type="button">Cancel</button><button class="btn primary" id="ssave" type="button">Attach</button></div>
 </dialog>
 <div id="drop">Drop to send</div>
