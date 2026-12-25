@@ -69,7 +69,8 @@ dev starts it on opening a session, and it ends once no dev session is open.
 It listens on 0.0.0.0, on the port in $XDG_CONFIG_HOME/dev-cli/share.json,
 8765 by default; <base> is the url there, else http://<address>:<port>,
 the address your terminal reached this machine at. Anyone who can reach
-the port can list the worktrees, read shared files and upload as you.
+the port can list the worktrees, read shared files, upload as you and type in
+the terminals of open sessions.
 
 Outside a repository dev knows the sessions it made that are open, and with
 -a every named repository's worktrees: dev picks one, dev ls lists them,
