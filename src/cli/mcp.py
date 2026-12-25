@@ -41,7 +41,8 @@ TOOLS = [
                     "known, when it may have arrived. Send it again only when it was not sent.",
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["agent", "message"], "properties": {
          "agent": {"type": "string", "description": "The agent's id_name, from agents or a message. Another name of it works too, "
-                                                    "or a part of one, when that fits no other agent."},
+                                                    "or whole words of it, when that fits no other agent. A kind alone, codex or "
+                                                    "claude, is the one in your own worktree."},
          "message": {"type": "string"},
          "files": {"type": "array", "items": {"type": "string"},
                    "description": "Paths of files to copy into the agent's worktree; it is told where they are. "

@@ -15,7 +15,7 @@ from cli.share import agent as sender
 from cli.share import for_agent, here, session_id, within
 from common.agents import AGENTS, HC_SOCKET, LASTING, HcBarred, HcDown, hc_agents, recorded
 from common.names import Titles, claude_session, codex_loaded, codex_log, live_agents, places, program_at
-from common.runtime import Fail, objects_in, unmarked
+from common.runtime import Fail, objects_in, run, unmarked
 from common.sessions import dev_sessions
 from common.sharing import open_file, share_file
 
@@ -75,45 +75,49 @@ def listing(found):
 def find(others, past, wanted, me, place):
     """The one of others that wanted names. dev-<kind>-<n>, or <kind>-<n>, is one agent's alone. The name an agent has
     until its session has a title is that of the running agent it was given to; any other name is only for one agent,
-    past, by former, having had it. Then a kind alone, codex say, in the worktree place first; then a part of any name of
-    a running agent."""
-    def only(found, else_=()):
-        if len(found) == 1 and not else_:
-            if me and found[0]["ref"] == me.get("ref"):
-                raise Fail(f"{wanted} is the agent that sends this; nothing is sent")
-            return found[0]
-        raise Fail(f"several agents fit {wanted!r}; nothing is sent. Name one of them by the first name in its line:\n"
-                   + listing([*found, *list(else_)[-10:]]))
+    past, by former, having had it. Then a kind alone, codex say, is the one in the worktree place, or without place the
+    only one; and whole words of a name are the only running agent that has them in its name now."""
+    def refuse(why, found, ended=()):
+        raise Fail(f"{why}; nothing is sent" + (". Name one of these by the first name in its line:\n" + listing([*found, *ended])
+                                                if found or ended else ", and no other agent is running"))
+
+    def only(found, ended=()):
+        if len(found) > 1 or ended:
+            refuse(f"several agents fit {wanted!r}", found, ended)
+        if me and found[0]["ref"] == me.get("ref"):
+            raise Fail(f"{wanted} is the agent that sends this; nothing is sent")
+        return found[0]
 
     if re.fullmatch(AGENTS + r"-[0-9]+", wanted):
         wanted = f"dev-{wanted}"
-    low, rest = wanted.casefold(), [a for a in others if not me or a["ref"] != me.get("ref")]
-    key = lambda a: a["id"] or a["ref"]
-    ran = {key(a) for a in others}
-    names = lambda a: [a["name"], *past.get(key(a), {"names": []})["names"]]
-    if found := [a for a in others if wanted == a["ref"]]:
+    if found := [a for a in others if a["ref"] == wanted]:
         return only(found)
-    had = [a for a in others if low in map(str.casefold, names(a))]
-    ended = [a for one, a in past.items() if one not in ran and low in map(str.casefold, a["names"])]
-    if first := [a for a in others if low == a["first"].casefold()]:
-        if all(a in first or a["name"].casefold() != low for a in had):
-            return only(first)
+    rest = [a for a in others if not me or a["ref"] != me.get("ref")]
+    low, key = wanted.casefold(), lambda a: a["id"] or a["ref"]
+    ran = {key(a) for a in others}
+    gone = [a for one, a in past.items() if one not in ran]
+    if re.fullmatch(LASTING, wanted):  # That of another may be in a title.
+        refuse(f"{wanted} has ended" if any(a["ref"] == wanted for a in gone) else f"no agent has the name {wanted}", rest)
+    had = [a for a in others if low in map(str.casefold, [a["name"], *past.get(key(a), {"names": []})["names"]])]
+    ended = [a for a in gone if low in map(str.casefold, a["names"])]
+    first = [a for a in others if low == a["first"].casefold()]
+    if first and all(a in first or a["name"].casefold() != low for a in had):
+        return only(first)
     if had:
-        return only(had, ended)
-    if ended or any(a["ref"] == wanted for one, a in past.items() if one not in ran):
-        raise Fail(f"{wanted} has ended; nothing is sent" + (f". Running are:\n{listing(rest)}" if rest else ""))
-    found = []
+        return only(had, ended[-10:])
+    if ended:
+        refuse(f"{wanted} has ended", rest)
     if re.fullmatch(AGENTS, low):
         found = [a for a in rest if a["kind"] == low]
-        near = [a for a in found if a["worktree"] == place]
-        found = near if len(near) == 1 else found
-    elif low and not re.fullmatch(LASTING, wanted):  # That of one that ended may be in another's title.
-        part = re.escape(low) + (r"(?![0-9])" if low[-1].isdigit() else "")  # Nor is 1 a part of 12.
-        found = [a for a in rest if any(re.search(part, name.casefold()) for name in (a["ref"], *names(a)))]
-    if found:
+        near = [a for a in found if a["worktree"] == place] if place else found
+        if len(near) != 1:
+            refuse((f"several {low} run" if near else f"no {'other ' if me else ''}{low} runs") + (f" in {place}" if place else ""),
+                   near or found or rest)
+        return near[0]
+    words = r"(?<![^-_.])" + re.escape(low) + r"(?![^-_.])"
+    if low and (found := [a for a in rest if re.search(words, a["name"].casefold())]):
         return only(found)
-    raise Fail(f"no other agent fits {wanted!r}; nothing is sent" + (f". Running are:\n{listing(rest)}" if rest else
-                                                                     ", and none is running"))
+    refuse(f"no other agent fits {wanted!r}", rest)
 
 
 def named(agent):
@@ -363,7 +367,9 @@ def cmd_tell(wanted, message, files):
     message = checked(message)
     others = agents()
     me = caller(others)
-    agent = find(others, former(), wanted, me, (me or {}).get("worktree") or here()[0])
+    # In a checkout without an open session no agent is the one of that name's kind there.
+    place = (me or {}).get("worktree") or here()[0] or run("git", "rev-parse", "--show-toplevel", check=False).stdout.strip()
+    agent = find(others, former(), wanted, me, place)
     who = named(agent)
     if me and not me.get("ref") and me["worktree"] in ("", agent["worktree"]) and me["kind"] in ("", agent["kind"]):
         raise Fail(f"dev cannot tell which agent sends this, and it may be {who} itself; nothing is sent")

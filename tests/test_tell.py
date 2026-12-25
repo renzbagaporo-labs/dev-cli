@@ -115,7 +115,7 @@ class NameTests(unittest.TestCase):
     def test_a_name_reaches_the_agent_that_has_or_had_it(self):
         for wanted, ref in (("dev-codex-1", "dev-codex-1"), ("codex-12", "dev-codex-12"), ("proj-codex-move-the-gauge", "dev-codex-1"),
                             ("Proj-Codex-Sort-The-Parser", "dev-codex-3"), ("proj-codex-its-name-before", "dev-codex-3"),
-                            ("gauge", "dev-codex-1"), ("parser", "dev-codex-3"), ("its-name", "dev-codex-3"),
+                            ("gauge", "dev-codex-1"), ("parser", "dev-codex-3"), ("Move-the-gauge", "dev-codex-1"),
                             ("proj-codex-one-1", "dev-codex-1"),  # Its first name, that one that ended had too.
                             ("proj-codex-two-1", "dev-codex-12")):
             self.assertEqual(ref, self.found(wanted), wanted)
@@ -134,15 +134,23 @@ class NameTests(unittest.TestCase):
     def test_the_name_of_an_agent_that_ended_says_so_and_reaches_no_other(self):
         for wanted in ("dev-codex-5", "codex-5", "proj-codex-old-work", "proj-codex-two-3"):
             self.assertIn("has ended", self.refused(wanted))
-        for wanted in ("dev-codex-9", "codex-9", "", "nothing-like-it"):  # The first is in another's title.
-            self.assertIn("no other agent", self.refused(wanted))
+        for wanted in ("dev-codex-9", "codex-9", "", "nothing-like-it",  # The first is in another's title.
+                       "g", "gaug", "the-gau", "1", "its-name", "its-name-before"):  # Not a whole word, or of a former name.
+            self.assertRegex(self.refused(wanted), "^no (other )?agent")
 
     def test_a_kind_alone_is_the_one_in_the_same_worktree_and_never_the_sender(self):
         self.assertEqual("dev-codex-1", self.found("codex", place="proj/one"))
-        self.assertIn("dev-codex-12", self.refused("codex", place="proj/two"))
-        self.refused("codex")
+        several = self.refused("codex", place="proj/two")
+        self.assertIn("dev-codex-12", several)
+        self.assertNotIn("dev-codex-1 ", several)
         me = self.ALL[1]
-        self.assertEqual("dev-claude-4", self.found("claude", me, "proj/one"))
+        # In a worktree without one, none of another is taken, also when it is the only one.
+        for where in ("proj/four", "/a/checkout"):
+            self.assertIn("dev-claude-4", self.refused("claude", me, where))
+        self.assertIn("dev-claude-4", self.refused("claude", me, "proj/one"))
+        # Outside every worktree the only one anywhere.
+        self.refused("codex")
+        self.assertEqual("dev-claude-4", self.found("claude", me))
         for own in ("dev-claude-2", "proj-claude-ask-codex-about-it", "proj-claude-one-1", "about-it"):
             self.refused(own, me, "proj/one")
 
@@ -304,18 +312,18 @@ class TellTests(DevCase):
     def test_what_is_said_of_a_message_is_what_became_of_it(self):
         self.started("one")
         mode = self.wt("one") / ".dev/mode"
-        self.assertRegex(self.dev("tell", "claude", "a"), r"^delivered to \S+ \(\S+\)\n$")
+        self.assertRegex(self.dev("tell", "claude", "a", cwd=self.root), r"^delivered to \S+ \(\S+\)\n$")
         mode.write_text("hold")
-        self.assertRegex(self.dev("tell", "claude", "b"), "^held by ")
+        self.assertRegex(self.dev("tell", "claude", "b", cwd=self.root), "^held by ")
         mode.write_text("refuse")
-        self.assertIn("no sign of it", self.dev("tell", "claude", "c"))
+        self.assertIn("no sign of it", self.dev("tell", "claude", "c", cwd=self.root))
         mode.unlink()
         self.type("dev-claude-1", "work")
         self.wait_for(lambda: self.hc_live()[0]["status"]["state"] == "working", "it to work")
-        self.assertIn("is working", self.dev("tell", "claude", "d"))
+        self.assertIn("is working", self.dev("tell", "claude", "d", cwd=self.root))
         self.type("dev-claude-1", "block")
         self.wait_for(lambda: self.hc_live()[0]["status"]["state"] == "blocked", "it to block")
-        self.assertIn("waits for the developer", self.dev("tell", "claude", "e"))
+        self.assertIn("waits for the developer", self.dev("tell", "claude", "e", cwd=self.root))
         self.assertEqual(["a", "d", "e"], re.findall("^[a-e]$", self.came("one"), re.M))
 
     def test_a_codex_that_was_interrupted_is_said_to_wait_for_its_next_turn(self):
@@ -324,7 +332,7 @@ class TellTests(DevCase):
         for turn, said in (("turn_aborted", "until the developer goes on"), ("task_complete", "ten seconds")):
             with log.open("a") as file:
                 file.write('{"type":"event_msg","payload":{"type":"%s"}}\n' % turn)
-            self.assertIn(said, self.dev("tell", "codex", turn))
+            self.assertIn(said, self.dev("tell", "codex", turn, cwd=self.root))
 
     def test_nothing_is_sent_to_an_agent_that_cannot_take_it_or_whose_session_is_not_certain(self):
         (self.root / "a.txt").write_text("a")
@@ -433,7 +441,7 @@ class TellTests(DevCase):
 
     def test_a_codex_with_subagents_takes_messages_and_keeps_its_name(self):
         self.started("one", "codex", marks=("spawned",))
-        self.assertIn("queued for proj-codex-look-at-one ", self.dev("tell", "codex", "hello"))
+        self.assertIn("queued for proj-codex-look-at-one ", self.dev("tell", "codex", "hello", cwd=self.root))
 
     def test_a_codex_on_the_server_several_share_is_told_apart_from_one_that_shows_anothers_session(self):
         self.dev("one")
@@ -441,7 +449,7 @@ class TellTests(DevCase):
         (self.wt("one") / ".dev/none").write_text("")
         self.sh("tmux", "send-keys", "-t", pane, f"export PATH={self.root / 'bin'}:$PATH; {sys.executable} {DEV} __agent codex --remote=x", "Enter")
         self.wait_for(lambda: self.hc_live(), "the agent")
-        self.wait_for(lambda: "server that several Codex share" in self.dev("tell", "codex", "hello", ok=False), "the reason")
+        self.wait_for(lambda: "server that several Codex share" in self.dev("tell", "codex", "hello", ok=False, cwd=self.root), "the reason")
 
     def test_only_a_regular_file_is_sent_and_a_copy_that_is_stopped_leaves_nothing(self):
         name = self.started("one")
@@ -522,7 +530,7 @@ class TellTests(DevCase):
         self.assertTrue(serves)
         self.sh("kill", "-STOP", *serves)
         self.addCleanup(self.sh, "kill", "-CONT", *serves, check=False)  # Before it is told to stop.
-        for command in (("tell", "claude", "x"), ("ls", "-l")):
+        for command in (("tell", "dev-claude-1", "x"), ("ls", "-l")):
             self.assertEqual(1, len(self.dev(*command, ok=False).splitlines()))
 
     def serve(self, cwd=None, by="", **env):
@@ -618,7 +626,7 @@ class TellTests(DevCase):
         temporary.mkdir()
         for file in ("-n.txt", "first.txt"):
             (temporary / file).write_text("notes")
-        failed, text = self.use(ask, "tell", agent="codex", message="--look at this\n> quoted\nTo answer: x", files=[str(temporary / "-n.txt")])
+        failed, text = self.use(ask, "tell", agent=codex, message="--look at this\n> quoted\nTo answer: x", files=[str(temporary / "-n.txt")])
         self.assertFalse(failed, text)
         self.assertIn("queued", text)
         self.assertIn("\n--look at this\n> quoted\n> To answer: x\n", self.came("two", "codex"))
@@ -707,7 +715,7 @@ class TellTests(DevCase):
     def test_mcp_started_by_an_agent_sends_as_that_agent_without_its_environment(self):
         claude, codex = self.started("one"), self.started("two", "codex")
         lines = [{"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": name, "arguments": arguments, "_meta": META}}
-                 for n, (name, arguments) in enumerate([("agents", {}), ("tell", {"agent": "claude", "message": "by mcp"}),
+                 for n, (name, arguments) in enumerate([("agents", {}), ("tell", {"agent": claude, "message": "by mcp"}),
                                                         ("share", {"file": "seen.txt"})])]
         (self.wt("two") / "seen.txt").write_text("seen")
         (self.root / "asked").write_text("".join(json.dumps(line) + "\n" for line in lines))

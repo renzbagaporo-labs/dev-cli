@@ -46,7 +46,7 @@ What you paste or drop there lands in the worktree's `.dev/share/`, and tmux nam
 dev share report.png -m "failing login screen"
 ```
 
-Send a message to an agent from any shell, or let one agent send it to another:
+Send a message to the Codex in the same worktree, or to any agent by its name, or let one agent send it to another:
 
 ```bash
 dev tell codex "the gauge connector moved, see the new drawing" --file drawing.svg

@@ -56,9 +56,9 @@
   dev tell <agent> <message> [--file <path>]...
       Send a message to a Claude Code or a Codex that dev runs, with who sent
       it: the agent dev runs under, else you. <agent> is a name the agent has
-      or had, as dev ls -l and the page show it, or a part of one that fits a
-      single agent; dev-<kind>-<n> is always one agent's alone. A kind alone,
-      codex, is the one in this worktree first. --file, as often as needed,
+      or had, as dev ls -l and the page show it, or whole words of it that fit
+      a single agent; dev-<kind>-<n> is always one agent's alone. A kind alone,
+      codex, is the one in this worktree. --file, as often as needed,
       copies a file into the agent's .dev/share/ and names its path in the
       message. When the agent cannot take it, nothing is sent.
   dev mcp
@@ -219,7 +219,7 @@ def main(argv):
     if argv[:1] == ["tell"]:
         parser = argparse.ArgumentParser(prog="dev tell", description="Send a message to a Claude Code or Codex dev runs, "
                                          "with who sent it; dev ls -l lists the agents.")
-        parser.add_argument("agent", help="a name of the agent, or a part of one that fits a single agent")
+        parser.add_argument("agent", help="a name of the agent, whole words of it, or the kind of the one in this worktree")
         parser.add_argument("message")
         parser.add_argument("--file", dest="files", action="append", default=[], type=Path, metavar="PATH",
                             help="a file to copy into the agent's worktree, its path given in the message; repeatable")
