@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{title}}</title>
+<title>{{title}} &middot; dev-cli</title>
 <link rel="icon" href="data:,">
 <style>
 {{style}}
@@ -27,7 +27,7 @@ form?.addEventListener('submit', async ev => {
     const r = await fetch(new URL('{{root}}login', location.href), { method: 'POST', body: form.elements.password.value });
     if (r.ok) return location.reload();  // This address again, with the file after its #.
     said.textContent = await r.text();
-  } catch { said.textContent = 'dev does not answer.'; }
+  } catch { said.textContent = 'The server does not answer.'; }
   button.disabled = false;
   form.elements.password.select();
 });

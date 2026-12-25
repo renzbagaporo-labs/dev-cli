@@ -255,7 +255,7 @@ def own_host(host):
 
 SIGN_IN = """<h1>Sign in</h1>
 <form class="grow" style="display: grid; gap: 14px">
-<input type="text" name="username" value="dev" autocomplete="username" hidden>
+<input type="text" name="username" value="dev-cli" autocomplete="username" hidden>
 <input class="field" type="password" name="password" aria-label="Password" placeholder="Password" autocomplete="current-password" required autofocus>
 <button class="btn primary">Sign in</button>
 <p id="said" role="alert"></p>
@@ -310,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
         host = next((host for host in asked if not own_host(host.strip())), None)
         if host is None:
             return True
-        self.send(421, f"dev does not answer as {ascii(host)}: add it to hosts in {CONFIG / 'share.json'}\n".encode())
+        self.send(421, f"this server does not answer as {ascii(host)}: add it to hosts in {CONFIG / 'share.json'}\n".encode())
         return False
 
     def from_own_page(self):
@@ -411,23 +411,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self.signed_in():  # The same whether or not there is something at the address.
-            return self.send_message(401, "Sign in", SIGN_IN, "sign in at dev's page first")
+            return self.send_message(401, "Sign in", SIGN_IN, "sign in on this server's page first")
         path = urlsplit(self.path).path
         if path == "/":
-            return self.send_page(200, "dev", 0)
+            return self.send_page(200, "dev-cli", 0)
         if path == "/state":
             return self.send_json(self.server.tree.look())
         found = self.target()
         if not found and re.fullmatch(r"/[^/]+(/[^/]+)?/", path):  # A link to a worktree that is gone: the page says so.
-            return self.send_page(404, "dev", path.count("/") - 1)
+            return self.send_page(404, "dev-cli", path.count("/") - 1)
         if not found or found[3] == ["upload"]:
-            return self.missing("There is no worktree or page of dev's at this address.")
+            return self.missing("There is no worktree or page at this address.")
         _, folder, name, rest = found
         share = folder / ".dev/share"
         if rest == []:  # The page's links are relative, so it needs its slash.
             return self.send(301, headers=[("Location", name.rpartition("/")[2] + "/")])
         if rest == [""]:
-            return self.send_page(200, f"{name} \N{MIDDLE DOT} dev", name.count("/") + 1)
+            return self.send_page(200, f"{name} \N{MIDDLE DOT} dev-cli", name.count("/") + 1)
         if rest == ["log"]:
             return self.send_json(self.server.tree.entries(folder))
         if rest == ["terminal"]:
@@ -499,7 +499,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/login":
             return self.sign_in()
         if not self.signed_in() and not self.may_upload():
-            return self.send(401, b"sign in at dev's page first; for curl, dev share --curl prints a command with a key")
+            return self.send(401, b"sign in on this server's page first; for curl, dev share --curl prints a command with a key")
         found = self.target()
         if not found or found[3] != ["upload"]:
             return self.send(404, b"not found")

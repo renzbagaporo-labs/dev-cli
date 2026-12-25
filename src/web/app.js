@@ -465,7 +465,7 @@ function route() {
 }
 const narrow = matchMedia('(max-width: 700px)');
 function renderHead(name, w) {
-  document.title = w ? `${w.name} · dev` : name ? `${name} (gone) · dev` : 'dev';
+  document.title = w ? `${w.name} · dev-cli` : name ? `${name} (gone) · dev-cli` : 'dev-cli';
   $('title').textContent = w ? w.label : name;
   const names = w ? agentNames(w) : [];
   const leads = a => canTerm(w) && a.pane && !narrow.matches;  // On a phone these are too small to tap; the list's rows are not.
@@ -757,14 +757,14 @@ function progress() {
 async function upload(file, note) {
   if (!ids.has(file)) ids.set(file, [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join(''));
   else {  // Sent before: it may be there, the answer alone lost.
-    const log = await ask(urlOf(dest) + 'log').catch(() => { throw new Error('no connection to dev'); });
+    const log = await ask(urlOf(dest) + 'log').catch(() => { throw new Error('no connection to the server'); });
     if (log.some(e => e.upload === ids.get(file))) return true;
   }
   let stall, lost = 'connection lost';
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     uploading = { file, xhr, sent: 0 };
-    const alive = () => { clearTimeout(stall); stall = setTimeout(() => { xhr.onabort = xhr.onerror; lost = 'dev stopped answering'; xhr.abort(); }, uploading?.sent < file.size ? STALL : ANSWER); };
+    const alive = () => { clearTimeout(stall); stall = setTimeout(() => { xhr.onabort = xhr.onerror; lost = 'the server stopped answering'; xhr.abort(); }, uploading?.sent < file.size ? STALL : ANSWER); };
     xhr.upload.onprogress = ev => { if (uploading) uploading.sent = ev.loaded; alive(); progress(); };
     xhr.onload = () => xhr.status === 200 ? resolve(true) : reject(new Error(xhr.responseText || xhr.status));
     xhr.onerror = () => reject(new Error(lost));

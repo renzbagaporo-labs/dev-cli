@@ -1,6 +1,6 @@
-# dev
+# dev-cli
 
-`dev` gives each git branch its own worktree, tmux session, and `.dev/` scratch directory, and removes them without losing notes or agent transcripts.
+dev-cli is one command, `dev`, that gives each git branch its own worktree, tmux session, and `.dev/` scratch directory, and removes them without losing notes or agent transcripts.
 
 Running coding agents such as Claude Code or Codex on several branches at once does not work in one checkout: switching branches pulls the files out from under them. With `dev` each branch has a folder and a tmux session of its own, so agents work side by side.
 

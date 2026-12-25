@@ -123,7 +123,7 @@ class InstallCase(DevCase):
         herdr = {TARGET: hashlib.sha256(self.herdr).hexdigest()} if herdr is None else herdr
         shutil.copy(REPO / "LICENSE", source)
         (source / "herdr-core.json").write_text(json.dumps({"version": "1", "releases": self.host, "sha256": herdr}))
-        for file, old, new in (("web/server.py", 'send_page(200, "dev"', f'send_page(200, "dev {tag}"'),
+        for file, old, new in (("web/server.py", 'send_page(200, "dev-cli"', f'send_page(200, "dev {tag}"'),
                                ("web/index.html", "</head>", f"<!-- {tag} --></head>")):
             text = (source / "src" / file).read_text()
             self.assertEqual(1, text.count(old), file)
