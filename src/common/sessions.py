@@ -1,0 +1,218 @@
+"""dev's tmux sessions: finding, making and ending them, what runs in them, and picking one with fzf."""
+
+import functools
+import os
+import string
+import subprocess
+import sys
+from pathlib import Path
+
+from common.repositories import repo
+from common.runtime import SHELLS, WEB, WORKTREES, Fail, held, ident, run, same, slug, tmux
+
+def session(main, path):
+    """<repo> for the main checkout, whose branch changes; <repo>/<name> otherwise."""
+    return slug(repo(main)) if same(path, main) else f"{slug(repo(main))}/{slug(Path(path).name)}"
+
+
+def sessions():
+    out = tmux("list-sessions", "-F", "#{session_name}", check=False).stdout
+    return out.splitlines()
+
+
+def is_dev_session(full):
+    """Whether full is a session name as dev makes it, "<key> <name>", the key as free_key gives it."""
+    return full[:1] == "d" and full[1:2].isalnum() and full[2:3] == " "
+
+
+def dev_sessions():
+    """[(full, name, path)] for the open sessions dev made, "<key> <name>", with the folder each started in."""
+    out = tmux("list-sessions", "-F", "#{session_name}\t#{session_path}", check=False).stdout
+    found = []
+    for line in out.splitlines():
+        full, _, path = line.partition("\t")
+        if is_dev_session(full):
+            found.append((full, full[3:], path))
+    return found
+
+
+def client_session():
+    """The session dev runs in, or None outside tmux: its pane's, as TMUX_PANE names it, since a session
+    no client is on, an agent's say, would have tmux answer with another client's."""
+    if not os.environ.get("TMUX"):
+        return None
+    if os.environ.get("TMUX_PANE"):
+        return pane_session(os.environ["TMUX_PANE"])
+    return tmux("display-message", "-p", "#{client_session}", check=False).stdout.strip() or None
+
+
+def pane_session(pane):
+    """The session the pane is in, or None. A browser's terminal is a session of its own on the same windows, which
+    tmux may name instead: then the one dev made among those that share them."""
+    out = tmux("display-message", "-p", "-t", pane, "#{session_name}\t#{session_group_list}", check=False).stdout
+    name, _, group = out.rstrip("\n").partition("\t")
+    return next((s for s in [name, *group.split(",")] if is_dev_session(s)), name) or None
+
+
+def kill_session(full):
+    """End the session full. Browsers' terminals on it, which would keep its windows running, first."""
+    out = tmux("list-sessions", "-F", "#{session_name}\t#{session_group_list}", check=False).stdout
+    for name, _, group in (line.partition("\t") for line in out.splitlines()):
+        if name.startswith(WEB) and full in group.split(","):
+            tmux("kill-session", "-t", f"={name}", check=False)
+    tmux("kill-session", "-t", f"={full}", check=False)
+
+
+def clients_of(full):
+    """The tmux clients attached to the session full."""
+    return tmux("list-clients", "-t", f"={full}", "-F", "#{client_name}", check=False).stdout.split()
+
+
+def plain(text):
+    """text for a tmux message, where # starts a format and #(...) runs a command: a branch may have one."""
+    return text.replace("#", "##")
+
+
+def keyed(name):
+    """The session named "<key> <name>", as dev makes it, or None."""
+    return next((s for s in sessions() if is_dev_session(s) and s[3:] == name), None)
+
+
+def leftover(main, name):
+    """A session dev made for name, whose worktree is gone.
+
+    A worktree removed outside dev, by git worktree remove or by hand, leaves
+    its session behind.
+    """
+    return keyed(f"{slug(repo(main))}/{slug(ident(name))}")
+
+
+def free_key():
+    """The first d<char> no session's name starts with, so tmux -t <key> finds only the one given it.
+
+    The d keeps clear of the digits tmux names an unnamed session with, which
+    tmux -t would match exactly, before any prefix.
+    """
+    taken = {s[:2] for s in sessions()}
+    key = next((f"d{c}" for c in string.digits + string.ascii_lowercase + string.ascii_uppercase
+                if f"d{c}" not in taken), None)
+    if not key:
+        raise Fail("every session key, d0-d9, da-dz and dA-dZ, is taken; kill a tmux session first")
+    return key
+
+
+def made_session(name, path):
+    """The session "<key> <name>", made at path when missing."""
+    full = keyed(name)
+    if not full:
+        # The key and the session together, so two dev at once cannot take the same key.
+        with held("sessions"):
+            full = keyed(name)  # A second dev may have made it meanwhile.
+            if not full:
+                full = f"{free_key()} {name}"
+                made = tmux("new-session", "-d", "-s", full, "-c", str(path), check=False)
+                if not keyed(name):
+                    # Say so, rather than print how to attach to a session that is not there.
+                    raise Fail(f"tmux could not make the session {full}: {made.stderr.strip() or made.returncode}")
+                full = keyed(name)
+    return full
+
+
+def pick(lines, what="worktrees", marked=False):
+    """The fields of the line picked, each line a session name, then its fields, tab-separated.
+
+    marked puts ● before the session dev runs in, named in a header too, and ○
+    before the other open ones.
+    """
+    if not lines:
+        raise Fail(f"no {what} to pick from")
+    # Without one, fzf waits on the controlling terminal, where nobody sees it.
+    if not sys.stdin.isatty():
+        raise Fail("the picker needs a terminal; name the branch instead")
+    options = []
+    if marked:
+        opened = dev_sessions()
+        here = client_session()
+        current = next((name for full, name, _ in opened if full == here), None)
+        others = {name for _, name, _ in opened} - {current}
+        lines = [f"{'●' if name == current else '○' if name in others else ' '} {line}"
+                 for line, name in ((line, line.partition("\t")[0]) for line in lines)]
+        if current:
+            options = ["--header", f"● current: {current}   ○ open"]
+    try:
+        result = subprocess.run(["fzf", "--delimiter", "\t", "--with-nth", "1,2", *options],
+                                input="\n".join(lines) + "\n", stdout=subprocess.PIPE, encoding="utf-8")
+    except FileNotFoundError:
+        raise Fail("fzf is not installed")
+    if result.returncode in (1, 130):  # no match, or cancelled
+        return None
+    if result.returncode:
+        raise Fail(f"fzf exited {result.returncode}")
+    choice = result.stdout.strip("\n")
+    if marked:
+        choice = choice[2:]
+    return choice.split("\t") if choice else None
+
+
+def busy_panes(full, commands=False):
+    """[(window.pane, what runs there)] for the panes of session full that run more
+    than a shell at its prompt, but the pane dev runs in; process names, or with
+    commands their full command lines."""
+    out = tmux("list-panes", "-s", "-t", f"={full}", "-F",
+               "#{pane_id} #{pane_pid} #{window_index}.#{pane_index} #{pane_current_command}", check=False).stdout
+    own = os.environ.get("TMUX_PANE")
+    panes = [(where, running(pid, command, commands, skip=ancestors() if pane == own else None))
+             for pane, pid, where, command in (line.split(" ", 3) for line in out.splitlines())]
+    return [(where, what) for where, what in panes if what]
+
+
+@functools.cache
+def ancestors():
+    """dev's process and those it runs under, up to the pane's shell: in its own pane, what else runs
+    there, a job in the background say, is what counts."""
+    pids, pid = set(), os.getpid()
+    while pid > 1 and pid not in pids:
+        pids.add(pid)
+        parent = run("ps", "-o", "ppid=", "-p", str(pid), check=False).stdout.strip()
+        pid = int(parent) if parent.isdigit() else 1
+    return pids
+
+
+def busy(full):
+    """The process names busy_panes finds, pane by pane."""
+    return [name for _, names in busy_panes(full) for name in names]
+
+
+def busy_lines(full):
+    """One "window.pane  command line" per process, for dev ls -l and dev rm."""
+    return [f"{where}  {line}" for where, lines in busy_panes(full, commands=True) for line in lines]
+
+
+def running(pid, command, commands=False, skip=None):
+    """What a pane whose process is pid runs, when more than a shell at its prompt:
+    process names, or with commands their full command lines.
+
+    Any child of that process counts: tmux names only the foreground command,
+    which is the shell again for a script (./build.sh, bash build.sh). Without
+    one, the foreground command does when it is no shell, as for a pane started
+    with a command its shell replaced itself with.
+    """
+    children = run("pgrep", "-lP", pid, check=False).stdout.splitlines()
+    if skip is not None:
+        # dev's own pane: what runs dev is never counted.
+        children = [line for line in children if int(line.partition(" ")[0]) not in skip]
+        if not children:
+            return []
+    if not children and command.lstrip("-") in SHELLS:
+        return []
+    if not commands:
+        return [line.partition(" ")[2] for line in children] or [command]
+    pids = ",".join(line.partition(" ")[0] for line in children) or pid
+    return run("ps", "-o", "args=", "-p", pids, check=False).stdout.strip().splitlines() or [command]
+
+
+def managed_sessions():
+    """Outside a repository: [(full, name, path)] for the open sessions whose folder is a worktree dev made."""
+    root = WORKTREES.resolve()
+    return [(full, name, path) for full, name, path in dev_sessions()
+            if os.path.isdir(path) and root in Path(path).resolve().parents]

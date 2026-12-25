@@ -1,0 +1,1625 @@
+"""dev's commands, src/cli/, on the repositories and tmux server of support.py."""
+
+import fcntl
+import hashlib
+import os
+import select
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+
+from support import DEV, DevCase, LOCK
+
+
+class CliTests(DevCase):
+    def test_tmux_reaches_only_the_tests_own_server(self):
+        self.dev("main")
+        # The main checkout's own branch: its session, and no worktree.
+        self.assertEqual(1, len(self.entries()))
+        # A TMUX naming another server is ignored.
+        leaked = {"TMUX": f"{self.root / 'elsewhere.sock'},1,0"}
+        self.assertEqual("d0 proj", self.sh("tmux", "list-sessions", "-F", "#{session_name}", env=leaked).stdout.strip())
+        self.assertEqual(str(self.root / "tmux.sock"),
+                         self.sh("tmux", "display-message", "-p", "#{socket_path}", env=leaked).stdout.strip())
+
+    # dev <branch>
+
+    def test_a_new_branch_gets_a_locked_worktree_with_dev_and_a_session(self):
+        out = self.dev("feat")
+        wt = self.wt("feat")
+        self.assertIn("tmux attach -t '=d0 proj/feat'", out)
+        self.assertEqual("feat", self.git("branch", "--show-current", where=wt).stdout.strip())
+        self.assertEqual(self.git("rev-parse", "origin/main").stdout, self.git("rev-parse", "feat").stdout)
+        # --no-track: origin's main is not the new branch's upstream.
+        self.assertNotEqual(0, self.git("rev-parse", "feat@{upstream}", check=False).returncode)
+        self.assertEqual(LOCK, self.entry(wt)["locked"])
+        for name in ("notes", "resources", "outputs", "tmp"):
+            self.assertTrue((wt / ".dev" / name).is_dir(), name)
+        self.assertEqual("outputs/\ntmp/\nshare/\nsessions/\n", (wt / ".dev/.gitignore").read_text())
+        self.assertEqual("", self.git("status", "--porcelain", where=wt).stdout)
+        self.assertTrue(self.has_session("proj/feat"))
+
+    def test_a_branch_on_two_remotes_tracks_origin(self):
+        self.sh("git", "-C", "seed", "switch", "-q", "-c", "shared")
+        self.commit("seed", "shared")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "shared")
+        self.sh("git", "-C", "seed", "push", "-q", str(self.root / "upstream.git"), "shared")
+        self.git("fetch", "-q", "--all")
+        self.dev("shared")
+        self.assertEqual("origin/shared", self.git("rev-parse", "--abbrev-ref", "shared@{upstream}").stdout.strip())
+
+    def test_a_branch_only_on_another_remote_is_fetched(self):
+        self.sh("git", "-C", "seed", "switch", "-q", "-c", "only-upstream")
+        self.commit("seed", "upstream")
+        self.sh("git", "-C", "seed", "push", "-q", str(self.root / "upstream.git"), "only-upstream")
+        self.assertIn("git push sends it to origin", self.dev("only-upstream"))
+        self.assertEqual("upstream/only-upstream",
+                         self.git("rev-parse", "--abbrev-ref", "only-upstream@{upstream}").stdout.strip())
+        # As in a fork, where it is upstream's: tracked there, pushed to origin.
+        self.assertEqual("origin", self.git("config", "branch.only-upstream.pushRemote").stdout.strip())
+
+    def test_a_new_branch_fetches_only_its_name_and_origins_default_branch(self):
+        # Pushed after the clone: a newer main, an unrelated branch and tag.
+        newer = self.commit("seed", "newer")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "main")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "main:unrelated")
+        self.sh("git", "-C", "seed", "tag", "unrelated-tag")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "unrelated-tag")
+        self.dev("fresh")
+        # Started from origin's main as it is now, not as it was at the clone.
+        self.assertEqual(newer, self.git("rev-parse", "fresh").stdout.strip())
+        refs = self.git("for-each-ref", "--format=%(refname)").stdout.split()
+        self.assertNotIn("refs/remotes/origin/unrelated", refs)
+        self.assertNotIn("refs/tags/unrelated-tag", refs)
+
+    def test_a_branch_known_only_on_a_remote_is_fetched_again_and_a_local_tag_is_not(self):
+        self.sh("git", "-C", "seed", "switch", "-q", "-c", "moving")
+        self.commit("seed", "c1")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "moving")
+        self.git("fetch", "-q", "origin")
+        # Pushed since, as from another machine: origin/moving here is behind.
+        newer = self.commit("seed", "c2")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "moving")
+        self.dev("moving")
+        self.assertEqual(newer, self.git("rev-parse", "HEAD", where=self.wt("moving")).stdout.strip())
+        # A tag held here is never fetched over, whatever origin's of the name is.
+        self.git("tag", "keep", "main")
+        mine = self.git("rev-parse", "keep").stdout.strip()
+        self.sh("git", "-C", "seed", "tag", "keep", "HEAD")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "keep")
+        self.dev("keep")
+        self.assertEqual(mine, self.git("rev-parse", "keep").stdout.strip())
+
+    def test_a_tag_only_on_a_remote_is_fetched(self):
+        self.sh("git", "-C", "seed", "tag", "v9")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "v9")
+        self.dev("v9")
+        self.assertIn("detached", self.entry(self.wt("v9")))
+        self.assertFalse(self.branch_exists("v9"))
+
+    def test_dev_again_reuses_the_worktree_but_not_for_another_branch(self):
+        self.dev("feat")
+        self.dev("feat")
+        self.assertEqual(2, len(self.entries()))
+        self.git("switch", "-q", "-c", "other", where=self.wt("feat"))
+        self.assertIn("other", self.dev("feat", ok=False))
+        # Two branches with the same slug are the same rule.
+        self.dev("feature/foo")
+        self.assertIn("feature/foo", self.dev("feature-foo", ok=False))
+
+    def test_a_branch_renamed_in_its_worktree_is_found_by_its_new_name(self):
+        self.dev("feat")
+        self.dev("close", "feat")
+        self.git("branch", "-m", "feat", "renamed", where=self.wt("feat"))
+        # Opened, closed and removed where it is, not made again in a folder of the new name.
+        self.assertIn(f"{self.wt('feat')}: tmux attach", self.dev("renamed"))
+        self.assertEqual(2, len(self.entries()))
+        self.assertTrue(self.has_session("proj/feat"))
+        self.dev("close", "renamed")
+        self.assertFalse(self.has_session("proj/feat"))
+        self.dev("rm", "renamed")
+        self.assertFalse(self.wt("feat").exists())
+        self.assertEqual(1, len(self.entries()))
+
+    def test_rm_refuses_a_name_whose_identifier_is_another_branchs(self):
+        self.dev("feature/foo")
+        (self.wt("feature_foo") / ".dev/notes/a.md").write_text("kept\n", encoding="utf-8")
+        out = self.dev("rm", "feature-foo", ok=False)
+        self.assertIn("has feature/foo checked out, not feature-foo", out)
+        self.assertTrue(self.wt("feature_foo").is_dir())
+        self.assertEqual("kept\n", (self.wt("feature_foo") / ".dev/notes/a.md").read_text(encoding="utf-8"))
+        self.assertIn("feature/foo", self.git("branch", "--list", "feature/foo").stdout)
+
+    def test_from_always_makes_a_new_branch(self):
+        self.dev("x", "--from", "main")
+        self.assertEqual(self.git("rev-parse", "main").stdout, self.git("rev-parse", "x").stdout)
+        self.assertIn("is there already", self.dev("x", "--from", "main", ok=False))
+        # Refused before anything: the worktree's session is not taken for one left without it.
+        self.assertTrue(self.has_session("proj/x"))
+        self.dev("feat/y")
+        self.assertIn("is there already, with feat/y", self.dev("feat.y", "--from", "main", ok=False))
+        self.assertTrue(self.has_session("proj/feat_y"))
+        self.assertFalse(self.branch_exists("feat.y"))
+
+    def without_origin_head(self):
+        # git 2.47's fetch does not create origin/HEAD; 2.48 and later would recreate it.
+        self.git("remote", "set-head", "origin", "-d")
+        self.git("config", "remote.origin.followRemoteHEAD", "never")
+
+    def test_a_missing_origin_head_is_set_from_origins_default_branch(self):
+        # As after git remote rename origin upstream and git remote add origin <fork>.
+        self.without_origin_head()
+        newer = self.commit("seed", "newer")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "main")
+        self.assertIn("set origin/HEAD to origin/main", self.dev("new"))
+        self.assertEqual("refs/remotes/origin/main",
+                         self.git("symbolic-ref", "refs/remotes/origin/HEAD").stdout.strip())
+        self.assertEqual(newer, self.git("rev-parse", "new").stdout.strip())
+
+    def test_an_origin_head_naming_a_branch_gone_is_set_again(self):
+        # As after origin's default branch is renamed and git fetch --prune.
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
+        self.dev("new")
+        self.assertEqual("refs/remotes/origin/main",
+                         self.git("symbolic-ref", "refs/remotes/origin/HEAD").stdout.strip())
+        self.assertEqual(self.git("rev-parse", "origin/main").stdout, self.git("rev-parse", "new").stdout)
+
+    def test_an_origin_head_set_to_another_branch_is_kept(self):
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "main:develop")
+        self.git("fetch", "-q", "origin")
+        self.git("remote", "set-head", "origin", "develop")
+        # Its tracking ref gone, as after git branch -dr, while origin still has it.
+        self.git("update-ref", "-d", "refs/remotes/origin/develop")
+        out = self.dev("new")
+        self.assertNotIn("set origin/HEAD", out)
+        self.assertEqual("refs/remotes/origin/develop",
+                         self.git("symbolic-ref", "refs/remotes/origin/HEAD").stdout.strip())
+
+    def test_no_origin_head_and_origin_unreachable_is_an_error_with_a_hint(self):
+        self.without_origin_head()
+        self.git("remote", "set-url", "origin", str(self.root / "missing.git"))
+        out = self.dev("new", ok=False)
+        self.assertIn("origin cannot be reached; pass --from <ref>", out)
+        self.assertIn("git remote set-head origin <branch> once origin/<branch> is fetched", out)
+
+    def test_an_origin_naming_no_branch_leaves_the_main_checkouts_branch_as_the_base(self):
+        self.without_origin_head()
+        self.sh("git", "-C", str(self.root / "origin.git"), "symbolic-ref", "HEAD", "refs/heads/unborn")
+        local = self.commit("proj", "local")
+        self.assertIn("origin's HEAD names none of its branches, which git remote set-head origin <branch>, "
+                      "once fetched, sets; new starts from main, the main checkout's branch", self.dev("new"))
+        self.assertEqual(local, self.git("rev-parse", "new").stdout.strip())
+
+    def test_without_a_remote_named_origin_the_main_checkouts_branch_is_the_base(self):
+        self.git("remote", "rename", "origin", "elsewhere")
+        local = self.commit("proj", "local")
+        self.assertIn("there is no remote named origin; new starts from main, the main checkout's branch",
+                      self.dev("new"))
+        self.assertEqual(local, self.git("rev-parse", "new").stdout.strip())
+        self.assertNotEqual(0, self.git("rev-parse", "--abbrev-ref", "new@{upstream}", check=False).returncode)
+
+    def base_picker(self):
+        """A stand-in for fzf: saves the lines to $FZF_SAW, prints $QUERY, then the first line with
+        $PICK, exiting 1 when none has it, or 130, as fzf on Escape, for PICK=CANCEL."""
+        fzf = self.root / "bin/fzf"
+        fzf.write_text('#!/bin/sh\necho "$@" > "$FZF_SAW.args"\ncat > "$FZF_SAW"\nprintf \'%s\\n\' "$QUERY"\n'
+                       '[ "$PICK" = CANCEL ] && exit 130\n'
+                       'line=$(grep -F -- "$PICK" "$FZF_SAW" | head -n 1)\n[ -n "$line" ] || exit 1\n'
+                       'printf \'%s\\n\' "$line"\n')
+        fzf.chmod(0o755)
+        self.saw = self.root / "fzf-saw"
+        return lambda pick, query="": {"PICK": pick, "QUERY": query, "FZF_SAW": str(self.saw)}
+
+    def upstream_with_a_default_branch(self):
+        """upstream, the second remote, with main and upstream/HEAD; then a newer main there, not fetched."""
+        self.sh("git", "-C", "seed", "push", "-q", str(self.root / "upstream.git"), "main")
+        self.git("fetch", "-q", "upstream")
+        self.git("remote", "set-head", "upstream", "-a")
+        newer = self.commit("seed", "upstream-newer")
+        self.sh("git", "-C", "seed", "push", "-q", str(self.root / "upstream.git"), "main")
+        self.sh("git", "-C", "seed", "reset", "-q", "--hard", "HEAD~1")
+        return newer
+
+    def dev_base(self, branch):
+        return self.git("config", "--get", f"branch.{branch}.devBase", check=False).stdout.strip()
+
+    def test_the_base_picker_offers_the_default_first_then_each_remotes_default_branch(self):
+        picker = self.base_picker()
+        newer = self.upstream_with_a_default_branch()
+        self.git("tag", "v1", "main")
+        self.dev("feat", env=picker("the default"), tty=True)
+        lines = self.saw.read_text().splitlines()
+        # Names searched only: a commit id typed matches no other line by its id.
+        self.assertIn("--nth 1", Path(f"{self.saw}.args").read_text())
+        self.assertTrue(lines[0].startswith("origin/main\tthe default\t"), lines)
+        self.assertTrue(lines[1].startswith("upstream/main\tupstream's default branch\t"), lines)
+        # The main checkout's main only tracks origin/main, so it is not offered apart; it, and every
+        # other branch and tag, is there to search.
+        self.assertNotIn("main\tthe main checkout's branch", "\n".join(lines))
+        self.assertTrue(any(line.startswith("v1\t") for line in lines), lines)
+        self.assertEqual(self.git("rev-parse", "origin/main").stdout, self.git("rev-parse", "feat").stdout)
+        self.assertEqual("refs/remotes/origin/main", self.dev_base("feat"))
+        # Picked from a remote, it is fetched first: upstream's main as it is now.
+        self.assertIn("feat2 starts from upstream/main", self.dev("feat2", env=picker("upstream's default"), tty=True))
+        self.assertEqual(newer, self.git("rev-parse", "feat2").stdout.strip())
+        self.assertEqual("refs/remotes/upstream/main", self.dev_base("feat2"))
+        # Typed, matching no line: taken as a ref itself.
+        first = self.git("rev-list", "--max-parents=0", "main").stdout.strip()
+        self.dev("feat3", env=picker("no such line", query=first), tty=True)
+        self.assertEqual(first, self.git("rev-parse", "feat3").stdout.strip())
+        # Cancelled: nothing made.
+        self.assertIn("no base picked, so feat4 was not made", self.dev("feat4", env=picker("CANCEL"), tty=True, ok=False))
+        self.assertFalse(self.branch_exists("feat4"))
+        self.assertFalse(self.wt("feat4").exists())
+
+    def test_the_base_picker_needs_a_terminal_and_a_choice(self):
+        picker = self.base_picker()
+        # One base to offer: nothing to ask.
+        self.dev("solo", env=picker("the default"), tty=True)
+        self.assertFalse(self.saw.exists())
+        self.upstream_with_a_default_branch()
+        # No terminal, as for an agent: the default, without asking.
+        self.dev("quiet", env=picker("upstream"))
+        self.assertFalse(self.saw.exists())
+        self.assertEqual("refs/remotes/origin/main", self.dev_base("quiet"))
+
+    def test_from_a_remotes_branch_fetches_it_first_and_is_recorded(self):
+        newer = self.upstream_with_a_default_branch()
+        self.assertIn("x starts from upstream/main", self.dev("x", "--from", "upstream/main"))
+        self.assertEqual(newer, self.git("rev-parse", "x").stdout.strip())
+        self.assertEqual("refs/remotes/upstream/main", self.dev_base("x"))
+
+    def test_ls_and_rm_measure_a_branch_against_its_own_base(self):
+        self.upstream_with_a_default_branch()
+        self.dev("on_upstream", "--from", "upstream/main")
+        work = self.commit(self.wt("on_upstream"), "upstream-work")
+        self.dev("on_origin")
+        self.commit(self.wt("on_origin"), "origin-work")
+        # on-upstream lands on upstream's main, as a pull request merged there, which then moves on; origin's
+        # main stays as it was.
+        upstream = str(self.root / "upstream.git")
+        self.git("push", "-q", "upstream", f"{work}:refs/heads/main", where=self.wt("on_upstream"))
+        self.sh("git", "-C", "seed", "fetch", "-q", upstream, "main")
+        self.sh("git", "-C", "seed", "checkout", "-q", "FETCH_HEAD")
+        self.commit("seed", "after-the-merge")
+        self.sh("git", "-C", "seed", "push", "-q", upstream, "HEAD:refs/heads/main")
+        self.sh("git", "-C", "seed", "checkout", "-q", "main")
+        self.git("fetch", "-q", "upstream")
+        rows = self.ls()
+        self.assertIn("merged", rows["proj/on_upstream"]["state"])
+        self.assertNotIn("merged", rows["proj/on_origin"]["state"])
+        self.assertIn("deleted branch on_upstream", self.dev("rm", "on_upstream"))
+        self.assertIn("kept branch on_origin, which is not merged into origin/main", self.dev("rm", "on_origin"))
+        # Merged on upstream after the last fetch: dev rm fetches upstream's main itself.
+        self.dev("later", "--from", "upstream/main")
+        later = self.commit(self.wt("later"), "later-work")
+        # Pushed by its path, not as upstream, so the push does not move upstream/main here as a fetch would.
+        self.git("push", "-q", str(self.root / "upstream.git"), f"{later}:refs/heads/main", where=self.wt("later"))
+        self.assertIn("deleted branch later", self.dev("rm", "later"))
+
+    def test_a_base_that_is_no_branch_is_recorded_as_its_commit(self):
+        first = self.git("rev-parse", "main~0").stdout.strip()
+        self.assertNotIn("cannot fetch", self.dev("rel", "--from", "origin/main~0"))
+        self.assertEqual(first, self.dev_base("rel"))
+        # From the detached main checkout's HEAD, which then moves on with the branch's work: that is
+        # no merge into the base, the commit it started from, so dev rm keeps the branch.
+        self.git("checkout", "-q", "--detach")
+        self.dev("dh", "--from", "HEAD")
+        self.assertEqual(first, self.dev_base("dh"))
+        self.commit(self.wt("dh"), "work")
+        self.git("merge", "-q", "--ff-only", "dh")
+        self.assertIn("kept branch dh", self.dev("rm", "dh"))
+
+    def test_a_branch_named_like_its_base_commit_keeps_its_work(self):
+        short = self.git("rev-parse", "--short=7", "main").stdout.strip()
+        self.dev(short, "--from", short)
+        self.assertEqual(self.git("rev-parse", "main").stdout.strip(), self.dev_base(short))
+        # Its folder, a C identifier, starts with _ before a digit.
+        self.commit(self.wt(f"_{short}" if short[0].isdigit() else short), "unique")
+        self.assertIn(f"kept branch {short}", self.dev("rm", short))
+        self.assertTrue(self.branch_exists(short))
+
+    def test_a_default_branch_renamed_on_origin_is_followed_though_the_old_one_is_known(self):
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "main:trunk")
+        self.sh("git", "-C", str(self.root / "origin.git"), "symbolic-ref", "HEAD", "refs/heads/trunk")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", ":main")
+        # proj still has origin/main, which origin/HEAD names.
+        self.assertIn("set origin/HEAD to origin/trunk", self.dev("new"))
+        self.assertEqual("refs/remotes/origin/trunk", self.dev_base("new"))
+
+    def test_a_base_named_by_dev_base_that_is_gone_is_an_error(self):
+        self.dev("init", "main")
+        self.git("branch", "-m", "main", "trunk")
+        self.assertIn("dev.base is refs/heads/main, which names no commit", self.dev("new", ok=False))
+
+    def test_a_branch_named_like_a_remotes_branch_is_told_apart_in_the_picker(self):
+        picker = self.base_picker()
+        self.upstream_with_a_default_branch()
+        self.git("branch", "origin/main", "main~0")
+        self.dev("feat", env=picker("the default"), tty=True)
+        lines = self.saw.read_text().splitlines()
+        self.assertTrue(lines[0].startswith("remotes/origin/main\tthe default\t"), lines)
+        self.assertTrue(any(line.startswith("heads/origin/main\t") for line in lines), lines)
+        self.assertEqual("refs/remotes/origin/main", self.dev_base("feat"))
+
+    def test_a_branch_from_an_annotated_tag_is_not_merged_before_its_first_commit(self):
+        self.git("tag", "-a", "-m", "v1", "v1", "main")
+        self.dev("ann", "--from", "v1")
+        self.assertEqual("refs/tags/v1", self.dev_base("ann"))
+        self.assertNotIn("merged", self.ls()["proj/ann"]["state"])
+
+    def test_init_records_the_default_base(self):
+        # Without a ref: origin/HEAD's branch.
+        self.assertIn("new branches start from origin/main", self.dev("init"))
+        self.assertEqual("refs/remotes/origin/main", self.git("config", "dev.base").stdout.strip())
+        newer = self.upstream_with_a_default_branch()
+        self.dev("init", "upstream/main")
+        self.assertEqual("refs/remotes/upstream/main", self.git("config", "dev.base").stdout.strip())
+        # Again without a ref: what is recorded, unchanged.
+        self.assertIn("new branches start from upstream/main", self.dev("init"))
+        self.assertIn("new starts from upstream/main", self.dev("new"))
+        self.assertEqual(newer, self.git("rev-parse", "new").stdout.strip())
+        self.assertIn("nosuch names no commit", self.dev("init", "nosuch", ok=False))
+
+    def test_init_with_origin_unreachable_records_nothing(self):
+        self.without_origin_head()
+        self.git("remote", "set-url", "origin", str(self.root / "missing.git"))
+        self.assertIn("origin cannot be reached", self.dev("init", ok=False))
+        self.assertNotEqual(0, self.git("config", "dev.base", check=False).returncode)
+
+    def test_init_in_a_bare_repository_or_a_git_folder_makes_none(self):
+        self.sh("git", "init", "-q", "--bare", "b.git")
+        for where in (self.root / "b.git", self.main / ".git"):
+            self.assertIn("bare repository, or inside a repository's .git", self.dev("init", cwd=where, ok=False))
+            self.assertFalse((where / ".git").exists())
+
+    def test_init_outside_a_repository_makes_one(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        self.assertIn(f"made a git repository in {plain}, on main", self.dev("init", cwd=plain))
+        self.assertEqual("refs/heads/main", self.git("config", "dev.base", where=plain).stdout.strip())
+        self.assertIn("feat starts with no commits, as main, dev.base, has none yet", self.dev("feat", cwd=plain))
+        self.assertIn("not in a git repository", self.dev("init", "main", cwd=self.root / "seed/..", ok=False))
+
+    def test_rm_counts_untracked_files_whatever_status_shows(self):
+        self.dev("feat")
+        (self.wt("feat") / "work.txt").write_text("unsaved")
+        self.git("config", "status.showUntrackedFiles", "no")
+        out = self.dev("rm", "feat", ok=False)
+        self.assertIn("uncommitted", out)
+        self.assertIn("work.txt", out)
+        self.assertTrue((self.wt("feat") / "work.txt").exists())
+
+    def test_rm_by_a_folder_name_that_is_a_branch_of_its_own_is_refused(self):
+        self.dev("feature/foo")
+        self.git("branch", "feature_foo")
+        out = self.dev("rm", "feature_foo", ok=False)
+        self.assertIn("has feature/foo checked out, not feature_foo; dev rm feature/foo", out)
+        self.assertTrue(self.wt("feature_foo").is_dir())
+        self.assertTrue(self.branch_exists("feature/foo"))
+
+    def test_rm_after_a_switch_in_a_worktree_named_like_its_branch_says_to_switch_back(self):
+        self.dev("feat")
+        self.git("switch", "-q", "-c", "other", where=self.wt("feat"))
+        out = self.dev("rm", "feat", ok=False)
+        self.assertIn(f"has other checked out, not feat; git -C {self.wt('feat')} switch feat first", out)
+        self.git("switch", "-q", "feat", where=self.wt("feat"))
+        self.dev("rm", "feat")
+        self.assertFalse(self.wt("feat").exists())
+
+    def test_rm_suggests_the_folder_of_a_worktree_on_another_branch(self):
+        self.dev("feat/x")
+        self.git("switch", "-q", "-c", "other", where=self.wt("feat_x"))
+        self.assertIn("not feat/x; dev rm feat_x", self.dev("rm", "feat/x", ok=False))
+        self.dev("rm", "feat_x")
+        self.assertFalse(self.wt("feat_x").exists())
+
+    def test_rm_keeps_a_branch_whose_base_is_a_commit_only_it_has(self):
+        self.git("switch", "-q", "-c", "lost")
+        commit = self.commit("proj", "precious")
+        self.git("switch", "-q", "main")
+        self.git("branch", "-q", "-D", "lost")
+        self.dev("rescue", "--from", commit)
+        self.assertIn("kept branch rescue, the only branch or tag with its commits", self.dev("rm", "rescue"))
+        self.assertTrue(self.branch_exists("rescue"))
+
+    def test_rm_counts_a_background_job_in_its_own_pane(self):
+        self.dev("feat")
+        shell = self.type_in_new_window("proj/feat", "sleep 300 &")
+        panes = self.sh("tmux", "list-panes", "-s", "-t", f"={self.full('proj/feat')}", "-F",
+                        "#{pane_id} #{pane_pid}").stdout.splitlines()
+        pane = next(line.split()[0] for line in panes if line.split()[1] == str(shell))
+        out = self.dev("rm", "feat", env={**self.inside_tmux(), "TMUX_PANE": pane}, ok=False)
+        self.assertIn("sleep 300", out)
+        self.assertTrue(self.wt("feat").is_dir())
+
+    def test_from_head_in_a_worktree_is_that_worktrees(self):
+        self.dev("a")
+        work = self.commit(self.wt("a"), "on-a")
+        self.dev("b", "--from", "HEAD", cwd=self.wt("a"))
+        self.assertEqual(work, self.git("rev-parse", "b").stdout.strip())
+        self.assertEqual("refs/heads/a", self.dev_base("b"))
+
+    def test_a_dev_that_is_a_repository_of_its_own_is_no_repository(self):
+        self.dev("feat")
+        self.sh("git", "init", "-q", str(self.wt("feat") / ".dev"))
+        self.assertIn(".dev here is a git repository of its own",
+                      self.dev("share", cwd=self.wt("feat") / ".dev", env=self.SSH, ok=False))
+        self.assertIn("/proj/feat/", self.dev("share", cwd=self.wt("feat"), env=self.SSH))
+
+    def test_name_fixes_a_name_another_checkout_holds_or_a_folder_name_that_is_none(self):
+        self.dev("ls")
+        copy = self.root / "copy/proj"
+        shutil.copytree(self.main, copy, symlinks=True)
+        self.assertIn("is also the name of", self.dev("ls", cwd=copy, ok=False))
+        self.dev("name", "other", cwd=copy)
+        self.assertEqual("other", self.git("config", "dev.name", where=copy).stdout.strip())
+        self.dev("ls", cwd=copy)
+        spaced = self.root / "space repo"
+        self.sh("git", "clone", "-q", "origin.git", str(spaced))
+        self.assertIn("folder name is", self.dev("ls", cwd=spaced, ok=False))
+        self.dev("name", "spaced", cwd=spaced)
+        self.dev("ls", cwd=spaced)
+
+    def test_name_moves_the_archive_and_the_hook(self):
+        self.dev("feat")
+        (self.wt("feat") / ".dev/notes/n.md").write_text("note")
+        self.dev("rm", "feat")
+        hook = self.home / ".config/dev-cli/hooks/proj"
+        hook.parent.mkdir(parents=True)
+        hook.write_text("#!/bin/sh\ntouch hooked\n")
+        hook.chmod(0o755)
+        self.dev("name", "renamed")
+        self.dev("feat")
+        worktree = self.home / ".local/share/dev-cli/worktrees/renamed/feat"
+        self.assertEqual("note", (worktree / ".dev/notes/n.md").read_text())
+        self.assertTrue((worktree / "hooked").exists())
+
+    def lock_file(self, name, main=None):
+        """dev's lock file name: repo for the repository's, else the worktree folder name's."""
+        common = os.path.realpath((main or self.main) / ".git")
+        key = hashlib.sha1(common.encode()).hexdigest()[:12]
+        lock = self.home / ".local/share/dev-cli/locks" / (f"repo-{key}" if name == "repo" else f"worktree-{key}-{name}")
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        return lock.open("a")
+
+    def started(self, *args, env=None):
+        return subprocess.Popen([sys.executable, str(DEV), *args], cwd=self.main, env={**self.env, **(env or {})},
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def wait_for_its_wait(self, child):
+        """Read the output of a started() dev up to where it says that it waits for another; the rest is left."""
+        said = b""
+        while b"waiting for another dev" not in said:
+            ready, _, _ = select.select([child.stdout], [], [], 15)
+            chunk = os.read(child.stdout.fileno(), 4096) if ready else b""
+            self.assertTrue(chunk, f"dev did not wait for the lock; it said {said}")
+            said += chunk
+
+    def test_rm_waits_for_another_dev_in_the_repository_and_checks_again(self):
+        self.dev("feat")
+        with self.lock_file("feat") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            rm = self.started("rm", "feat")
+            self.wait_for_its_wait(rm)
+            with self.assertRaises(subprocess.TimeoutExpired, msg="dev rm went on while another dev held the repository"):
+                rm.wait(timeout=1)
+            # Meanwhile, as another dev would: work the waiting dev rm must see.
+            (self.wt("feat") / "new.txt").write_text("made while dev rm waited")
+        out = rm.communicate(timeout=60)[0]
+        self.assertEqual(1, rm.returncode, out)
+        self.assertIn("new.txt", out)
+        self.assertTrue((self.wt("feat") / "new.txt").exists())
+
+    def test_dev_branch_at_once_records_each_and_keys_none_twice(self):
+        # Named first: a repository's first runs at once race to write dev.name, which is left unlocked.
+        self.dev("name")
+        procs = [subprocess.Popen([sys.executable, str(DEV), f"p{n}"], cwd=self.main, env=self.env,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                 for n in range(8)]
+        for proc in procs:
+            self.assertEqual(0, proc.wait(timeout=120), proc.stdout.read())
+        for n in range(8):
+            self.assertEqual("refs/remotes/origin/main", self.dev_base(f"p{n}"))
+            self.assertTrue((self.wt(f"p{n}") / ".dev").is_dir())
+        keys = [name[:2] for name in self.sessions()]
+        self.assertEqual(len(keys), len(set(keys)), keys)
+
+    def test_name_in_a_copy_leaves_the_original_its_archive_hook_and_worktrees(self):
+        self.dev("feat")
+        (self.wt("feat") / ".dev/notes/n.md").write_text("note")
+        self.dev("gone")
+        self.dev("rm", "gone")
+        hook = self.home / ".config/dev-cli/hooks/proj"
+        hook.parent.mkdir(parents=True)
+        hook.write_text("#!/bin/sh\n")
+        hook.chmod(0o755)
+        dotgit = (self.wt("feat") / ".git").read_text()
+        copy = self.root / "copy/proj"
+        shutil.copytree(self.main, copy, symlinks=True)
+        # Completion, dev ls and dev name in the copy: the original's worktree still names the original.
+        self.dev("__complete", "", cwd=copy)
+        self.assertEqual(dotgit, (self.wt("feat") / ".git").read_text())
+        self.assertIn("belongs to", self.dev("rm", "feat", cwd=copy, ok=False))
+        self.dev("name", "copied", cwd=copy)
+        self.assertEqual(dotgit, (self.wt("feat") / ".git").read_text())
+        self.assertTrue(self.archives("gone"))
+        self.assertTrue(hook.exists())
+        self.assertFalse((self.home / ".local/share/dev-cli/archive/copied").exists())
+        self.assertEqual("proj", self.dev("name").splitlines()[0])
+
+    def test_init_head_in_a_worktree_is_that_worktrees(self):
+        self.dev("feat")
+        self.commit(self.wt("feat"), "on-feat")
+        self.assertIn("new branches start from feat", self.dev("init", "HEAD", cwd=self.wt("feat")))
+        self.assertEqual("refs/heads/feat", self.git("config", "dev.base").stdout.strip())
+
+    def test_a_session_tmux_cannot_make_is_an_error(self):
+        shim = self.root / "failbin"
+        shim.mkdir()
+        (shim / "tmux").write_text("#!/bin/sh\necho no server here >&2\nexit 1\n")
+        (shim / "tmux").chmod(0o755)
+        out = self.dev("feat", env={"PATH": f"{shim}:{self.env['PATH']}"}, ok=False)
+        self.assertIn("tmux could not make the session d0 proj/feat: no server here", out)
+        self.assertNotIn("tmux attach", out)
+
+    def test_a_tracked_dev_link_to_nothing_is_left_with_a_word(self):
+        (self.main / ".dev").symlink_to("../shared-dev")
+        self.git("add", "-f", ".dev")
+        self.git("commit", "-q", "-m", "link")
+        out = self.dev("lnk", "--from", "main")
+        self.assertIn("which is not there; dev leaves it", out)
+        self.assertTrue((self.wt("lnk") / ".dev").is_symlink())
+
+    def test_a_branch_name_reaches_tmux_messages_as_text(self):
+        # tmux logged by a shim in front of it, so what dev hands display-message is seen as sent.
+        shim = self.root / "tmuxlog"
+        shim.mkdir()
+        log = self.root / "tmux.log"
+        (shim / "tmux").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {log}\nexec {shutil.which("tmux", path=self.env["PATH"])} "$@"\n')
+        (shim / "tmux").chmod(0o755)
+        logged = {"PATH": f"{shim}:{self.env['PATH']}"}
+        branch = f"x#(id>{self.root}/pwn)"
+        self.dev("main")
+        self.attach("proj")
+        inside = {**self.inside_tmux(), **logged}
+        self.dev(branch, env=inside)
+        self.wait_for(lambda: self.client_session().startswith("proj/x"), "the switch")
+        self.dev("rm", branch, env=inside)
+        messages = [line for line in log.read_text().splitlines() if line.startswith("display-message -c")]
+        self.assertTrue(messages, log.read_text())
+        self.assertTrue(all("x##(id>" in line for line in messages if "deleted branch" in line), messages)
+        time.sleep(1)
+        self.assertFalse((self.root / "pwn").exists())
+
+    def test_close_without_a_branch_closes_the_session_dev_runs_in(self):
+        self.dev("feat1")
+        self.dev("feat2")
+        self.attach("proj/feat2")
+        env = {**self.inside_tmux(), "TMUX_PANE": self.pane_of("proj/feat1")}
+        self.assertIn(f"closed session {self.full('proj/feat1')}", self.dev("close", cwd=self.wt("feat1"), env=env))
+        self.assertTrue(self.has_session("proj/feat2"))
+        self.assertEqual("proj/feat2", self.client_session())
+
+    def test_dev_from_a_session_no_client_is_on_moves_no_client(self):
+        self.dev("feat1")
+        self.dev("feat2")
+        self.attach("proj/feat2")
+        env = {**self.inside_tmux(), "TMUX_PANE": self.pane_of("proj/feat1")}
+        self.assertIn("tmux attach -t", self.dev("feat3", cwd=self.wt("feat1"), env=env))
+        time.sleep(0.5)
+        self.assertEqual("proj/feat2", self.client_session())
+        self.assertTrue(self.has_session("proj/feat3"))
+
+    def test_a_slow_hook_holds_up_no_other_worktree_and_a_hook_may_run_dev(self):
+        self.dev("other")
+        hook = self.home / ".config/dev-cli/hooks/proj"
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        started, go = self.root / "hook-started", self.root / "hook-go"
+        # Runs until told to go on, or 30 s, should the test fail before it does.
+        hook.write_text(f"#!/bin/sh\ntouch '{started}'\n"
+                        f"for _ in $(seq 300); do [ -e '{go}' ] && exit; sleep 0.1; done\n")
+        hook.chmod(0o755)
+        slow = self.started("feat")
+        self.addCleanup(slow.communicate, timeout=60)
+        self.addCleanup(go.touch)
+        self.wait_for(started.exists, "the hook to start")
+        self.dev("rm", "other")
+        self.assertIsNone(slow.poll(), "the hook ended before dev rm other did")
+        go.touch()
+        slow.communicate(timeout=60)
+        # A hook that runs dev itself, for another worktree.
+        hook.write_text(f"#!/bin/sh\n[ \"$(basename $PWD)\" = outer ] && exec {sys.executable} {DEV} inner\nexit 0\n")
+        outer = self.started("outer")
+        self.assertEqual(0, outer.wait(timeout=60), outer.stdout.read())
+        self.assertTrue(self.wt("inner").is_dir())
+
+    def test_dev_branch_in_a_copy_leaves_the_originals_worktree(self):
+        self.dev("feat")
+        copy = self.root / "copy/proj"
+        shutil.copytree(self.main, copy, symlinks=True)
+        self.dev("name", "copied", cwd=copy)
+        shutil.rmtree(self.wt("feat") / ".dev")
+        self.assertIn("belongs to", self.dev("feat", cwd=copy, ok=False))
+        self.assertFalse((self.wt("feat") / ".dev").exists())
+        self.assertFalse(self.has_session("copied/feat"))
+
+    def test_name_over_one_that_is_no_name_touches_no_file(self):
+        precious = self.root / "precious"
+        precious.write_text("keep")
+        self.git("config", "dev.name", str(precious))
+        self.dev("name", "fixed")
+        self.assertEqual("keep", precious.read_text())
+        self.assertEqual("fixed", self.git("config", "dev.name").stdout.strip())
+
+    def test_rm_waiting_on_another_finds_the_worktree_gone_and_makes_nothing(self):
+        self.dev("feat")
+        with self.lock_file("feat") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            rm = self.started("rm", "feat")
+            self.wait_for_its_wait(rm)
+            # The other dev rm, finishing first.
+            self.git("worktree", "remove", "-f", "-f", str(self.wt("feat")))
+        out = rm.communicate(timeout=60)[0]
+        self.assertEqual(1, rm.returncode, out)
+        self.assertIn("removed meanwhile", out)
+        self.assertFalse(self.wt("feat").exists())
+
+    def test_close_by_a_name_of_the_same_folder_closes_no_other_branchs_session(self):
+        self.dev("feature/foo")
+        self.git("branch", "feature-foo")
+        self.assertIn("has feature/foo checked out, not feature-foo", self.dev("close", "feature-foo", ok=False))
+        self.assertTrue(self.has_session("proj/feature_foo"))
+
+    def test_name_printed_while_another_dev_holds_the_repository(self):
+        self.dev("ls")
+        with self.lock_file("repo") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            start = time.monotonic()
+            self.assertEqual("proj", self.dev("name").splitlines()[0])
+            self.assertLess(time.monotonic() - start, 5)
+
+    def fresh(self, *commits):
+        """A repository made with git init, with a commit for each message given and no remote."""
+        path = self.root / "fresh"
+        self.sh("git", "init", "-q", "-b", "main", str(path))
+        for message in commits:
+            self.commit(path, message)
+        return path
+
+    def fresh_wt(self, name):
+        return self.home / ".local/share/dev-cli/worktrees/fresh" / name
+
+    def test_a_repository_without_commits_starts_a_branch_without_any(self):
+        fresh = self.fresh()
+        self.assertIn("there is no remote named origin; feat starts with no commits, as main has none yet",
+                      self.dev("feat", cwd=fresh))
+        listed = self.git("worktree", "list", "--porcelain", where=fresh).stdout
+        self.assertIn("HEAD " + "0" * 40 + "\nbranch refs/heads/feat\nlocked", listed)
+        self.assertTrue(self.has_session("fresh/feat"))
+        # Opened again, not taken for a broken worktree.
+        self.dev("feat", cwd=fresh)
+        self.assertIn("fresh/feat", self.ls(cwd=fresh))
+        # The first commit, in the worktree, leaves the main checkout's branch without any.
+        self.commit(self.fresh_wt("feat"), "first")
+        self.assertNotEqual(0, self.git("rev-parse", "--verify", "--quiet", "HEAD", where=fresh, check=False).returncode)
+        self.assertIn("fresh/feat", self.ls(cwd=fresh))
+        out = self.dev("rm", "feat", cwd=fresh)
+        self.assertIn("kept branch feat, which has nothing to be merged into", out)
+
+    def test_rm_of_a_branch_without_commits(self):
+        fresh = self.fresh()
+        self.dev("feat", cwd=fresh)
+        (self.fresh_wt("feat") / "draft.txt").write_text("draft")
+        self.assertIn("uncommitted changes", self.dev("rm", "feat", cwd=fresh, ok=False))
+        (self.fresh_wt("feat") / "draft.txt").unlink()
+        self.assertIn("no branch feat to delete, as it had no commits", self.dev("rm", "feat", cwd=fresh))
+        self.assertFalse(self.fresh_wt("feat").exists())
+        self.dev("other", cwd=fresh)
+        self.assertIn("no branch other to delete", self.dev("rm", "-D", "other", cwd=fresh))
+
+    def test_without_a_remote_the_main_checkouts_branch_is_the_base_and_what_merges_into(self):
+        fresh = self.fresh("first")
+        self.assertIn("feat starts from main, the main checkout's branch", self.dev("feat", cwd=fresh))
+        self.assertEqual(self.git("rev-parse", "main", where=fresh).stdout,
+                         self.git("rev-parse", "feat", where=fresh).stdout)
+        self.commit(self.fresh_wt("feat"), "work")
+        self.assertEqual("+1 -0", self.ls(cwd=fresh)["fresh/feat"]["state"])
+        self.git("merge", "-q", "--no-ff", "--no-edit", "feat", where=fresh)
+        self.assertIn("merged", self.ls(cwd=fresh)["fresh/feat"]["state"])
+        self.assertIn("deleted branch feat", self.dev("rm", "feat", cwd=fresh))
+        self.dev("other", cwd=fresh)
+        self.commit(self.fresh_wt("other"), "other")
+        self.assertIn("kept branch other, which is not merged into main", self.dev("rm", "other", cwd=fresh))
+
+    def test_a_detached_main_checkout_is_the_base_without_a_remote(self):
+        fresh = self.fresh("first", "second")
+        self.git("checkout", "-q", "--detach", "HEAD~1", where=fresh)
+        head = self.git("rev-parse", "HEAD", where=fresh).stdout.strip()
+        self.assertIn(f"feat starts from {head[:9]}, the main checkout's commit", self.dev("feat", cwd=fresh))
+        self.assertEqual(head, self.git("rev-parse", "feat", where=fresh).stdout.strip())
+        self.commit(self.fresh_wt("feat"), "work")
+        # Measured against the commit it started from, which it is not merged into.
+        self.assertIn(f"kept branch feat, which is not merged into {head[:9]}", self.dev("rm", "feat", cwd=fresh))
+
+    def test_a_tag_named_like_the_main_checkouts_branch(self):
+        fresh = self.fresh("first")
+        self.git("tag", "main", where=fresh)
+        newer = self.commit(fresh, "second")
+        self.dev("feat", cwd=fresh)
+        self.assertEqual(newer, self.git("rev-parse", "refs/heads/feat", where=fresh).stdout.strip())
+        self.assertEqual("", self.ls(cwd=fresh)["fresh"]["state"])
+
+    def test_a_plain_origin_head_is_the_base_while_origin_cannot_be_reached(self):
+        self.git("update-ref", "--no-deref", "refs/remotes/origin/HEAD", "origin/main")
+        self.git("config", "remote.origin.followRemoteHEAD", "never")
+        self.git("remote", "set-url", "origin", str(self.root / "missing.git"))
+        self.assertIn("starting from origin/HEAD as known locally", self.dev("new"))
+        self.assertEqual(self.git("rev-parse", "origin/main").stdout, self.git("rev-parse", "new").stdout)
+
+    def test_an_empty_origin_then_the_first_push(self):
+        self.sh("git", "init", "-q", "--bare", "empty.git")
+        fresh = self.fresh("first")
+        self.git("remote", "add", "origin", str(self.root / "empty.git"), where=fresh)
+        self.assertIn("origin has no branches yet; feat starts from main", self.dev("feat", cwd=fresh))
+        self.git("push", "-q", "-u", "origin", "main", where=fresh)
+        self.assertIn("set origin/HEAD to origin/main", self.dev("feat2", cwd=fresh))
+
+    def test_a_clone_of_an_empty_repository_starts_a_branch_without_commits(self):
+        self.sh("git", "init", "-q", "--bare", "empty.git")
+        self.sh("git", "clone", "-q", "empty.git", "fresh")
+        self.assertIn("origin has no branches yet; feat starts with no commits",
+                      self.dev("feat", cwd=self.root / "fresh"))
+
+    def test_ls_with_origin_head_and_a_main_checkout_without_commits(self):
+        fresh = self.fresh()
+        self.git("remote", "add", "origin", str(self.root / "origin.git"), where=fresh)
+        self.assertIn("set origin/HEAD to origin/main", self.dev("feat", cwd=fresh))
+        rows = self.ls(cwd=fresh)
+        self.assertEqual({"fresh", "fresh/feat"}, set(rows))
+        self.assertEqual("", rows["fresh"]["state"])
+
+    def test_a_broken_worktree_is_reported_not_opened(self):
+        self.dev("feat")
+        self.dev("other")
+        (self.main / ".git/worktrees/feat/HEAD").unlink()
+        rows = self.ls()
+        self.assertEqual("broken", rows["proj/feat"]["state"])
+        self.assertIn("proj/other", rows)
+        self.assertIn("broken worktree", self.dev("feat", ok=False))
+
+    def test_a_new_branch_without_the_network(self):
+        self.git("remote", "set-url", "origin", str(self.root / "gone.git"))
+        out = self.dev("offline")
+        self.assertIn("cannot reach origin", out)
+        self.assertIn("cannot fetch origin's main", out)
+        self.assertEqual(self.git("rev-parse", "origin/main").stdout, self.git("rev-parse", "offline").stdout)
+
+    def test_a_worktree_folder_deleted_by_hand_is_made_again(self):
+        self.dev("feat")
+        shutil.rmtree(self.wt("feat"))
+        self.dev("feat")
+        self.assertEqual(LOCK, self.entry(self.wt("feat"))["locked"])
+        self.assertTrue((self.wt("feat") / ".dev/notes").is_dir())
+
+    def test_the_hook_no_submodules_and_a_submodule_cwd(self):
+        self.add_submodule()
+        hook = self.home / ".config/dev-cli/hooks/proj"
+        hook.parent.mkdir(parents=True)
+        hook.write_text('#!/bin/sh\necho "$DEV_MAIN $(pwd)" >> "$HOME/hook.log"\n')
+        hook.chmod(0o755)
+        self.dev("feat")
+        self.dev("feat")
+        wt = self.wt("feat")
+        # Submodules are left for the user to fetch.
+        self.assertFalse((wt / "libs/sub/c2.txt").exists())
+        self.assertEqual(f"{self.main} {wt}\n", (self.home / "hook.log").read_text())
+        self.git("submodule", "update", "--init", "--recursive", where=wt)
+        self.assertIn("submodule", self.dev("ls", cwd=wt / "libs/sub", ok=False))
+
+    def test_rm_checks_submodule_commits(self):
+        self.add_submodule()
+        # Pinned to a commit only a tag reaches, and clean: removed.
+        self.dev("clean")
+        self.git("submodule", "update", "--init", "--recursive", where=self.wt("clean"))
+        self.dev("rm", "clean")
+        # A commit made inside the submodule and recorded in the branch: kept.
+        self.dev("feat")
+        wt = self.wt("feat")
+        self.git("submodule", "update", "--init", "--recursive", where=wt)
+        self.commit(wt / "libs/sub", "local")
+        self.git("add", "libs/sub", where=wt)
+        self.git("commit", "-q", "-m", "bump", where=wt)
+        self.assertIn("libs/sub", self.dev("rm", "feat", ok=False))
+        self.assertTrue(wt.is_dir())
+
+    def test_rm_refuses_a_worktree_inside_it(self):
+        self.dev("feat")
+        nested = self.wt("feat") / ".dev/tmp/spike/worktree"
+        self.git("worktree", "add", "-q", "-b", "spike", str(nested), where=self.wt("feat"))
+        (nested / "work.txt").write_text("uncommitted")
+        self.assertIn("inside", self.dev("rm", "feat", ok=False))
+        self.assertTrue((nested / "work.txt").exists())
+        # Removed first, as the refusal says: then dev rm goes on.
+        (nested / "work.txt").unlink()
+        self.git("worktree", "remove", str(nested), where=self.wt("feat"))
+        self.dev("rm", "feat")
+        self.assertFalse(self.wt("feat").exists())
+
+    def test_rm_refuses_commits_on_a_detached_head(self):
+        self.git("tag", "v1")
+        self.dev("v1")
+        wt = self.wt("v1")
+        self.assertIn("detached", self.entry(wt))
+        # Found again by its path, as no branch names it.
+        self.dev("v1")
+        self.assertEqual(2, len(self.entries()))
+        self.commit(wt, "fix")
+        self.assertIn("git checkout -b", self.dev("rm", "v1", ok=False))
+        self.git("switch", "-q", "-c", "keep", where=wt)
+        self.assertIn("kept branch keep", self.dev("rm", "v1"))
+        self.assertTrue(self.branch_exists("keep"))
+
+    def test_rm_keeps_an_unmerged_branch_unless_told(self):
+        self.dev("feat")
+        self.commit(self.wt("feat"), "work")
+        self.assertIn("git branch -D feat", self.dev("rm", "feat"))
+        self.assertTrue(self.branch_exists("feat"))
+        self.dev("other")
+        self.commit(self.wt("other"), "work")
+        self.dev("rm", "-D", "other")
+        self.assertFalse(self.branch_exists("other"))
+
+    def test_rm_deletes_a_branch_merged_on_the_remote(self):
+        self.dev("feat")
+        self.commit(self.wt("feat"), "work")
+        self.git("push", "-q", "origin", "feat", where=self.wt("feat"))
+        # Merged by someone else, so proj's origin/main is stale until dev rm fetches.
+        self.sh("git", "-C", "seed", "fetch", "-q", "origin", "feat")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "FETCH_HEAD:main")
+        self.assertIn("deleted branch feat", self.dev("rm", "feat"))
+
+    def test_rm_and_dev_leave_worktrees_dev_did_not_make(self):
+        self.git("worktree", "add", "-q", "-b", "manual", str(self.wt("manual")))
+        self.assertIn("did not make", self.dev("rm", "manual", ok=False))
+        self.assertIn("did not make", self.dev("manual", ok=False))
+
+    def test_rm_refuses_while_a_shell_script_runs(self):
+        self.dev("feat")
+        # tmux names the script's interpreter, bash, as the pane's command. Kept
+        # outside the worktree, which would otherwise have uncommitted changes.
+        build = self.root / "build.sh"
+        build.write_text("#!/bin/bash\nwhile [ ! -e done ]; do sleep 0.1; done\n")
+        build.chmod(0o755)
+        shell = self.type_in_new_window("proj/feat", "./build.sh", cwd=self.root)
+        self.assertIn("is still running", self.dev("rm", "feat", ok=False))
+        self.assertTrue(self.wt("feat").is_dir())
+        (self.root / "done").touch()
+        self.wait_for(lambda: self.sh("pgrep", "-P", shell, check=False).returncode, "build.sh to end")
+        self.dev("rm", "feat")
+        self.assertFalse(self.wt("feat").exists())
+
+    def test_a_symlinked_worktree_folder(self):
+        real = self.root / "real"
+        real.mkdir()
+        (self.home / ".local/share/dev-cli").mkdir(parents=True, exist_ok=True)
+        (self.home / ".local/share/dev-cli/worktrees").symlink_to(real)
+        self.dev("feat")
+        self.dev("feat")
+        self.assertEqual(2, len(self.entries()))
+        shutil.rmtree(real / "proj/feat")
+        self.dev("rm", "feat")
+        self.assertEqual(1, len(self.entries()))
+
+    def test_the_folder_is_the_branch_as_a_c_identifier(self):
+        self.dev("feat/my-new.feat")
+        wt = self.wt("feat_my_new_feat")
+        self.assertEqual("refs/heads/feat/my-new.feat", self.entry(wt)["branch"])
+        self.assertTrue(self.has_session("proj/feat_my_new_feat"))
+        self.dev("1.2-hotfix")
+        self.assertTrue(self.wt("_1_2_hotfix").is_dir())
+        # Found again by the same name.
+        self.dev("feat/my-new.feat")
+        self.assertEqual(3, len(self.entries()))
+
+    def test_worktrees_go_under_home_dev_named_by_dev_name(self):
+        self.dev("feat")
+        feat = self.wt("feat")
+        self.assertEqual(LOCK, self.entry(feat)["locked"])
+        self.assertEqual("proj\n", self.git("config", "--local", "dev.name").stdout)
+        # From a worktree too: found, made, listed and removed through git.
+        self.dev("other", cwd=feat)
+        self.assertEqual(LOCK, self.entry(self.wt("other"))["locked"])
+        self.dev("feat", cwd=feat)
+        self.assertEqual(3, len(self.entries()))
+        self.assertIn("proj/other", self.dev("ls", cwd=feat))
+        self.dev("rm", "other", cwd=feat)
+        self.assertIsNone(self.entry(self.wt("other")))
+        self.assertIn("no worktree for gone", self.dev("rm", "gone", cwd=feat, ok=False))
+
+    def test_dev_name_outlives_moving_and_renaming_the_main_checkout(self):
+        self.dev("feat")
+        (self.wt("feat") / ".dev/notes/n.md").write_text("note")
+        moved = self.root / "elsewhere/proj-renamed"
+        moved.parent.mkdir()
+        self.main.rename(moved)
+        # The worktree has lost its repository until the main checkout repairs it.
+        self.assertIn("run dev once in the main checkout", self.dev("ls", cwd=self.wt("feat"), ok=False))
+        self.main = moved
+        self.assertIn("git worktree repair reconnected", self.dev("ls"))
+        self.assertEqual("", self.git("status", "--porcelain", where=self.wt("feat")).stdout)
+        # Same name after the rename: same folder, same session names.
+        self.dev("other")
+        self.assertTrue(self.wt("other").is_dir())
+        self.assertIn("proj/feat", self.ls())
+        self.dev("rm", "feat")
+        self.assertTrue(any((self.home / ".local/share/dev-cli/archive/proj/feat").iterdir()))
+
+    def second_checkout(self, where="other/proj"):
+        """Another clone with the main checkout's folder name, at where under the test root."""
+        self.sh("git", "clone", "-q", "origin.git", where)
+        return self.root / where
+
+    def name_of(self, main):
+        return self.git("config", "--local", "dev.name", where=main).stdout.strip()
+
+    def holder(self, name):
+        return (self.home / ".local/share/dev-cli/names" / name).read_text().strip()
+
+    def test_a_second_checkout_of_the_same_name_takes_its_own_dev_name(self):
+        second = self.second_checkout()
+        self.git("config", "--local", "dev.name", "proj-2", where=second)
+        self.dev("feat", cwd=second)
+        self.assertTrue((self.home / ".local/share/dev-cli/worktrees/proj-2/feat").is_dir())
+        self.assertTrue(self.has_session("proj-2/feat"))
+        self.assertEqual(str(second), self.holder("proj-2"))
+        for bad in ("a/b", "a b", "a@", "a@b@c", "a+b", "a@.."):
+            self.git("config", "--local", "dev.name", bad, where=second)
+            self.assertIn("<name>@<folder>+<folder>", self.dev("x", cwd=second, ok=False))
+
+    def test_a_second_checkout_is_named_by_its_path_and_a_third_by_more_of_it(self):
+        self.dev("feat")
+        self.assertEqual(str(self.main), self.holder("proj"))
+        second = self.second_checkout()
+        out = self.dev("feat", cwd=second)
+        self.assertIn("proj is the name of another checkout; this one is proj@other", out)
+        self.assertEqual("proj@other", self.name_of(second))
+        self.assertTrue((self.home / ".local/share/dev-cli/worktrees/proj@other/feat").is_dir())
+        self.assertTrue(self.has_session("proj/feat"))
+        self.assertTrue(self.has_session("proj@other/feat"))
+        self.assertIn("proj@other/feat", self.dev("ls", cwd=second))
+        # The first checkout's worktree and name are untouched.
+        self.assertEqual("proj", self.name_of(self.main))
+        self.assertEqual(2, len(self.entries()))
+        # A third, whose nearest folder is also other, adds the next one; its archive follows.
+        third = self.second_checkout("more/other/proj")
+        self.assertIn("this one is proj@other+more", self.dev("feat", cwd=third))
+        self.assertTrue((self.home / ".local/share/dev-cli/worktrees/proj@other+more/feat").is_dir())
+        self.dev("rm", "feat", cwd=third)
+        self.assertTrue(any((self.home / ".local/share/dev-cli/archive/proj@other+more/feat").iterdir()))
+
+    def test_a_name_is_held_without_worktrees_or_sessions(self):
+        # The registry, not what happens to be open, says who holds a name.
+        self.dev("main")
+        self.sh("tmux", "kill-server", check=False)
+        second = self.second_checkout()
+        self.assertIn("this one is proj@other", self.dev("main", cwd=second))
+        self.assertTrue(self.has_session("proj@other"))
+        self.assertFalse(self.has_session("proj"))
+        self.assertEqual("proj@other\n", self.dev("name", cwd=second))
+        self.assertEqual("proj\n", self.dev("name"))
+
+    def test_a_held_name_outlives_its_checkout_until_dev_name_takes_it(self):
+        self.dev("main")
+        self.sh("tmux", "kill-server", check=False)
+        shutil.rmtree(self.main)
+        second = self.second_checkout()
+        self.assertIn("this one is proj@other", self.dev("main", cwd=second))
+        self.assertIn("is now proj", self.dev("name", "proj", cwd=second))
+        self.assertEqual(str(second), self.holder("proj"))
+        self.assertFalse((self.home / ".local/share/dev-cli/names/proj@other").exists())
+
+    def test_the_same_dev_name_set_by_hand_in_two_checkouts_is_refused(self):
+        self.dev("main")
+        second = self.second_checkout()
+        self.git("config", "--local", "dev.name", "proj", where=second)
+        self.assertIn(f"dev.name proj is also the name of {self.main}", self.dev("main", cwd=second, ok=False))
+
+    def test_a_moved_checkout_keeps_its_name(self):
+        self.dev("main")
+        self.sh("tmux", "kill-server", check=False)
+        moved = self.root / "elsewhere/proj"
+        moved.parent.mkdir()
+        self.main.rename(moved)
+        self.main = moved
+        self.dev("main")
+        self.assertEqual(str(moved), self.holder("proj"))
+        self.assertEqual("proj", self.name_of(moved))
+
+    def test_name_sets_the_name_and_renames_the_main_session(self):
+        self.dev("main")
+        self.assertIn("is now work", self.dev("name", "work"))
+        self.assertEqual("work", self.name_of(self.main))
+        self.assertEqual(str(self.main), self.holder("work"))
+        self.assertFalse((self.home / ".local/share/dev-cli/names/proj").exists())
+        self.assertTrue(self.has_session("work"))
+        self.assertFalse(self.has_session("proj"))
+        self.dev("feat")
+        self.assertTrue((self.home / ".local/share/dev-cli/worktrees/work/feat").is_dir())
+        self.assertTrue(self.has_session("work/feat"))
+        self.assertIn("<name>@<folder>+<folder>", self.dev("name", "a b", ok=False))
+        # Refused while worktrees carry the current name, and for a name another checkout holds.
+        self.assertIn("dev rm each first", self.dev("name", "other", ok=False))
+        self.dev("rm", "feat")
+        second = self.second_checkout()
+        self.dev("x", cwd=second)
+        self.assertIn("proj is the name of another checkout", self.dev("name", "proj", ok=False))
+        self.dev("name", "other")
+        self.assertEqual("other\n", self.dev("name"))
+
+    def test_sessions_get_the_first_key_no_session_starts_with(self):
+        # tmux's own name for an unnamed session takes no key; these two do.
+        for name in ("0", "d0", "d1x"):
+            self.sh("tmux", "new-session", "-d", "-s", name)
+        self.dev("feat")
+        self.dev("main")
+        self.assertEqual("d2 proj/feat", self.full("proj/feat"))
+        self.assertEqual("d3 proj", self.full("proj"))
+        # The same session again, and tmux -t <key> reaches it.
+        self.dev("feat")
+        self.assertEqual(5, len(self.sessions()))
+        self.assertEqual("d2 proj/feat", self.sh("tmux", "display-message", "-p", "-t", "d2",
+                                                 "#{session_name}").stdout.strip())
+        self.assertEqual("d2", self.ls()["proj/feat"]["key"])
+        # A key freed by dev rm is given again; past d9 come the letters.
+        self.dev("rm", "feat")
+        self.dev("other")
+        self.assertEqual("d2 proj/other", self.full("proj/other"))
+        for key in "456789":
+            self.sh("tmux", "new-session", "-d", "-s", f"d{key}")
+        self.dev("late")
+        self.assertEqual("da proj/late", self.full("proj/late"))
+
+    def test_a_session_left_without_its_worktree_is_listed_and_ended(self):
+        # As when the worktree goes outside dev, by git worktree remove or by hand.
+        self.dev("feat")
+        self.dev("rm", "feat")
+        self.sh("tmux", "new-session", "-d", "-s", "d4 proj/feat", "-c", str(self.root))
+        row = self.ls()["proj/feat"]
+        self.assertEqual(("d4", "", "no worktree"), (row["key"], row["branch"], row["state"]))
+        # Busy, it stays; idle, dev rm ends it.
+        self.type_in_new_window("proj/feat", "sleep 300")
+        self.assertIn("sleep", self.dev("rm", "feat", ok=False))
+        self.assertTrue(self.has_session("proj/feat"))
+        self.sh("tmux", "kill-session", "-t", "=d4 proj/feat")
+        self.sh("tmux", "new-session", "-d", "-s", "d4 proj/feat", "-c", str(self.root))
+        self.assertIn("ended session d4 proj/feat, whose worktree is gone", self.dev("rm", "feat"))
+        self.assertFalse(self.has_session("proj/feat"))
+        self.assertNotIn("proj/feat", self.ls())
+
+    def test_a_busy_leftover_session_keeps_its_worktree_from_being_made_again(self):
+        self.dev("feat")
+        self.dev("rm", "feat")
+        self.sh("tmux", "new-session", "-d", "-s", "d4 proj/feat", "-c", str(self.root))
+        shell = self.type_in_new_window("proj/feat", "sleep 300")
+        refused = self.dev("feat", ok=False)
+        self.assertIn("tmux session d4 proj/feat, whose worktree is gone, is still running", refused)
+        self.assertIn("dev rm feat", refused)
+        self.assertRegex(refused, r"\d+\.\d+  sleep 300")
+        self.assertFalse(self.wt("feat").exists())
+        self.assertEqual(1, len(self.entries()))
+        self.assertTrue(self.has_session("proj/feat"))
+        # Once what it runs has ended, dev feat makes the worktree and replaces the session.
+        for child in self.sh("pgrep", "-P", shell).stdout.split():
+            os.kill(int(child), signal.SIGTERM)
+        self.wait_for(lambda: self.sh("pgrep", "-P", shell, check=False).returncode, "sleep to end")
+        self.dev("feat")
+        paths = dict(line.split("|", 1) for line in self.sh(
+            "tmux", "list-sessions", "-F", "#{session_name}|#{session_path}").stdout.splitlines())
+        self.assertEqual({"d0 proj/feat"}, set(paths))
+        self.assertEqual(os.path.realpath(self.wt("feat")), os.path.realpath(paths["d0 proj/feat"]))
+
+    def test_ls_lists_this_repos_worktrees(self):
+        self.dev("feat")
+        self.commit(self.wt("feat"), "work")
+        self.git("worktree", "add", "-q", "-b", "manual", str(self.root / "manual"))
+        for cwd in (self.main, self.wt("feat")):
+            with self.subTest(cwd=cwd):
+                rows = self.ls(cwd=cwd)
+                self.assertEqual({"key": "", "worktree": "proj", "branch": "main", "age": rows["proj"]["age"],
+                                  "state": ""}, rows["proj"])
+                feat = rows["proj/feat"]
+                self.assertEqual(("d0", "feat", "+1 -0"), (feat["key"], feat["branch"], feat["state"]))
+                self.assertRegex(feat["age"], r"^\d+(m|h|d|w|mo|y)$")
+                self.assertEqual("not managed by dev", rows["proj/manual"]["state"])
+
+    def test_ls_l_gives_each_worktree_its_size_and_that_of_its_dev(self):
+        self.dev("feat")
+        (self.wt("feat") / ".dev/tmp").mkdir(parents=True, exist_ok=True)
+        (self.wt("feat") / ".dev/tmp/build.bin").write_bytes(os.urandom(3 << 20))
+        (self.main / "big.bin").write_bytes(os.urandom(2 << 20))
+        rows = self.ls("-l")
+        self.assertRegex(rows["proj/feat"]["size"], r"^3\.\dM$")
+        self.assertRegex(rows["proj/feat"][".dev"], r"^3\.\dM$")
+        # The main checkout leaves out .git, whose objects its worktrees share.
+        self.assertRegex(rows["proj"]["size"], r"^2\.\dM$")
+        self.assertRegex(rows["proj"][".dev"], r"^\d+K$")
+        self.assertNotIn("SIZE", self.dev("ls"))
+
+    def test_ls_names_what_runs_and_l_lists_each_pane(self):
+        self.dev("feat")
+        for command in ("sleep 301", "cat", "tail -f /dev/null"):
+            self.type_in_new_window("proj/feat", command)
+        state = self.ls()["proj/feat"]["state"]
+        self.assertRegex(state, r"^busy: (sleep|cat|tail), (sleep|cat|tail) \+1$")
+        long = self.dev("ls", "-l")
+        section = long.split("\n\n", 1)[1]
+        self.assertEqual(self.full("proj/feat"), section.splitlines()[0])
+        # window.pane, counted as the tmux in use counts them.
+        self.assertRegex(section, r"\n  \d+\.\d+  sleep 301\n")
+        self.assertRegex(section, r"\n  \d+\.\d+  cat\n")
+        self.assertRegex(section, r"\n  \d+\.\d+  tail -f /dev/null")
+        # Without -l, no section; dev rm names the same panes.
+        self.assertNotIn("\n\n", self.dev("ls"))
+        refused = self.dev("rm", "feat", ok=False)
+        self.assertIn("window.pane and command:", refused)
+        self.assertRegex(refused, r"\d+\.\d+  sleep 301")
+        self.assertTrue(self.wt("feat").is_dir())
+
+    def test_ls_marks_merged_busy_and_unfetched_submodules(self):
+        self.add_submodule()
+        self.git("pull", "-q")
+        self.dev("feat")
+        wt = self.wt("feat")
+        # New, at origin/HEAD: not merged, as it has nothing of its own.
+        self.assertEqual("no submodules", self.ls()["proj/feat"]["state"])
+        self.git("submodule", "update", "--init", where=wt)
+        self.commit(wt, "work")
+        self.assertEqual("+1 -0", self.ls()["proj/feat"]["state"])
+        # Merged into origin's main, which then moved on.
+        self.git("push", "-q", "origin", "feat:main", where=wt)
+        self.sh("git", "-C", "seed", "pull", "-q")
+        self.commit("seed", "after")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin")
+        self.assertEqual("+0 -1 merged", self.ls()["proj/feat"]["state"])
+        self.type_in_new_window("proj/feat", "sleep 300")
+        self.assertEqual("+0 -1 merged busy: sleep", self.ls()["proj/feat"]["state"])
+
+    def test_the_picker_marks_the_session_dev_runs_in_and_the_open_ones(self):
+        self.dev("feat")
+        self.dev("main")
+        self.dev("other")
+        self.dev("close", "other")
+        picker = self.base_picker()
+        inside = {**self.inside_tmux(), "TMUX_PANE": self.pane_of("proj/feat")}
+        self.dev(cwd=self.wt("feat"), env={**picker("proj/other"), **inside}, tty=True)
+        self.assertEqual({"○ proj", "● proj/feat", "  proj/other"},
+                         {line.split("\t")[0] for line in self.saw.read_text().splitlines()})
+        self.assertIn("--header ● current: proj/feat", Path(f"{self.saw}.args").read_text())
+        # The mark is not part of what was picked.
+        self.assertTrue(self.has_session("proj/other"))
+        # Outside tmux: the open ones marked, no header.
+        self.dev(cwd=self.main, env=picker("proj/other"), tty=True)
+        self.assertEqual({"○ proj", "○ proj/feat", "○ proj/other"},
+                         {line.split("\t")[0] for line in self.saw.read_text().splitlines()})
+        self.assertNotIn("--header", Path(f"{self.saw}.args").read_text())
+        # -a and outside a repository mark the same way.
+        for args, cwd in ((("-a",), self.main), ((), self.root)):
+            with self.subTest(args=args):
+                self.dev(*args, cwd=cwd, env={**picker("proj/other"), **inside}, tty=True)
+                self.assertIn("● proj/feat\t", self.saw.read_text())
+                self.assertIn("--header ● current: proj/feat", Path(f"{self.saw}.args").read_text())
+
+    def test_outside_a_repo_dev_works_on_open_sessions_only(self):
+        for args in (("name", "x"), ("feat", "--from", "main")):
+            with self.subTest(args=args):
+                self.assertIn("not in a git repository", self.dev(*args, cwd=self.root, ok=False))
+        self.assertIn("no open session or worktree feat", self.dev("feat", cwd=self.root, ok=False))
+        self.assertIn("no open session feat of a worktree dev made", self.dev("rm", "feat", cwd=self.root, ok=False))
+        self.assertEqual("KEY  SESSION  PATH  STATE", self.dev("ls", cwd=self.root).strip())
+        self.dev("feat")
+        self.dev("main")
+        rows = {line.split()[1]: line.split() for line in self.dev("ls", cwd=self.root).splitlines()[1:]}
+        self.assertEqual([self.full("proj")[:2], "proj", str(self.main)], rows["proj"])
+        self.assertEqual([self.full("proj/feat")[:2], "proj/feat", str(self.wt("feat"))], rows["proj/feat"])
+        self.assertIn(f"tmux attach -t '={self.full('proj/feat')}'", self.dev("proj/feat", cwd=self.root))
+        self.assertIn(f"tmux attach -t '={self.full('proj')}'", self.dev("proj", cwd=self.root))
+        self.type_in_new_window("proj/feat", "sleep 300")
+        out = self.dev("ls", "-l", cwd=self.root)
+        self.assertIn("busy: sleep", out)
+        self.assertIn("sleep 300", out)
+        # The picker offers the sessions.
+        self.assertIn(f"'={self.full('proj/feat')}'",
+                      self.dev(cwd=self.root, env=self.base_picker()("proj/feat"), tty=True))
+
+    def test_a_lists_and_picks_every_named_repository(self):
+        self.dev("feat")
+        self.dev("main")
+        second = self.second_checkout()
+        self.dev("x", cwd=second)
+        self.dev("close", "feat")
+        self.dev("close", "proj@other/x", cwd=self.root)
+        self.sh("tmux", "new-session", "-d", "-s", "d7 else/y", "-c", str(self.root))
+        # -a anywhere: every named repository's worktrees, closed ones too, this repository first.
+        for cwd, first in ((self.root, "proj"), (second, "proj@other")):
+            with self.subTest(cwd=str(cwd)):
+                rows = self.ls("-a", cwd=cwd)
+                self.assertEqual({"proj", "proj/feat", "proj@other", "proj@other/x", "else/y"}, set(rows))
+                self.assertEqual(("", "feat"), (rows["proj/feat"]["key"], rows["proj/feat"]["branch"]))
+                self.assertEqual("not registered", rows["else/y"]["state"])
+                self.assertEqual(first, next(iter(rows)))
+        # Without -a, this repository only.
+        self.assertEqual({"proj", "proj/feat"}, set(self.ls()))
+        # -la combines; -a without ls picks among the same.
+        self.type_in_new_window("proj", "sleep 300")
+        self.assertIn("sleep 300", self.dev("ls", "-la", cwd=self.root))
+        picker = self.base_picker()
+        self.dev("-a", cwd=self.root, env=picker("proj@other/x"), tty=True)
+        self.assertTrue(self.has_session("proj@other/x"))
+        self.assertIn("else/y\tnot registered", self.saw.read_text())
+        self.assertIn("'=d7 else/y'", self.dev("-a", cwd=self.root, env=picker("else/y"), tty=True))
+        self.assertIn("takes no branch", self.sh(sys.executable, str(DEV), "-a", "feat", cwd=self.main,
+                                                  check=False).stderr)
+        # dev <repo>/<name> outside a repository opens a closed worktree of a named repository.
+        self.assertFalse(self.has_session("proj/feat"))
+        self.assertIn(f"{self.wt('feat')}: tmux attach", self.dev("proj/feat", cwd=self.root))
+        self.assertTrue(self.has_session("proj/feat"))
+        self.assertIn("no open session or worktree proj/nope", self.dev("proj/nope", cwd=self.root, ok=False))
+        # A named checkout that is gone is skipped with a note, only under -a.
+        shutil.rmtree(second)
+        self.sh("tmux", "kill-session", "-t", f"={self.full('proj@other/x')}")
+        out = self.dev("ls", "-a", cwd=self.root)
+        self.assertIn(f"proj@other is held by {second}, which is gone", out)
+        self.assertNotIn("proj@other/x", out)
+        self.assertNotIn("is gone", self.dev("ls", cwd=self.root))
+
+    def test_close_ends_the_session_and_keeps_the_worktree(self):
+        self.dev("feat")
+        self.dev("main")
+        self.assertIn("closed session", self.dev("close", "feat"))
+        self.assertFalse(self.has_session("proj/feat"))
+        self.assertTrue(self.wt("feat").is_dir())
+        self.assertEqual(LOCK, self.entry(self.wt("feat"))["locked"])
+        self.assertIn("no open session for feat", self.dev("close", "feat", ok=False))
+        self.dev("feat")
+        self.assertTrue(self.has_session("proj/feat"))
+        self.dev("close", "main")
+        self.assertFalse(self.has_session("proj"))
+        # Busy: refused, unless forced.
+        self.type_in_new_window("proj/feat", "sleep 300")
+        out = self.dev("close", "feat", ok=False)
+        self.assertIn("sleep", out)
+        self.assertIn("dev close -f", out)
+        self.assertTrue(self.has_session("proj/feat"))
+        self.dev("close", "-f", "feat")
+        self.assertFalse(self.has_session("proj/feat"))
+        # Outside the repository, by session name.
+        self.dev("feat")
+        self.assertIn("no open session proj/nope", self.dev("close", "proj/nope", cwd=self.root, ok=False))
+        self.dev("close", "proj/feat", cwd=self.root)
+        self.assertFalse(self.has_session("proj/feat"))
+        self.assertIn("not in a session dev made", self.dev("close", ok=False))
+        # Not in a session, with a terminal: the picker, this repository's sessions in one.
+        picker = self.base_picker()
+        self.dev("feat")
+        second = self.second_checkout()
+        self.dev("main", cwd=second)
+        self.dev("close", env=picker("proj/feat"), tty=True)
+        self.assertFalse(self.has_session("proj/feat"))
+        self.assertNotIn("proj@other", self.saw.read_text())
+        self.dev("close", cwd=self.root, env=picker("proj@other"), tty=True)
+        self.assertFalse(self.has_session("proj@other"))
+        self.assertIn("proj\t", self.saw.read_text())
+
+    def test_rm_outside_a_repo_goes_through_the_open_session(self):
+        self.dev("feat")
+        self.dev("main")
+        second = self.second_checkout()
+        self.dev("x", cwd=second)
+        self.assertIn("no open session proj/nope of a worktree dev made", self.dev("rm", "proj/nope", cwd=self.root, ok=False))
+        self.assertIn("no open session proj of a worktree dev made", self.dev("rm", "proj", cwd=self.root, ok=False))
+        (self.wt("feat") / "dirty.txt").write_text("x")
+        self.assertIn("uncommitted changes", self.dev("rm", "proj/feat", cwd=self.root, ok=False))
+        (self.wt("feat") / "dirty.txt").unlink()
+        out = self.dev("rm", "proj/feat", cwd=self.root)
+        self.assertIn(f"removed {self.wt('feat')}", out)
+        self.assertIsNone(self.entry(self.wt("feat")))
+        self.assertFalse(self.has_session("proj/feat"))
+        # The picker offers only sessions of worktrees dev made: not the main checkouts.
+        self.dev("rm", cwd=self.root, env=self.base_picker()("proj@other/x"), tty=True)
+        self.assertEqual(["proj@other/x"], [line.split("\t")[0] for line in self.saw.read_text().splitlines()])
+        self.assertFalse((self.home / ".local/share/dev-cli/worktrees/proj@other/x").exists())
+        self.assertEqual(1, len(self.entries()))
+
+    def complete(self, *words, cwd=None):
+        return self.dev("__complete", *words, cwd=cwd).split()
+
+    def test_completion(self):
+        self.git("branch", "local-only")
+        self.sh("git", "-C", "seed", "checkout", "-q", "-b", "remote-only")
+        self.sh("git", "-C", "seed", "push", "-q", "origin", "remote-only")
+        self.git("fetch", "-q", "origin")
+        self.dev("feat")
+        self.dev("main")
+        # dev <Tab>: subcommands and local branches; remote-only branches once nothing local matches.
+        self.assertEqual(["close", "feat", "init", "local-only", "ls", "main", "name", "rm", "share", "update"],
+                         self.complete(""))
+        self.assertEqual(["local-only", "ls"], self.complete("l"))
+        self.assertEqual(["remote-only"], self.complete("rem"))
+        self.assertEqual(["--", "--from", "--version", "-a"], self.complete("-"))
+        self.assertEqual([], self.complete("feat", ""))
+        self.assertIn("origin/main", self.complete("--from", ""))
+        self.assertEqual(["feat", "local-only", "main"], self.complete("--from", "main", ""))
+        self.assertEqual(["feat", "local-only", "main"], self.complete("--", ""))
+        # rm: worktrees dev made; close: branches whose session is open; flags after a dash.
+        self.assertEqual(["feat"], self.complete("rm", ""))
+        self.assertEqual({"-D", "--keep-tmp"}, set(self.complete("rm", "-")))
+        self.assertEqual(["feat", "main"], self.complete("close", ""))
+        self.dev("close", "feat")
+        self.assertEqual(["main"], self.complete("close", ""))
+        self.assertEqual(["-f"], self.complete("close", "-"))
+        self.assertEqual({"-a", "-l"}, set(self.complete("ls", "-")))
+        self.assertEqual([], self.complete("name", ""))
+        self.assertIn("origin/main", self.complete("init", ""))
+        self.assertEqual([], self.complete("init", "main", ""))
+        # share: its flags; no refs after its --from, and its file left to bash.
+        self.assertEqual({"-m", "--from", "--session", "--curl"}, set(self.complete("share", "-")))
+        self.assertEqual([], self.complete("share", "--from", ""))
+        self.assertEqual([], self.complete("share", ""))
+        # update takes nothing.
+        self.assertEqual(["update"], self.complete("up"))
+        self.assertEqual([], self.complete("update", ""))
+        self.assertEqual([], self.complete("update", "-"))
+        # Outside a repository: open sessions; for rm, those of worktrees dev made.
+        self.dev("feat")
+        self.assertEqual(["proj", "proj/feat"], self.complete("", cwd=self.root))
+        self.assertEqual(["proj/feat"], self.complete("close", "proj/", cwd=self.root))
+        self.assertEqual(["proj/feat"], self.complete("rm", "", cwd=self.root))
+        # The bash side hands dev the whole word even where bash splits at @, and trims the reply.
+        second = self.second_checkout()
+        self.dev("y", cwd=second)
+        (self.root / "bin/dev").symlink_to(DEV)
+        script = (f'source {DEV.parent}/install/completion.bash; COMP_LINE="dev proj@oth"; COMP_POINT=${{#COMP_LINE}}; '
+                  f'COMP_WORDS=(dev proj @ oth); COMP_CWORD=3; _dev; printf "%s\\n" "${{COMPREPLY[@]}}"')
+        self.assertEqual("other/y\n", self.sh("bash", "-c", script).stdout)
+        script = (f'source {DEV.parent}/install/completion.bash; COMP_LINE="dev close proj/"; COMP_POINT=${{#COMP_LINE}}; '
+                  f'COMP_WORDS=(dev close proj/); COMP_CWORD=2; _dev; printf "%s\\n" "${{COMPREPLY[@]}}"')
+        self.assertEqual("proj/feat\n", self.sh("bash", "-c", script).stdout)
+        # dev share <Tab> leaves the file to bash's own completion of file names: no candidates of dev's.
+        script = (f'source {DEV.parent}/install/completion.bash; COMP_LINE="dev share l"; COMP_POINT=${{#COMP_LINE}}; '
+                  f'COMP_WORDS=(dev share l); COMP_CWORD=2; _dev 2>/dev/null; echo "[${{COMPREPLY[*]}}]"')
+        self.assertEqual("[]\n", self.sh("bash", "-c", script, cwd=self.main).stdout)
+
+    def test_close_from_inside_the_session_moves_the_client_to_the_main_session(self):
+        self.dev("main")
+        self.attach("proj")
+        inside = self.inside_tmux()
+        self.dev("feat", env=inside)
+        self.wait_for(lambda: self.client_session() == "proj/feat", "the switch to proj/feat")
+        self.dev("close", env=inside)
+        self.wait_for(lambda: self.client_session() == "proj", "the switch back to proj")
+        self.assertFalse(self.has_session("proj/feat"))
+        self.assertTrue(self.wt("feat").is_dir())
+
+    def test_the_picker(self):
+        picker = self.base_picker()
+        self.dev("feat")
+        self.dev("main")
+        self.assertIn(f"'={self.full('proj/feat')}'", self.dev(env=picker("proj/feat"), tty=True))
+        self.assertIn(f"'={self.full('proj')}'", self.dev(cwd=self.wt("feat"), env=picker(str(self.main)), tty=True))
+        # Nothing picked: cancelled, not an error.
+        self.dev(env=picker("no such line"), tty=True)
+        # Without a terminal fzf would wait on one nobody sees.
+        self.assertIn("needs a terminal", self.dev(env=picker("proj/feat"), ok=False))
+        self.dev("rm", env=picker("proj/feat"), tty=True)
+        self.assertIsNone(self.entry(self.wt("feat")))
+
+    def test_switching_the_client_and_rm_from_its_session(self):
+        self.dev("main")
+        self.attach("proj")
+        inside = self.inside_tmux()
+        self.dev("feat", env=inside)
+        self.wait_for(lambda: self.client_session() == "proj/feat", "the switch to proj/feat")
+        self.dev("rm", "feat", env=inside)
+        self.wait_for(lambda: self.client_session() == "proj", "the switch back to proj")
+        self.assertFalse(self.has_session("proj/feat"))
+
+
+    # dev share
+
+    def fake_agent(self, name):
+        """A script called name that runs dev share, as an agent would, after writing its pid to <name>.pid."""
+        agents = self.root / "agents"
+        agents.mkdir(exist_ok=True)
+        script = agents / name
+        script.write_text(f'#!/bin/sh\necho $$ > "{self.root}/{name}.pid"\n"{sys.executable}" "{DEV}" share "$@"\n')
+        script.chmod(0o755)
+        return script
+
+    def in_pane(self, name, command, cwd):
+        """Run command, a dev share argument list, in a new window of the session name, under the tests' tmux
+        server and away from whatever runs the tests; returns (output, the window.pane it ran in)."""
+        out, done = self.root / "pane.out", self.root / "pane.done"
+        done.unlink(missing_ok=True)
+        line = " ".join(f"'{word}'" for word in (sys.executable, str(DEV), *command))
+        where = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{window_index}.#{pane_index}",
+                        "-t", f"={self.full(name)}:", "-c", str(cwd),
+                        f"{line} > '{out}' 2>&1; touch '{done}'").stdout.strip()
+        self.wait_for(done.exists, f"{command} in a pane")
+        return out.read_text(), where
+
+    def test_share_from_a_shell_is_from_me_with_its_pane(self):
+        self.dev("feat")
+        wt = self.wt("feat")
+        (wt / "report.txt").write_text("hello")
+        out, where = self.in_pane("proj/feat", ["share", "report.txt", "-m", "a note"], wt)
+        [entry] = self.shared(wt)
+        self.assertEqual({"time", "from", "file", "name", "size", "note", "pane"}, set(entry))
+        self.assertEqual(("me", 5, "a note", where), (entry["from"], entry["size"], entry["note"], entry["pane"]))
+        self.assertRegex(entry["file"], r"^\d{8}-\d{6}-report\.txt$")
+        self.assertRegex(entry["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}$")
+        self.assertEqual("hello", (wt / ".dev/share" / entry["file"]).read_text())
+        # The link: the page, at the address the terminal reached the machine at, and the file.
+        self.assertTrue(out.strip().endswith(f":{self.port}/proj/feat/#{entry['file']}"), out)
+
+    def test_share_names_the_agent_it_runs_under_with_its_session(self):
+        self.dev("feat")
+        wt = self.wt("feat")
+        (wt / "a.txt").write_text("a")
+        forms = [("claude", "CLAUDE_CODE_SESSION_ID", "c1aude00-1111"),
+                 ("codex", "CODEX_THREAD_ID", "c0dex000-2222"),
+                 ("cursor-agent", "CURSOR_CONVERSATION_ID", "cursor00-3333"),
+                 ("opencode", "OPENCODE_SESSION_ID", "0pencode-4444")]
+        for name, variable, value in forms:
+            with self.subTest(agent=name):
+                self.sh(str(self.fake_agent(name)), "a.txt", cwd=wt, env={variable: value})
+                entry = self.shared(wt)[-1]
+                self.assertEqual((name.partition("-")[0], value), (entry["from"], entry["session"]))
+                self.assertNotIn("pane", entry)
+        # Without a session id in the environment, the agent's pid tells its sessions apart.
+        self.sh(str(self.fake_agent("codex")), "a.txt", cwd=wt)
+        entry = self.shared(wt)[-1]
+        self.assertEqual(("codex", (self.root / "codex.pid").read_text().strip()), (entry["from"], entry["session"]))
+        self.sh(str(self.fake_agent("agy")), "a.txt", cwd=wt)
+        entry = self.shared(wt)[-1]
+        self.assertEqual(("agy", (self.root / "agy.pid").read_text().strip()), (entry["from"], entry["session"]))
+        # Claude Code's other *_SESSION_ID say nothing; --from and --session say otherwise.
+        self.sh(str(self.fake_agent("claude")), "a.txt", "--from", "reviewer", "--session", "s-42", cwd=wt,
+                env={"CLAUDE_CODE_SSE_SESSION_ID": "no"})
+        entry = self.shared(wt)[-1]
+        self.assertEqual(("reviewer", "s-42"), (entry["from"], entry["session"]))
+        self.dev("share", "a.txt", "--from", "codex", "--session", "s-7", cwd=wt)
+        self.assertEqual(("codex", "s-7"), (self.shared(wt)[-1]["from"], self.shared(wt)[-1]["session"]))
+        # From a shell in a pane, --session alone: still me, in that pane.
+        _, where = self.in_pane("proj/feat", ["share", "a.txt", "--session", "mine"], wt)
+        entry = self.shared(wt)[-1]
+        self.assertEqual(("me", "mine", where), (entry["from"], entry["session"], entry["pane"]))
+
+    def test_share_names_files_safely_and_never_twice(self):
+        self.dev("feat")
+        wt = self.wt("feat")
+        (wt / "sub").mkdir()
+        (wt / "sub/my shot (1).png").write_bytes(b"png")
+        (wt / "sub/.env").write_text("x")
+        # From a subdirectory, a path relative to it; the file lands in the worktree's .dev/share.
+        self.dev("share", "my shot (1).png", "--from", "codex", cwd=wt / "sub")
+        self.dev("share", ".env", "--from", "codex", cwd=wt / "sub")
+        self.assertRegex(self.shared(wt)[0]["file"], r"^\d{8}-\d{6}-my_shot_1_\.png$")
+        self.assertRegex(self.shared(wt)[1]["file"], r"^\d{8}-\d{6}-env$")
+        self.assertFalse((wt / "sub/.dev").exists())
+        # Shared at once, the same name twice gets two files, the second numbered when in the same second.
+        (wt / "same.txt").write_text("same")
+        runs = [subprocess.Popen([sys.executable, str(DEV), "share", "same.txt", "--from", "codex"], cwd=wt,
+                                 env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                for _ in range(4)]
+        self.assertEqual([0] * 4, [run.wait(timeout=60) for run in runs])
+        names = [e["file"] for e in self.shared(wt)[2:]]
+        self.assertEqual(4, len(set(names)), names)
+        for name in names:
+            self.assertRegex(name, r"^\d{8}-\d{6}-same(-\d)?\.txt$")
+            self.assertEqual("same", (wt / ".dev/share" / name).read_text())
+        self.assertEqual([], list((wt / ".dev/share").glob("*.part")))
+        # Refused outside a repository, and for a file that is not there.
+        self.assertIn("not in a git repository, which dev share needs",
+                      self.dev("share", str(wt / "same.txt"), cwd=self.root, ok=False))
+        self.assertIn("cannot share nope.txt: No such file or directory", self.dev("share", "nope.txt", cwd=wt, ok=False))
+
+    def test_share_prints_the_page_link(self):
+        self.dev("feat")
+        self.dev("main")
+        self.assertEqual(f"{self.base()}/proj/feat/\n", self.dev("share", cwd=self.wt("feat"), env=self.SSH))
+        self.assertEqual(f"{self.base()}/proj/\n", self.dev("share", env=self.SSH))
+        # Without SSH_CONNECTION, the host name.
+        local = f"http://{socket.gethostname()}:{self.port}/proj/\n"
+        self.assertEqual(local, self.dev("share"))
+        # In a pane, its session's connection, which each attach updates, wins over the shell's, which may be stale.
+        session = "=" + self.full("proj")
+        pane = self.sh("tmux", "list-panes", "-s", "-t", session, "-F", "#{pane_id}").stdout.split()[0]
+        inside = {**self.SSH, "TMUX_PANE": pane}
+        self.sh("tmux", "set-environment", "-t", session, "SSH_CONNECTION", "192.0.2.10 41000 203.0.113.7 22")
+        self.assertEqual(f"http://203.0.113.7:{self.port}/proj/\n", self.dev("share", env=inside))
+        # Attached locally since: tmux removes the session's, and the host name wins over the shell's.
+        self.sh("tmux", "set-environment", "-t", session, "-r", "SSH_CONNECTION")
+        self.assertEqual(local, self.dev("share", env=inside))
+        # A session that never had one: the shell's.
+        self.sh("tmux", "set-environment", "-t", session, "-u", "SSH_CONNECTION")
+        self.assertEqual(f"{self.base()}/proj/\n", self.dev("share", env=inside))
+        # IPv6, which the listener on 0.0.0.0 does not serve: the host name. IPv4 through an IPv6 socket: the IPv4.
+        self.assertEqual(local, self.dev("share", env={"SSH_CONNECTION": "2001:db8::10 41000 2001:db8::23 22"}))
+        self.assertEqual(f"http://203.0.113.9:{self.port}/proj/\n",
+                         self.dev("share", env={"SSH_CONNECTION": "::ffff:192.0.2.10 41000 ::ffff:203.0.113.9 22"}))
+        # A configured URL, a reverse proxy's, wins over all of them.
+        self.configure("https://share.example.test/")
+        self.assertEqual("https://share.example.test/proj/feat/\n", self.dev("share", cwd=self.wt("feat"), env=self.SSH))
+        (self.wt("feat") / "a.txt").write_text("a")
+        out = self.dev("share", "a.txt", "--from", "codex", cwd=self.wt("feat"), env=self.SSH)
+        self.assertRegex(out, r"^https://share\.example\.test/proj/feat/#\d{8}-\d{6}-a\.txt\n$")
+
+    def test_ls_l_gives_each_open_session_its_share_link(self):
+        self.dev("feat")
+        self.dev("other")
+        self.dev("close", "other")
+        out = self.dev("ls", "-l", env=self.SSH)
+        sections = {block.splitlines()[0]: block.splitlines()[1:] for block in out.split("\n\n")[1:]}
+        self.assertEqual({self.full("proj/feat"): [f"  {self.base()}/proj/feat/"]}, sections)
+        self.assertNotIn(self.base(), self.dev("ls", env=self.SSH))
+        # Outside a repository too, above what a busy session runs.
+        self.type_in_new_window("proj/feat", "sleep 300")
+        lines = self.dev("ls", "-l", cwd=self.root, env=self.SSH).split("\n\n")[1].splitlines()
+        self.assertEqual(f"  {self.base()}/proj/feat/", lines[1])
+        self.assertRegex(lines[2], r"^  \d+\.\d+  sleep 300$")
+
+    def test_an_agent_runs_in_hc_with_its_panes_environment_and_none_of_the_server(self):
+        self.agent_setup()
+        self.dev("feat1")
+        self.start_agent(self.pane_of("proj/feat1"), prefix="export FOO=from-pane; ")
+        agents = self.hc_live()
+        self.assertEqual(1, len(agents))
+        self.assertTrue(agents[0]["name"].endswith("-claude"), agents[0])
+        env = (self.wt("feat1") / ".dev/agent_env.txt").read_text()
+        self.assertIn("FOO=from-pane\n", env)
+        self.assertIn(f"TMUX_PANE={self.pane_of('proj/feat1')}\n", env)
+        # A second agent, from a pane without FOO: hc started with nothing of the first pane's shell.
+        window = self.sh("tmux", "new-window", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/feat1')}",
+                         "-c", str(self.wt("feat1"))).stdout.strip()
+        self.sh("tmux", "send-keys", "-t", window, "unset FOO", "Enter")
+        self.start_agent(window)
+        self.assertEqual(["", "-2"], sorted(t["name"].split("claude")[1] for t in self.hc_live()))
+        self.assertIn("FOO=\n", (self.wt("feat1") / ".dev/agent_env.txt").read_text())
+        self.assertIn("claude: idle", self.dev("ls"))
+
+    def test_rm_and_close_refuse_while_an_agent_runs_even_after_its_pane_is_gone_and_f_ends_it(self):
+        self.agent_setup()
+        self.dev("feat1")
+        full = self.full("proj/feat1")
+        window = self.sh("tmux", "new-window", "-P", "-F", "#{pane_id}", "-t", f"={full}",
+                         "-c", str(self.wt("feat1"))).stdout.strip()
+        self.start_agent(window)
+        self.sh("tmux", "kill-pane", "-t", window)
+        time.sleep(0.5)
+        self.assertEqual(1, len(self.hc_live()), "the agent outlives its pane")
+        self.assertIn("(hc)", self.dev("rm", "feat1", ok=False))
+        self.assertTrue(self.wt("feat1").is_dir())
+        out = self.dev("close", "feat1", ok=False)
+        self.assertIn("claude", out)
+        self.assertIn("(hc)", out)
+        self.dev("close", "-f", "feat1")
+        self.wait_for(lambda: not self.hc_live(), "dev close -f to end the agent")
+
+    def test_an_agent_runs_as_it_is_off_a_terminal_and_starts_no_hc(self):
+        self.agent_setup()
+        self.dev("feat1")
+        env = {**self.inside_tmux(), "TMUX_PANE": self.pane_of("proj/feat1")}
+        result = self.sh(sys.executable, str(DEV), "__agent", "claude", "--version", cwd=self.wt("feat1"), env=env)
+        self.assertEqual("fake claude 1.0\n", result.stdout)
+        self.assertFalse(Path(self.hc_env()["HC_SOCKET"]).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

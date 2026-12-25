@@ -1,0 +1,30 @@
+# A tag v… that passes the tests becomes a release, which dev-install and dev update install.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+  release:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: python3 scripts/build_release.py "$TAG" dist
+        env:
+          TAG: ${{ github.ref_name }}
+      - run: |
+          last=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+          git log --reverse --format='- %s' "${last:+$last..}$TAG" > notes.md
+          gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file notes.md
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}

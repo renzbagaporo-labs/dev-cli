@@ -1,0 +1,232 @@
+"""Repositories and their worktrees: which one dev works on, and the names it knows them by."""
+
+import functools
+import hashlib
+import os
+import re
+import sys
+from pathlib import Path
+
+from common.runtime import NAMES, Fail, git, held, ident, run, same
+
+def worktrees(where, timeout=None):
+    """git worktree list --porcelain as dicts, the main checkout first."""
+    blocks = git(where, "worktree", "list", "--porcelain", timeout=timeout).stdout.strip().split("\n\n")
+    return [dict(line.partition(" ")[::2] for line in block.splitlines()) for block in blocks]
+
+
+def find(entries, path):
+    return next((entry for entry in entries if same(entry["worktree"], path)), None)
+
+
+def named(entries, name):
+    """The repo's worktree for name, found among those git lists, wherever it is: the one with the
+    branch name checked out, as after git branch -m in it, else the one in the folder named for it."""
+    return (next((entry for entry in entries[1:] if entry.get("branch") == f"refs/heads/{name}"), None)
+            or next((entry for entry in entries[1:] if Path(entry["worktree"]).name == ident(name)), None))
+
+
+def valid_name(name, where):
+    """A folder name of letters, digits, . _ -, or one @ a location of such names joined by +."""
+    part = r"[A-Za-z0-9._-]+"
+    if not re.fullmatch(rf"{part}(@{part}(\+{part})*)?", name) or {".", ".."} & set(re.split(r"[@+]", name)):
+        raise Fail(f"{where} {name!r}; a name is letters, digits, . _ -, or <name>@<folder>+<folder>...")
+
+
+def owner(name):
+    """The main checkout recorded for name, or None when no checkout holds it."""
+    try:
+        return (NAMES / name).read_text().strip() or None
+    except FileNotFoundError:
+        return None
+
+
+def repo_key(main):
+    """The repository's own folder, hashed: a name for its locks that dev name does not change."""
+    common = git(main, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    return hashlib.sha1(os.path.realpath(common).encode()).hexdigest()[:12]
+
+
+def repo_lock(main):
+    """Held for the short writes to the repository's worktrees and config, and for dev name."""
+    return held(f"repo-{repo_key(main)}", f"another dev in {main}")
+
+
+def worktree_lock(main, folder):
+    """Held for all of a dev <branch> or dev rm of the worktree whose folder is folder, hook, picker,
+    fetches and archiving included; another dev of that worktree waits, others go on."""
+    return held(f"worktree-{repo_key(main)}-{folder}", f"another dev of the worktree {folder}")
+
+
+def record(main, name):
+    NAMES.mkdir(parents=True, exist_ok=True)
+    (NAMES / name).write_text(os.path.realpath(main) + "\n")
+
+
+def claimed(main, name, unless_gone=False):
+    """Whether another main checkout holds name. A holder whose folder is gone keeps the name, since it
+    may have moved and not yet run dev; unless_gone lets dev name take it over."""
+    holder = owner(name)
+    if holder is None or same(holder, main):
+        return False
+    return not (unless_gone and not os.path.isdir(holder))
+
+
+def free_name(main):
+    """The main checkout's folder name, or that name @ as many of its parent folders, nearest first and
+    joined by +, as tell it apart from the checkouts that hold the shorter names; @ a hash of the path
+    when a folder on the way is no valid name."""
+    parts = Path(os.path.realpath(main)).parts[1:]
+    parents = list(reversed(parts[:-1]))
+    for depth in range(len(parents) + 1):
+        name = main.name if depth == 0 else f"{main.name}@{'+'.join(parents[:depth])}"
+        try:
+            valid_name(name, "")
+        except Fail:
+            break
+        if not claimed(main, name):
+            return name
+    name = f"{main.name}@{hashlib.sha1(os.path.realpath(main).encode()).hexdigest()[:4]}"
+    if claimed(main, name):
+        raise Fail(f"every name from {main.name} up is another checkout's; run dev name <name> here")
+    return name
+
+
+@functools.cache
+def repo(main):
+    """dev's name for the repository: git config dev.name, the main checkout's folder name when first set.
+
+    Kept in the repo's config, which its worktrees share, the name, and with
+    it the worktree and archive folders and session names, survives moving or
+    renaming the main checkout. Which checkout holds a name is recorded under
+    names/, so a second main checkout with the same folder name gets that name
+    @ as much of its path as tells the two apart, hello@work; dev name <name>
+    picks another.
+    """
+    name = configured_name(main)
+    if not name:
+        # Checked before it is written, so a checkout whose folder name will not
+        # do asks for a name rather than leaving one dev wrote to fix by hand.
+        valid_name(main.name, "the main checkout's folder name is")
+        name = free_name(main)
+        if name != main.name:
+            print(f"dev: {main.name} is the name of another checkout; this one is {name} (git config dev.name)",
+                  file=sys.stderr)
+        git(main, "config", "--local", "dev.name", name)
+        record(main, name)
+        return name
+    valid_name(name, "git config dev.name is")
+    holder = owner(name)
+    if holder is not None and not same(holder, main) and os.path.isdir(holder):
+        raise Fail(f"git config dev.name {name} is also the name of {holder}; run dev name <name> here")
+    if owner(name) is None or not same(owner(name), main):
+        record(main, name)  # First run after the name was set by hand, or after a move.
+    return name
+
+
+def configured_name(main, timeout=None):
+    return git(main, "config", "--local", "--get", "dev.name", check=False, timeout=timeout).stdout.strip()
+
+
+def common_dir(main, timeout=None):
+    return git(main, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False,
+               timeout=timeout).stdout.strip()
+
+
+def label(entry):
+    if "branch" in entry:
+        return entry["branch"].removeprefix("refs/heads/")
+    return f"detached {entry.get('HEAD', '')[:9]}"
+
+
+def foreign(main, path, common=None):
+    """The worktree at path names a repository other than main's in its .git, as the original's do when
+    main is a copy of a main checkout; that repository's folder, or None. common is main's common_dir, when known."""
+    try:
+        target = (Path(path) / ".git").read_text(errors="replace").removeprefix("gitdir:").strip()
+    except OSError:
+        return None
+    common = common or common_dir(main)
+    if target and os.path.isdir(target) and common and not same(Path(target).parent.parent, common):
+        return str(Path(target).parent.parent)
+    return None
+
+
+def main_checkout(repair=True):
+    """The main checkout of the repo dev runs in, or None outside one.
+
+    A worktree's .git names its repository by full path, so moving the main
+    checkout disconnects every worktree; repair in the main checkout, cheap
+    and silent when nothing is wrong, reconnects them.
+    """
+    top = run("git", "rev-parse", "--show-toplevel", check=False)
+    if top.returncode:
+        if lost_worktree():
+            raise Fail("this worktree cannot find its repository, whose main checkout moved; "
+                       "run dev once in the main checkout, which reconnects it")
+        return None
+    if run("git", "rev-parse", "--show-superproject-working-tree").stdout.strip():
+        raise Fail("this is a submodule; run dev in the repository that contains it")
+    if Path(top.stdout.strip()).name == ".dev" and not run(
+            "git", "-C", str(Path(top.stdout.strip()).parent), "rev-parse", "--show-toplevel", check=False).returncode:
+        raise Fail(".dev here is a git repository of its own, inside a worktree; run dev in the worktree, "
+                   "one folder up")
+    first = worktrees(top.stdout.strip())[0]
+    if "bare" in first:
+        raise Fail("a bare repository has no main checkout")
+    main = Path(first["worktree"])
+    # Repair points each worktree at this repository: in a copy of a main checkout that would take the
+    # original's worktrees, whose .git names the original, so nothing is repaired while one does.
+    if repair and same(top.stdout.strip(), main) \
+            and not any(foreign(main, e["worktree"]) for e in worktrees(main)[1:]):
+        repaired = git(main, "worktree", "repair", check=False)
+        if (repaired.stdout + repaired.stderr).strip():
+            print("dev: git worktree repair reconnected worktrees of the moved main checkout", file=sys.stderr)
+    return main
+
+
+def lost_worktree():
+    """In a worktree whose .git names a repository folder that is gone; git's own error says not which."""
+    for folder in [Path.cwd(), *Path.cwd().parents]:
+        dotgit = folder / ".git"
+        if dotgit.is_file():
+            target = dotgit.read_text(errors="replace").removeprefix("gitdir:").strip()
+            return "/.git/worktrees/" in target and not os.path.isdir(target)
+        if dotgit.exists():
+            return False
+    return False
+
+
+def require_repo(what="this"):
+    main = main_checkout()
+    if not main:
+        raise Fail(f"not in a git repository, which {what} needs")
+    return main
+
+
+def registered():
+    """[(name, main)] for the checkouts names/ records that are still there; a line for each that is gone."""
+    found = []
+    for file in sorted(NAMES.iterdir()) if NAMES.is_dir() else []:
+        holder = file.read_text().strip()
+        if os.path.isdir(holder) and git(holder, "rev-parse", "--show-toplevel", check=False).returncode == 0:
+            found.append((file.name, Path(holder)))
+        else:
+            print(f"dev: {file.name} is held by {holder}, which is gone; dev name <name> in a checkout takes it over",
+                  file=sys.stderr)
+    return found
+
+
+def registered_mains(first=None):
+    """The main checkout of every registered repository, each once, the repository first before the others."""
+    mains = [] if first is None else [first]
+    for _, main in registered():
+        if not any(same(main, m) for m in mains):
+            mains.append(main)
+    return mains
+
+
+def everywhere(first=None):
+    """[(main, entry)] for the worktrees of every registered repository, each main checkout first,
+    the repository first before the others."""
+    return [(main, entry) for main in registered_mains(first) for entry in worktrees(main)]

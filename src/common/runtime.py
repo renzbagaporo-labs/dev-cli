@@ -1,0 +1,100 @@
+"""What everything in dev stands on: where it keeps its files, running git and tmux, names and locks."""
+
+import contextlib
+import fcntl
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+# The folder of the release or checkout this dev is in, and dev itself there, which whatever runs dev again runs.
+HERE = Path(__file__).resolve().parent.parent
+ENTRY = HERE / "dev"
+LOCK = "use dev rm, which archives .dev"
+WEB = "web-"  # What the tmux sessions of browsers' terminals are called, before a random part.
+# XDG base directories, under the dev-cli name so nothing else shares them.
+DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "dev-cli"
+WORKTREES = DATA / "worktrees"
+ARCHIVE = DATA / "archive"
+# One file per repository name, holding the main checkout that owns it.
+NAMES = DATA / "names"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "dev-cli"
+HOOKS = CONFIG / "hooks"
+# The share server's lock and log.
+SHARE = DATA / "share"
+# dev-install puts each release in a folder of its own, named for its tag, and links to the installed one's dev.
+RELEASES = DATA / "releases"
+LINK = Path.home() / ".local/bin/dev"
+SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"}
+
+
+class Fail(Exception):
+    pass
+
+
+def run(*command, check=True, timeout=None):
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        raise Fail(f"{command[0]} is not installed")
+    except subprocess.TimeoutExpired:
+        raise Fail(f"{' '.join(command)} gave no answer in {timeout} s")
+    if check and result.returncode:
+        raise Fail(result.stderr.strip() or f"{' '.join(command)} exited {result.returncode}")
+    return result
+
+
+# Every git command names its repository: dev rm may delete the directory
+# dev was started in, after which git run from there fails.
+def git(where, *args, check=True, timeout=None):
+    return run("git", "-C", str(where), *args, check=check, timeout=timeout)
+
+
+def tmux(*args, check=True):
+    return run("tmux", *args, check=check)
+
+
+def ident(name):
+    """name as a C identifier: every other character _, and _ before a leading digit."""
+    name = re.sub(r"[^A-Za-z0-9_]", "_", name)
+    return f"_{name}" if name[:1].isdigit() else name
+
+
+def slug(name):
+    """name as a tmux session name, which allows no . or :; @ and + stay, as in hello@work."""
+    return re.sub(r"[^A-Za-z0-9_@+-]", "-", name)
+
+
+# git stores a worktree's real path, symlinks resolved.
+def same(a, b):
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
+@contextlib.contextmanager
+def held(name, waiting=None):
+    """An exclusive lock of dev's own, $XDG_DATA_HOME/dev-cli/locks/<name>, held for the with block;
+    waiting, when given, says what a dev that has to wait for it waits for."""
+    folder = DATA / "locks"
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / name, "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if waiting:
+                print(f"dev: waiting for {waiting}", file=sys.stderr)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def refuse(text, message):
+    if text.strip():
+        raise Fail(f"{message}\n{text.strip()}")
+
+
+def version():
+    """The tag of the release this dev is, from the file version beside dev, which a checkout has none of."""
+    try:
+        return (HERE / "version").read_text().strip()
+    except FileNotFoundError:
+        return "no release: run from a checkout"

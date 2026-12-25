@@ -1,0 +1,9 @@
+{
+  "version": "0.1.21",
+  "releases": "https://releases.herdr.dev/core",
+  "sha256": {
+    "linux-x86_64": "78424755c10a40dde38a0bdb55c20ac19706e9ae05ed68fc2acf1fcff0d941c1",
+    "linux-aarch64": "e844a2bfab48a226097679d076bc83042fe57fccef5387ef802e5b24e78b529a",
+    "macos-aarch64": "1ab38dd9270f63a8f794d6d60e8702eb0d1c85a72bda85d735e5eea43f05ffed"
+  }
+}

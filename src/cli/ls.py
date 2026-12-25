@@ -1,0 +1,197 @@
+"""dev ls: the worktrees and sessions as a table."""
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from cli.branches import base_of, born, default_ref
+from common.agents import agent_line, agent_word, agents_of
+from common.repositories import label, main_checkout, registered_mains, repo, worktrees
+from common.runtime import LOCK, git, same, slug
+from common.sessions import busy, busy_lines, dev_sessions, is_dev_session, session, sessions
+from common.sharing import page_url
+
+def ahead_behind(main, entry):
+    """+<ahead> -<behind> against the branch's upstream, else origin/HEAD, else the main checkout's
+    branch; empty when level or the branch has no commits yet."""
+    if not born(main, entry["HEAD"]):
+        return ""
+    upstream = None
+    if "branch" in entry:
+        result = git(main, "rev-parse", "--abbrev-ref", label(entry) + "@{upstream}", check=False)
+        upstream = result.stdout.strip() if result.returncode == 0 else None
+    upstream = upstream or (base_of(main, label(entry)) if "branch" in entry else default_ref(main))
+    if not upstream:
+        return ""
+    behind, ahead = git(main, "rev-list", "--left-right", "--count", f"{upstream}...{entry['HEAD']}").stdout.split()
+    return "" if ahead == behind == "0" else f"+{ahead} -{behind}"
+
+
+def merged(main, entry):
+    """origin/HEAD, else the main checkout's branch, has everything on the branch and has moved past
+    it, as after a merge.
+
+    A branch still at origin/HEAD, as a new one is, is not merged: it has
+    nothing of its own yet.
+    """
+    into = "branch" in entry and base_of(main, label(entry))
+    # ^{commit}: an annotated tag names a tag object, never the commit checked out.
+    head = into and git(main, "rev-parse", "--verify", "--quiet", f"{into}^{{commit}}", check=False).stdout.strip()
+    return ("branch" in entry and head and head != entry["HEAD"]
+            and git(main, "merge-base", "--is-ancestor", entry["HEAD"], head, check=False).returncode == 0)
+
+
+def age(main, entry):
+    """How long ago the checked-out commit was made: 5m, 3h, 2d, 6w, 4mo, 1y."""
+    stamp = git(main, "show", "-s", "--format=%ct", entry["HEAD"], check=False).stdout.strip()
+    if not stamp.isdigit():
+        return ""
+    seconds = max(0, time.time() - int(stamp))
+    for unit, size in (("y", 365 * 86400), ("mo", 30 * 86400), ("w", 7 * 86400), ("d", 86400), ("h", 3600)):
+        if seconds >= size:
+            return f"{int(seconds // size)}{unit}"
+    return f"{int(seconds // 60)}m"
+
+
+def human(kib):
+    """A size in KiB as du -h writes it: 512K, 3.4M, 12G."""
+    size, unit = float(kib), "K"
+    for bigger in "MGT":
+        if size < 1024:
+            break
+        size, unit = size / 1024, bigger
+    return f"{size:.1f}{unit}" if size < 10 and unit != "K" else f"{size:.0f}{unit}"
+
+
+def disk_usage(path):
+    """(size, size of .dev/) of the worktree at path as du -h writes them, leaving out
+    .git: the main checkout's holds the objects every worktree shares."""
+    out = subprocess.run(["du", "-k", "-d", "1", path], capture_output=True, text=True).stdout
+    sizes = {}
+    for line in out.splitlines():
+        kib, _, where = line.partition("\t")
+        sizes[where[len(path):].lstrip("/")] = int(kib)
+    if "" not in sizes:
+        return "", ""
+    return human(sizes[""] - sizes.get(".git", 0)), human(sizes.get(".dev", 0))
+
+
+def unfetched_submodules(path):
+    """The worktree has submodules not fetched, top level only, so a big repository stays quick."""
+    return (Path(path) / ".gitmodules").exists() and any(
+        line.startswith("-") for line in git(path, "submodule", "status", check=False).stdout.splitlines())
+
+
+# Colour only for a terminal that wants it: https://no-color.org
+COLOUR = sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+STYLES = {"dim": "2", "bold": "1", "red": "31", "green": "32", "yellow": "33", "cyan": "36"}
+
+
+def paint(text, style):
+    return f"\033[{STYLES[style]}m{text}\033[0m" if COLOUR and style and text else text
+
+
+def table(header, rows, details):
+    columns = len(header) - 1
+    widths = [max(len(header[i]), *(len(row[i][0]) for row in rows)) for i in range(columns)] if rows else \
+        [len(title) for title in header[:-1]]
+    print("  ".join(paint(title.ljust(width), "dim") for title, width in zip(header, widths + [0])).rstrip())
+    for row in rows:
+        cells = [paint(text.ljust(width), style if text else None) for (text, style), width in zip(row, widths)]
+        print("  ".join(cells + [" ".join(paint(word, style) for word, style in row[columns])]).rstrip())
+    for full, lines in details:
+        print(f"\n{paint(full, 'bold')}")
+        for line in lines:
+            print(f"  {line}")
+
+
+def busy_state(full, long, details):
+    """The busy word for the state column, and with long the detail lines, of an open session."""
+    names = list(dict.fromkeys(busy(full))) if full else []
+    agents = agents_of(full[3:]) if full else []
+    if long and full:
+        # The share link on a line of its own, as a long one wraps badly in a column.
+        details.append((full, [page_url(full[3:])] + (busy_lines(full) if names else [])
+                        + [agent_line(t) for t in agents]))
+    words = [(f"{t['name'].split('-', 1)[1]}: {agent_word(t)}", "yellow" if agent_word(t) == "blocked" else "cyan")
+             for t in agents]
+    if not names:
+        return words
+    more = f" +{len(names) - 2}" if len(names) > 2 else ""
+    return [(f"busy: {', '.join(names[:2])}{more}", "cyan")] + words
+
+
+def ls_rows(main, live, long, details):
+    """A row per worktree of main, then a row per open session of the repo left without one."""
+    rows, listed = [], set()
+    for entry in worktrees(main):
+        path = entry["worktree"]
+        name = session(main, path)
+        listed.add(name)
+        full = live.get(name)
+        state = []  # (word, style)
+        status = os.path.isdir(path) and git(path, "status", "--porcelain", "--untracked-files=normal",
+                                                      "--ignore-submodules=dirty", check=False)
+        if not status:
+            state.append(("missing", "red"))
+        elif status.returncode:
+            state.append(("broken", "red"))
+        else:
+            if status.stdout.strip():
+                state.append(("changed", "yellow"))
+            state.append((ahead_behind(main, entry), None))
+            if not same(path, main):
+                if merged(main, entry):
+                    state.append(("merged", "green"))
+                if unfetched_submodules(path):
+                    state.append(("no submodules", "dim"))
+        state += busy_state(full, long, details)
+        if not same(path, main) and entry.get("locked") != LOCK:
+            state.append(("not managed by dev", "dim"))
+        sizes = [(size, None) for size in disk_usage(path)] if long and status else [("", None)] * long * 2
+        rows.append([(full[:2] if full else "", "bold"), (name, None), (label(entry), None),
+                     (age(main, entry), "dim"), *sizes, [(word, style) for word, style in state if word]])
+    # Sessions of this repo left without a worktree, which went outside dev.
+    for name, full in sorted(live.items()):
+        if name.startswith(f"{slug(repo(main))}/") and name not in listed:
+            listed.add(name)
+            rows.append([(full[:2], "bold"), (name, None), ("", None), ("", None), *[("", None)] * long * 2,
+                         [("no worktree", "red")]])
+    return rows, listed
+
+
+def session_rows(listed, long, details):
+    """A row per open session not listed yet, of a repository dev has not named."""
+    rows = []
+    for full, name, path in sorted(dev_sessions(), key=lambda s: s[1]):
+        if name in listed:
+            continue
+        state = [("no worktree", "red")] if not os.path.isdir(path) else [("not registered", "dim")]
+        rows.append([(full[:2], "bold"), (name, None), ("", None), ("", None), *[("", None)] * long * 2,
+                     state + busy_state(full, long, details)])
+    return rows
+
+
+def cmd_ls(long=False, everything=False):
+    details = []  # (session, [share link, "window.pane  command line"...]) of the open ones, for -l
+    live = {s[3:]: s for s in sessions() if is_dev_session(s)}
+    main = main_checkout()
+    rows, listed = [], set()
+    if everything:
+        for repo_main in registered_mains(main):
+            more, names = ls_rows(repo_main, live, long, details)
+            rows += more
+            listed |= names
+        rows += session_rows(listed, long, details)
+    elif main:
+        rows, _ = ls_rows(main, live, long, details)
+    else:
+        # Open sessions only, with the folder each started in.
+        for full, name, path in sorted(dev_sessions(), key=lambda s: s[1]):
+            state = [("missing", "red")] if not os.path.isdir(path) else []
+            rows.append([(full[:2], "bold"), (name, None), (path, "dim"), state + busy_state(full, long, details)])
+        table(["KEY", "SESSION", "PATH", "STATE"], rows, details)
+        return
+    table(["KEY", "WORKTREE", "BRANCH", "AGE"] + ["SIZE", ".DEV"] * long + ["STATE"], rows, details)

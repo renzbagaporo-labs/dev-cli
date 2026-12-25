@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>{{title}}</title>
+<link rel="icon" href="data:,">
+<script nonce="{{nonce}}" defer src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js" integrity="sha512-xeUh+KxNyTufZOje++oQHstlMQ8/rpyzPuM+gjMFYK3z5ILJGE7l2NvYL+XfliKURMpBIKKp1XoPN/qswlSMFA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script nonce="{{nonce}}" defer src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js" integrity="sha512-jB0TkTBeQC9ZSkBqDhdmfTv1qdfbWpGE72yJ/01Srq6hEzZIz2xkz1e57p9ai7IeHMwEG7HpzG6NdptChif5Pg==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script nonce="{{nonce}}" defer src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha512-D9gUyxqja7hBtkWpPWGt9wfbfaMGVt9gnyCvYa+jojwwPHLCzUm5i8rpk7vD7wNee9bA35eYIjobYPaQuKS1MQ==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha512-0aPQyyeZrWj9sCA46UlmWgKOP0mUipLQ6OZXu8l4IcAmD2u31EPEy9VcIMvl7SoAaKe8bLXZhYoMaE/in+gcgA==" crossorigin="anonymous" referrerpolicy="no-referrer" media="not all">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" integrity="sha512-rO+olRTkcf304DQBxSWxln8JXCzTHlKnIdnMUwYvQa9/Jd4cQaNkItIUj6Z4nvW1dqK0SKXLbn9h4KwZTNtAyw==" crossorigin="anonymous" referrerpolicy="no-referrer" media="not all">
+<style>
+{{style}}
+</style>
+</head>
+<body class="at-tree">
+<nav id="side" aria-label="Worktrees">
+  <header><a id="brand" class="grow">dev</a><button id="theme" class="btn quiet square mut" type="button"></button>
+    <button id="hide-side" class="btn quiet square" type="button" aria-label="Hide worktrees" title="Hide worktrees" data-icon="hide"></button></header>
+  <div id="find"><input id="search" class="field" type="search" placeholder="Search worktrees" aria-label="Search worktrees" title="Search worktrees (/)" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"></div>
+  <div id="tree"></div>
+</nav>
+<main>
+  <header id="head">
+    <a id="back" class="btn quiet square" aria-label="All worktrees" title="All worktrees" data-icon="back"></a>
+    <button id="show-side" class="btn quiet square" type="button" aria-label="Show worktrees" title="Show worktrees" data-icon="side"></button>
+    <div class="grow"><h1 id="title" class="cut"></h1><div id="about" class="mut"></div></div>
+    <button id="copied" class="btn square" type="button" aria-label="Copy what the terminal copied" title="Copy what the terminal copied" data-icon="copy" hidden></button>
+    <button id="fit" class="btn square" type="button" data-icon="fit" hidden></button>
+    <div id="views" class="views" role="group" aria-label="View" hidden><a id="to-term" class="btn square" aria-label="Terminal" title="Terminal" data-icon="terminal"></a><a id="to-files" class="btn square" aria-label="Shared files" title="Shared files" data-icon="files"></a></div>
+    <button id="open-tray" class="btn square" type="button" aria-label="Send files" title="Send files" data-icon="upload" hidden></button>
+  </header>
+  <div id="lost" class="band plain mut" role="status" hidden>Offline. This page updates when dev answers again.</div>
+  <div id="shut" class="band" role="status" hidden><strong>This session is closed.</strong> You can still view its files. Sending is off.</div>
+  <div id="view" tabindex="-1"></div>
+</main>
+<section id="tray" aria-label="Send files" hidden>
+  <header><strong id="dest" class="grow cut"></strong><button id="shut-tray" class="btn quiet square" type="button" aria-label="Close" title="Close" data-icon="x"></button></header>
+  <div id="pending"></div>
+  <label>Note<textarea id="note" class="field" rows="2"></textarea></label>
+  <div id="failed" role="alert" hidden></div>
+  <div class="acts"><button id="attach" class="btn square" type="button" aria-label="Add files" title="Add files" data-icon="clip"></button><button id="snip" class="btn square" type="button" aria-label="Text snippet" title="Text snippet" data-icon="text"></button>
+    <button id="send" class="btn primary" type="button" disabled>Send</button></div>
+  <input id="picker" type="file" multiple hidden>
+</section>
+<dialog id="snippet" aria-label="Text snippet">
+  <input id="sname" class="field" placeholder="snippet" aria-label="File name" title="The extension sets the type" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <textarea id="sbody" class="field" spellcheck="false" aria-label="Snippet text"></textarea>
+  <div class="acts"><button class="btn" id="scancel" type="button">Cancel</button><button class="btn primary" id="ssave" type="button">Attach</button></div>
+</dialog>
+<div id="drop">Drop to send</div>
+<div id="toast" role="status" hidden></div>
+<script nonce="{{nonce}}">
+{{script}}
+</script>
+</body>
+</html>

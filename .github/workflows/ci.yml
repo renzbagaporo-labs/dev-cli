@@ -1,0 +1,54 @@
+# The tests, a job per test file, and all of them on macOS. In a private repository, where macOS minutes cost ten times as
+# many, that one only runs when asked for by hand.
+name: CI
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Test on macOS too
+        type: boolean
+        default: true
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  linux:
+    name: Linux, ${{ matrix.tests }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [test_cli.py, "test_[as]*.py", test_install.py, test_page.py]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: tests/container.sh python3 tests/run.py "$TESTS"
+        env:
+          TESTS: ${{ matrix.tests }}
+          TEST_WORKERS: 4
+  macos:
+    name: macOS
+    if: inputs.macos || !github.event.repository.private
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: brew install --quiet tmux fzf bash bash-completion@2
+      - name: Install the herdr-core that herdr-core.json pins
+        run: |
+          pin() { python3 -c 'import json, sys; print(eval(sys.argv[1], {"d": json.load(open("herdr-core.json"))}))' "$1"; }
+          curl -fsSL -o "$RUNNER_TEMP/hc.tar.gz" "$(pin 'd["releases"]')/$(pin 'd["version"]')/herdr-core-macos-aarch64.tar.gz"
+          echo "$(pin 'd["sha256"]["macos-aarch64"]')  $RUNNER_TEMP/hc.tar.gz" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/hc.tar.gz" -C "$RUNNER_TEMP/bin" herdr-core
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # With the Python macOS comes with, the oldest dev has to run on.
+      - run: /usr/bin/python3 --version && /usr/bin/python3 tests/run.py
+        env:
+          TEST_WORKERS: 3

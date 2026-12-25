@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""dev: a git worktree, a tmux session and a .dev/ folder per branch. cli/main.py says what it does."""
+
+import sys
+from pathlib import Path
+
+# The release or checkout this file is in, through the link dev is on PATH, has the rest.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from cli.main import start  # noqa: E402
+
+if __name__ == "__main__":
+    start()

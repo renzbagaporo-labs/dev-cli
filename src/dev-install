@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""Install dev for this user, or update it, from the releases of its repository.
+
+  dev-install
+      Install the latest release when none is installed, else leave the
+      installed one. Clears a recorded pin.
+  dev-install --tag <tag>
+      Install that release and record it as pinned, so dev update refuses.
+  dev-install --update
+      What dev update runs: install the latest release, unless one is pinned.
+
+A release goes to $XDG_DATA_HOME/dev-cli/releases/<tag>/ whole, and then the
+link ~/.local/bin/dev is switched to it, so dev is always one release or the
+other, wherever this stops, and running it again finishes. Beside the link it
+has the release's own dev-install write dev's bash completion, the dev-share
+skill and dev-shell.bash, as copies, on every run. It needs nothing but Python,
+so it also runs by itself. DEV_RELEASES_URL names another place that serves the
+releases as GitHub does.
+"""
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.parse
+import urllib.request
+import zlib
+from pathlib import Path, PurePosixPath
+
+URL = os.environ.get("DEV_RELEASES_URL") or "https://github.com/renzbagaporo-labs/dev-cli/releases"
+ARCHIVE = "dev-cli.tar.gz"
+SUMS = "SHA256SUMS"
+SHARE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+DATA = SHARE / "dev-cli"
+RELEASES = DATA / "releases"
+PIN = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "dev-cli/pin.json"
+LINK = Path.home() / ".local/bin/dev"
+# What a release has to hold, and the file dev-install notes the state of all it holds in. One release's dev-install
+# installs the next, so only what they need of each other is asked for: these files, dev-install --copies, and dev's
+# __serve, with --check and with the lock and the socket it takes over. Every other name is a release's own.
+PARTS = ("dev", "dev-install", "herdr-core.json", "version")
+FILES = ".files.json"
+# What this release has copied out of its folder once it is installed, and where to.
+COPIES = [
+    ("install/completion.bash", SHARE / "bash-completion/completions/dev"),
+    ("install/dev-shell.bash", DATA / "dev-shell.bash"),
+    ("install/dev-share.SKILL.md", Path.home() / ".agents/skills/dev-share/SKILL.md"),
+    ("install/dev-share.SKILL.md", Path.home() / ".claude/commands/dev-share.md"),
+]
+
+
+class Fail(Exception):
+    pass
+
+
+def say(text):
+    print(f"dev: {text}", flush=True)
+
+
+# Where releases come from: only these three functions know.
+
+def ask(url, missing):
+    """The answer to a GET of url; missing is the error when there is no such page."""
+    try:
+        # herdr-core's host refuses urllib's own User-Agent.
+        return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "dev-install"}), timeout=60)
+    except (OSError, ValueError, http.client.HTTPException) as error:  # ValueError for what is no URL.
+        if getattr(error, "code", None) == 404:
+            raise Fail(missing)
+        raise Fail(f"cannot download {url}: {error}")
+
+
+def save(url, path, missing):
+    try:
+        with ask(url, missing) as response, open(path, "wb") as out:
+            shutil.copyfileobj(response, out)
+    except (OSError, http.client.HTTPException) as error:
+        raise Fail(f"cannot download {url}: {error}")
+
+
+def latest():
+    """The latest release's tag, which the address of the latest release leads to."""
+    with ask(f"{URL}/latest", f"{URL} is not there") as response:
+        found = re.search(r"/releases/tag/([^/?#]+)$", response.geturl())
+    if not found:
+        raise Fail(f"{URL} has no release")
+    return urllib.parse.unquote(found[1])
+
+
+def download(tag, folder):
+    """Put the archive of the release tag and its checksums in folder."""
+    files = f"{URL}/download/{urllib.parse.quote(tag)}"
+    save(f"{files}/{ARCHIVE}", folder / ARCHIVE, f"{URL} has no release {tag} with a {ARCHIVE}")
+    save(f"{files}/{SUMS}", folder / SUMS, f"release {tag} has no {SUMS}")
+
+
+def digest(path):
+    found = hashlib.sha256()
+    with open(path, "rb") as file:
+        while block := file.read(1 << 20):
+            found.update(block)
+    return found.hexdigest()
+
+
+def stamp(path):
+    """A file's checksum and whether it is executable: what tells it as installed."""
+    return f"{digest(path)}{' executable' if os.access(path, os.X_OK) else ''}"
+
+
+def verify(path, expected):
+    if digest(path) != expected:
+        raise Fail(f"{path.name} does not match its checksum, so nothing of it is installed")
+
+
+def read(path, tag):
+    """The text of path, a file of the release tag."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise Fail(f"release {tag}'s {path.name} is not UTF-8 text")
+
+
+def unpack(archive, folder, only=None):
+    """The files in archive, or the one named only, written under folder; no links, and no path out of it."""
+    try:
+        with tarfile.open(archive, "r:gz") as tar:
+            for entry in tar:
+                path = PurePosixPath(entry.name)
+                if entry.isdir() or only and entry.name != only:
+                    continue
+                if not entry.isreg() or path.is_absolute() or ".." in path.parts:
+                    raise Fail(f"{archive.name} holds {entry.name!r}, which is no plain file inside it")
+                target = folder / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with open(target, "xb") as out:
+                    shutil.copyfileobj(tar.extractfile(entry), out)
+                    out.flush()
+                    os.fsync(out.fileno())  # A release that has its name after a power cut has its content too.
+                target.chmod(0o755 if entry.mode & 0o100 else 0o644)
+    except (tarfile.TarError, EOFError, zlib.error) as error:
+        raise Fail(f"cannot unpack {archive.name}: {error}")
+
+
+def add_herdr_core(folder, work, tag):
+    """Download the herdr-core that folder's herdr-core.json names into folder. dev works without it, so a
+    platform it is not built for gets a line and no herdr-core; a download that fails stops the install."""
+    try:
+        pin = json.loads(read(folder / "herdr-core.json", tag))
+        host, version, builds = pin["releases"], pin["version"], dict(pin["sha256"])
+    except (ValueError, KeyError, TypeError):
+        raise Fail(f"release {tag}'s herdr-core.json does not give releases, version and sha256 as this dev-install reads them")
+    target = (f"{'macos' if platform.system() == 'Darwin' else platform.system().lower()}-"
+              f"{'aarch64' if platform.machine() in ('arm64', 'aarch64') else platform.machine()}")
+    if target not in builds:
+        return say(f"herdr-core has no build for {target}; without it, agents run in their panes and end with them")
+    url = f"{host}/{version}/herdr-core-{target}.tar.gz"
+    archive = work / "herdr-core.tar.gz"
+    save(url, archive, f"cannot download {url}: it is not there")
+    verify(archive, builds[target])
+    unpack(archive, folder, only="herdr-core")
+    if not (folder / "herdr-core").is_file():
+        raise Fail(f"{url} holds no herdr-core")
+
+
+def whole(tag):
+    """Whether every file of releases/<tag> is as it was installed."""
+    folder = RELEASES / tag
+    try:
+        return all(stamp(folder / name) == expected for name, expected in json.loads((folder / FILES).read_text()).items())
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def fetch(tag):
+    """Make releases/<tag>, prepared in a folder beside it and renamed once it is complete. One that is there
+    but damaged gets its files put right in place, each in one step, as processes may run from it."""
+    say(f"downloading {tag}")
+    work = Path(tempfile.mkdtemp(prefix=".new-", dir=RELEASES))
+    try:
+        download(tag, work)
+        sums = dict(reversed(line.split()) for line in read(work / SUMS, tag).splitlines() if len(line.split()) == 2)
+        if ARCHIVE not in sums:
+            raise Fail(f"release {tag}'s {SUMS} does not list {ARCHIVE}")
+        verify(work / ARCHIVE, sums[ARCHIVE])
+        folder = work / "release"
+        folder.mkdir()
+        unpack(work / ARCHIVE, folder)
+        if missing := [name for name in PARTS if not (folder / name).is_file()]:
+            raise Fail(f"release {tag}'s {ARCHIVE} has no {', '.join(missing)}")
+        found = read(folder / "version", tag).strip()
+        if found != tag:
+            raise Fail(f"release {tag}'s {ARCHIVE} says it is {found}")
+        add_herdr_core(folder, work, tag)
+        files = {path.relative_to(folder).as_posix(): stamp(path) for path in folder.rglob("*") if path.is_file()}
+        write(folder / FILES, json.dumps(files).encode())
+        if not (RELEASES / tag).exists():
+            folder.rename(RELEASES / tag)
+            return
+        for name in [*files, FILES]:
+            target = RELEASES / tag / name
+            if name == FILES or not target.is_file() or stamp(target) != files[name]:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(folder / name, target)
+                if name.endswith(".py"):  # What Python compiled of the damaged one.
+                    for compiled in target.parent.glob(f"__pycache__/{target.stem}.*.pyc"):
+                        compiled.unlink(missing_ok=True)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def discard(folder):
+    """Remove a release folder, out of the way first, so half of one never has a release's name."""
+    aside = Path(tempfile.mkdtemp(prefix=".old-", dir=RELEASES))
+    folder.rename(aside / folder.name)
+    shutil.rmtree(aside, ignore_errors=True)
+
+
+def linked():
+    """The release folder ~/.local/bin/dev links into, there or not; None for no link of this installer's."""
+    if not LINK.is_symlink():
+        return None
+    folder = Path(os.path.realpath(LINK)).parent
+    return folder if folder.parent == Path(os.path.realpath(RELEASES)) else None
+
+
+def check_replaceable():
+    """Refuse to replace a ~/.local/bin/dev that is someone else's."""
+    if linked() or not os.path.lexists(LINK):
+        return
+    if LINK.is_symlink():
+        raise Fail(f"{LINK} links to {os.readlink(LINK)}, which is outside {DATA}, the data folder in use. If dev was "
+                   "installed with another XDG_DATA_HOME, set that again; else remove the link first")
+    raise Fail(f"{LINK} is there and this did not install it; move it away first")
+
+
+def write(path, data):
+    """Write path in one step, as a file of its own, unless it holds data already."""
+    if path.is_file() and not path.is_symlink() and path.read_bytes() == data:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_name(f".{path.name}.new")
+    new.unlink(missing_ok=True)
+    new.write_bytes(data)
+    new.chmod(0o644)
+    os.replace(new, path)
+
+
+def switch(tag):
+    """Point ~/.local/bin/dev at the release tag, in one step."""
+    LINK.parent.mkdir(parents=True, exist_ok=True)
+    new = LINK.with_name(".dev.new")
+    new.unlink(missing_ok=True)
+    new.symlink_to(RELEASES / tag / "dev")
+    os.replace(new, LINK)
+
+
+def in_use(folder):
+    """Whether a process's command line names something in folder; True when ps cannot tell. The servers dev
+    starts, and herdr-core's attachments, run by their full path."""
+    try:
+        listed = subprocess.run(["ps", "-A", "-ww", "-o", "command="], capture_output=True, text=True, errors="replace")
+    except OSError:
+        return True
+    return listed.returncode != 0 or any(f"{path}/" in listed.stdout for path in (folder, os.path.realpath(folder)))
+
+
+def copy_out():
+    """Write this release's copies; whether all could be."""
+    done = True
+    for name, path in COPIES:
+        try:
+            write(path, (Path(__file__).resolve().parent / name).read_bytes())
+        except OSError as error:
+            print(f"dev: cannot write {path}: {error.strerror}", file=sys.stderr)
+            done = False
+    return done
+
+
+def prune(keep):
+    """Remove the releases that are not in keep and that no process runs from."""
+    for folder in RELEASES.iterdir():
+        if folder.is_dir() and not folder.name.startswith(".") and folder.name not in keep and not in_use(folder):
+            discard(folder)
+
+
+def pinned():
+    """The tag dev-install --tag recorded, or None."""
+    try:
+        return json.loads(PIN.read_text())["tag"]
+    except FileNotFoundError:
+        return None
+    except (ValueError, KeyError, TypeError):
+        raise Fail(f"{PIN} names no tag; dev-install, without --tag, removes it")
+
+
+@contextlib.contextmanager
+def locked():
+    """One install at a time; the lock's descriptor."""
+    folder = DATA / "locks"
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / "install", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            say("waiting for another dev-install")
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield lock.fileno()
+
+
+def install(tag, update, lock):
+    RELEASES.mkdir(parents=True, exist_ok=True)
+    for stale in [*RELEASES.glob(".new-*"), *RELEASES.glob(".old-*")]:  # One that was killed left them.
+        shutil.rmtree(stale, ignore_errors=True)
+    check_replaceable()
+    current = linked().name if linked() else None
+    if update and (pin := pinned()):
+        raise Fail(f"pinned to {pin} by {PIN}, so not updated; to follow the latest release again, run "
+                   f"{RELEASES / (current or pin) / 'dev-install'}, without --tag, then dev update")
+    wanted = tag or (current if current and not update else latest())
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", wanted):
+        raise Fail(f"{wanted!r} is no tag dev releases have: letters, digits, . _ + -")
+    if not whole(wanted):
+        fetch(wanted)
+    if wanted != current:
+        switch(wanted)
+        say(f"updated from {current} to {wanted}" if current else f"installed {wanted}")
+    elif update:
+        say(f"{current} is installed, the latest release")
+    else:
+        say(f"{current} is installed")
+    if tag:
+        write(PIN, json.dumps({"tag": tag}).encode() + b"\n")
+    elif not update:
+        PIN.unlink(missing_ok=True)
+    # The release knows what it copies out. It has the lock too, should this process be killed meanwhile.
+    copied = subprocess.run([sys.executable, str(RELEASES / wanted / "dev-install"), "--copies"],
+                            stdin=subprocess.DEVNULL, pass_fds=(lock,)).returncode == 0
+    if current and wanted != current:
+        prune({wanted, current})
+    if not current:
+        say(f"{LINK.parent} has to be on PATH, and ~/.bashrc has to source {DATA / 'dev-shell.bash'}")
+    if not copied:
+        raise Fail(f"{wanted} is installed, but not every file it writes outside its folder; run dev-install again "
+                   "once what stood in the way is gone")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="dev-install", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--tag", help="install this release and pin it")
+    group.add_argument("--update", action="store_true", help="install the latest release, unless one is pinned")
+    group.add_argument("--copies", action="store_true", help=argparse.SUPPRESS)  # install()'s, under its lock.
+    args = parser.parse_args()
+    if args.tag == "":
+        parser.error("--tag needs a tag; leave it out for none")
+    if args.copies:
+        sys.exit(0 if copy_out() else 1)
+    with locked() as lock:
+        install(args.tag, args.update, lock)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Fail, OSError) as error:
+        sys.exit(f"dev: {error}")
+    except KeyboardInterrupt:
+        sys.exit(130)
