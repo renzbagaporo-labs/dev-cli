@@ -278,7 +278,7 @@ During `dev rm`, `dev` copies coding-agent sessions that ran in the worktree (or
 
 When a dev session is open, `dev` serves a web page showing every named repository's worktrees, their live agents, and each worktree's shared files in `.dev/share/`.
 
-- `<base>/` is the overview: the sidebar, blocked agents, and the latest file from up to 12 open worktrees.
+- `<base>/` shows the sidebar, from which you select a worktree.
 - `<base>/<repo>/` opens the main checkout's shared files, and `<base>/<repo>/<name>/` opens another worktree's files; appending `#<file>` opens that file directly.
 - A link printed by `dev share` opens its worktree without the sidebar; the corner button toggles the sidebar for that browser window until it closes.
 - Each browser tab keeps its own route and sidebar state across reloads, and its window title starts with the worktree name; on narrow screens (phones), the sidebar is a full screen of its own.

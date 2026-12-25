@@ -197,7 +197,7 @@ class Tree:
         self.listing, self.lists, self.last = False, 0, 0
         self.state, self.looked, self.live = None, 0, set()
         self.titles = Titles()
-        self.logs = {}  # A log.jsonl to (its time and size, how many files, the last one's entry).
+        self.logs = {}  # A log.jsonl to (its time and size, how many files).
 
     def refresh(self, older, wait=0):
         """List the worktrees again when the last list is more than older seconds old; wait at most wait seconds."""
@@ -267,22 +267,19 @@ class Tree:
         return found()
 
     def shared(self, folder):
-        """(how many files, the last one's entry) of the folder's log, read again when it changed."""
+        """How many files the folder's log has, read again when it changed."""
         log = Path(folder) / ".dev/share/log.jsonl"
         try:
             stat = log.stat()
         except OSError:
-            return 0, None
+            return 0
         stamp = stat.st_mtime_ns, stat.st_size
         if self.logs.get(log, (None,))[0] != stamp:
-            entries = read_log(log.parent)
-            last = entries[-1] if entries else {}
-            last = {key: last[key] for key in ("file", "name", "time") if key in last}
-            self.logs[log] = stamp, len(entries), last or None
-        return self.logs[log][1:]
+            self.logs[log] = stamp, len(read_log(log.parent))
+        return self.logs[log][1]
 
     def look(self):
-        """{version, repos: [{name, worktrees: [{name, label, main, open, agents, files, last}]}]}."""
+        """{version, repos: [{name, worktrees: [{name, label, main, open, agents, files}]}]}."""
         with self.lock:
             if self.state and time.monotonic() - self.looked < self.LIVE:
                 return self.state
@@ -296,7 +293,7 @@ class Tree:
                                                for repo_name, rows in repos.items() for row in rows})
             self.state = {"version": version(), "terminal": terminal_on(), "repos": [{"name": repo_name, "worktrees": [
                 {"name": name, "label": branch, "main": is_main, "open": name in live, "agents": agents.get(name, []),
-                 **dict(zip(("files", "last"), self.shared(path)))} for name, branch, path, is_main in rows]}
+                 "files": self.shared(path)} for name, branch, path, is_main in rows]}
                 for repo_name, rows in repos.items()]}
             self.looked = time.monotonic()
             return self.state

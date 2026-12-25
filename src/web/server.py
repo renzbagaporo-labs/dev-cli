@@ -253,7 +253,7 @@ def own_host(host):
     return name in {socket.gethostname().lower(), urlsplit(url).hostname, *(h.lower() for h in hosts)}
 
 
-SIGN_IN = """<h1>Sign in to dev</h1>
+SIGN_IN = """<h1>Sign in</h1>
 <form class="grow" style="display: grid; gap: 14px">
 <input type="text" name="username" value="dev" autocomplete="username" hidden>
 <input class="field" type="password" name="password" aria-label="Password" placeholder="Password" autocomplete="current-password" required autofocus>
@@ -411,7 +411,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self.signed_in():  # The same whether or not there is something at the address.
-            return self.send_message(401, "Sign in to dev", SIGN_IN, "sign in at dev's page first")
+            return self.send_message(401, "Sign in", SIGN_IN, "sign in at dev's page first")
         path = urlsplit(self.path).path
         if path == "/":
             return self.send_page(200, "dev", 0)

@@ -107,7 +107,7 @@ Outside a repository, these commands work on open dev sessions; `dev -a`, `dev l
 
 When `dev` opens a session, it starts one background HTTP server per machine; the server exits a few seconds after the last dev session closes.
 
-- `/` shows blocked agents, recent files, and a sidebar of all named repositories, their worktrees, and live agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`).
+- `/` shows a sidebar of all named repositories, their worktrees, and live agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`).
 - `/<repo>/` (main checkout) and `/<repo>/<name>/` (worktree) show shared files in `.dev/share/` and a browser terminal (`#/terminal`, a tmux client over WebSocket).
 - Pasting, dropping, or uploading files saves them in `.dev/share/`, logs them in `.dev/share/log.jsonl`, and notifies attached tmux clients. The page previews images, video, audio, CSV and TSV tables, Markdown (with Mermaid diagrams), code, sandboxed HTML, and PDFs.
 

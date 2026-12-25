@@ -303,7 +303,7 @@ class PageTests(DevCase):
         # Blocked stands out, on a folded repository too.
         self.sh("tmux", "send-keys", "-t", self.pane_of("proj/one"), "block", "Enter")
         window.until("""[...document.querySelectorAll('#tree a[href$="/proj/one/"] .pill')].some(e => e.innerText === 'blocked')""")
-        self.assertEqual(["Waiting for you", "Latest files"], window.text("#home h2"))
+        self.assertEqual(["Select a worktree"], window.text("main h2"))
         window.click("#tree .repo")
         self.assertEqual(["1 blocked"], window.text("#tree .pill"))
         window.reload()
@@ -936,12 +936,11 @@ x = 1
         self.share(self.wt("feat"), "new.txt", "new")
         self.share(old, "old.txt", "old")
         window = self.window()
-        window.until("document.querySelectorAll('#home .line').length === 2")
+        window.until("document.querySelectorAll('#tree .repo').length === 2")
         self.dev("close", "old", cwd=self.root / "other")
         for name in [s[3:] for s in self.sessions() if s[3:] == "other"]:
             self.dev("close", "main", cwd=self.root / "other")
-        window.until("document.querySelectorAll('#home .line').length === 1")
-        self.assertIn("new.txt", window.text("#home .line")[0])
+        window.until("document.querySelectorAll('#tree .repo').length === 1")
         self.assertEqual(["proj"], window.text("#tree .repo .cut"))
         window.click("#tree > div:last-child > .more")
         self.assertEqual(["proj", "other"], window.text("#tree .repo .cut"))

@@ -338,8 +338,7 @@ class ServerTests(DevCase):
         self.request("POST", "/proj/feat/upload?name=a.txt", body=b"a")
         [entry] = json.loads(self.request("GET", "/proj/feat/log")[2])
         self.wait_for(lambda: self.tree()["proj/feat"]["files"] == 1, "the file to be counted")
-        self.assertEqual({"name": "proj/feat", "label": "feat", "main": False, "open": True, "agents": [], "files": 1,
-                          "last": {"file": entry["file"], "name": "a.txt", "time": entry["time"]}}, self.tree()["proj/feat"])
+        self.assertEqual({"name": "proj/feat", "label": "feat", "main": False, "open": True, "agents": [], "files": 1}, self.tree()["proj/feat"])
         self.assertEqual(["proj", "proj/feat"], list(self.tree()))
         self.assertEqual(("main", True), (self.tree()["proj"]["label"], self.tree()["proj"]["main"]))
         self.dev("close", "feat")
@@ -489,7 +488,6 @@ class ServerTests(DevCase):
         self.sh("tmux", "new-session", "-d", "-s", "dz proj/feat", "-c", str(other))
         self.wait_for(lambda: [row[2] for row in rows() if row[0] == "proj/feat"] == [True], "the other session")
         self.assertEqual(["other.txt"], served())
-        self.assertEqual("other.txt", self.tree()["proj/feat"]["last"]["file"])
 
     @real_server
     def test_odd_lines_in_a_log_are_left_out_of_every_answer(self):
@@ -503,7 +501,7 @@ class ServerTests(DevCase):
                     '{"file": "b.txt", "time": "x", "size": NaN}', '{"file": "c.txt", "time": "x", "size": 1e999}',
                     '{"file": "d.txt", "time": "x", "size": -Infinity}', '{"time": "x"}', good, '{"a":' * 100000)
         self.wait_for(lambda: self.tree()["proj/feat"]["files"] == 1, "the one entry to be counted")
-        self.assertEqual("good.txt", strict(self.request("GET", "/state")[2])["repos"][0]["worktrees"][1]["last"]["file"])
+        self.assertEqual(1, strict(self.request("GET", "/state")[2])["repos"][0]["worktrees"][1]["files"])
         self.assertEqual([good], strict(self.request("GET", "/proj/feat/log")[2]))
         # The agents' own files can be as odd.
         self.write(".codex/session_index.jsonl", {"id": ["x"], "thread_name": "a"}, {"id": "aaaaaaaa-1", "thread_name": 5})
@@ -542,7 +540,7 @@ class ServerTests(DevCase):
         (self.wt("feat") / ".dev/share").symlink_to(secret)
         self.assertEqual(404, self.request("GET", "/proj/feat/files/key")[0])
         self.assertEqual(b"[]", self.request("GET", "/proj/feat/log")[2])
-        self.assertEqual((0, None), tuple(self.tree()["proj/feat"][key] for key in ("files", "last")))
+        self.assertEqual(0, self.tree()["proj/feat"]["files"])
         self.assertEqual(409, self.request("POST", "/proj/feat/upload?name=x", body=b"x")[0])
         self.assertIn("is a link", self.dev("share", str(secret / "key"), cwd=self.wt("feat"), ok=False))
         self.assertEqual({"key", "log.jsonl"}, {file.name for file in secret.iterdir()})

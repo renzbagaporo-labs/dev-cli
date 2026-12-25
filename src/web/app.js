@@ -395,16 +395,6 @@ function feed(open) {
     el('h2', {}, el('span', { textContent: when(set[0]) }), el('span', { className: 'mut', textContent: `${set.length} file${set.length > 1 ? 's' : ''} from` }), ...from(set[0])),
     el('div', { className: 'grid' }, ...set.map(card)))));
 }
-function home() {
-  const stuck = all().flatMap(w => { const names = agentNames(w); return w.agents.map((a, i) => ({ w, a, name: names[i] })).filter(x => x.a.state === 'blocked'); });
-  const latest = all().filter(w => w.last && isLive(w)).sort((a, b) => date(b.last) - date(a.last)).slice(0, 12), line = (w, href, left, right) =>
-    el('a', { className: 'line', href }, el('strong', { className: 'cut', textContent: w.name }), el('span', { className: 'grow cut by' }, ...[left].flat()), right);
-  return el('div', { id: 'home' },
-    ...(stuck.length ? [el('section', {}, el('h2', { textContent: 'Waiting for you' }), ...stuck.map(x => line(x.w, canTerm(x.w) ? termUrl(x.w.name, x.a.pane) : urlOf(x.w.name), [logo(x.a.kind), el('span', { className: 'cut', textContent: x.name })], stateWord('blocked'))))] : []),
-    el('section', {}, el('h2', { textContent: 'Latest files' }), ...(latest.length ? latest.map(w =>
-      line(w, urlOf(w.name) + '#' + encodeURIComponent(w.last.file), nameOf(w.last), el('span', { className: 'mut cut', textContent: when(w.last) })))
-      : [el('p', { className: 'mut', textContent: 'Nothing shared yet in the open worktrees.' })])));
-}
 
 // Straight to the list, not a step back: the steps may be an HTML file's own, made by the links in it.
 function closeReader() { history.replaceState({}, '', urlOf(here())); route(); }
@@ -476,7 +466,7 @@ function route() {
 const narrow = matchMedia('(max-width: 700px)');
 function renderHead(name, w) {
   document.title = w ? `${w.name} · dev` : name ? `${name} (gone) · dev` : 'dev';
-  $('title').textContent = w ? w.label : name || 'dev';
+  $('title').textContent = w ? w.label : name;
   const names = w ? agentNames(w) : [];
   const leads = a => canTerm(w) && a.pane && !narrow.matches;  // On a phone these are too small to tap; the list's rows are not.
   $('about').className = 'mut' + (names.length > 2 ? ' many' : '') + (names.length > 4 ? ' lots' : '');
@@ -500,7 +490,7 @@ function renderView(name, w) {
   if (terminal) { terminal.close(); terminal = null; $('view').classList.remove('term'); }
   const file = atTerm() ? '' : wanted(), e = w && logOf === name && log.find(x => x.file === file), view = $('view');
   // An open file is drawn again only when a copy of it arrives, so neither its scroll nor a page's state is lost.
-  const key = JSON.stringify(!name ? ['home', state.repos] : !w ? ['missing', name] : logOf !== name ? ['loading', name] : e ? ['file', name, file, copiesOf(e).length] : ['feed', name, log.length, w.open, w.agents.map(a => [a.kind, a.pane, a.title])]);
+  const key = JSON.stringify(!name ? ['none'] : !w ? ['missing', name] : logOf !== name ? ['loading', name] : e ? ['file', name, file, copiesOf(e).length] : ['feed', name, log.length, w.open, w.agents.map(a => [a.kind, a.pane, a.title])]);
   if (key === shown) return;
   const was = shown && JSON.parse(shown), same = was && was[0] === 'feed' && key.startsWith('["feed"') && was[1] === name;
   if (same && view.scrollTop > 40) {
@@ -513,7 +503,7 @@ function renderView(name, w) {
   const had = view.contains(document.activeElement) && document.activeElement, on = had && (had.dataset.file || (was && was[0] === 'file' && !e && was[2]) || 'reader');
   shown = key;
   dropThumbs();
-  view.replaceChildren(!name ? home() : !w ? empty(`Nothing here is called ${name}`, 'No session or worktree of that name is on this machine. Pick another in the list.')
+  view.replaceChildren(!name ? empty('Select a worktree', '') : !w ? empty(`Nothing here is called ${name}`, 'No session or worktree of that name is on this machine. Pick another in the list.')
     : logOf !== name ? empty('Loading', '') : e ? reader(e) : feed(w.open));
   if (!same) view.scrollTop = 0;
   if (on) (view.querySelector(`[data-file="${CSS.escape(on)}"]`) || $('close-file') || view).focus({ preventScroll: true });

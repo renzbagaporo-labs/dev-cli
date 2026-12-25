@@ -73,16 +73,14 @@ body.alone #side { display: none; }
 body.alone #show-side { display: inline-flex; }
 /* Three or four agents are cut short to stay on two lines; of more the logos stand alone, named on hover and in the sidebar. */
 #about.many .who { max-width: 200px; } #about.lots .who { min-width: 0; } #about.lots .who > :is(.cut, .word) { display: none; }
-body.at-tree #hide-side { display: none; }
+body.at-tree #hide-side, body.at-tree #head { display: none; }
+body.at-tree .void { height: 100%; display: grid; place-content: center; }
+body.at-tree .void h2 { color: inherit; font-weight: 500; }
 .band { padding: 8px var(--pad); background: var(--warnbg); }
 .band.plain { padding-block: 4px; background: var(--inset); font-size: 13px; }
 #view { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .void { padding: 72px 24px; text-align: center; color: var(--mut); }
 .void h2 { margin-bottom: 6px; font-size: 18px; color: var(--fg); overflow-wrap: anywhere; }
-#home { padding: 20px var(--pad) 40px; display: flex; flex-direction: column; gap: 28px; max-width: 900px; }
-#home h2 { margin-bottom: 6px; font-size: 16px; }
-.line { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--line); color: var(--fg); text-decoration: none; }
-.line:hover { background: var(--inset); }
 
 /* The terminal keeps its dark colours on a light page: what runs in it was given colours for the terminal it was started in. */
 #view.term { overflow: hidden; background: #101311; }
