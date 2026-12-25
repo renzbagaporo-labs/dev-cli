@@ -223,9 +223,12 @@ class NameTests(DevCase):
         self.wait_for(lambda: len(self.hc_live()) == 1, "it to end")
 
     def test_a_codex_title_is_a_whole_field_that_is_a_name_and_not_the_project(self):
-        names = {"homelab", "master", "Fix CI", "power-board: fix it", "A long one that Codex cuts short somewhere"}
+        names = {"# fix", "# fix | it", "\U0001f680 launch it", "Fix | the login", "Fix", "homelab", "master", "Fix CI", "power-board: fix it", "A long one that Codex cuts short somewhere"}
         for title, places, found in (
                 ("Fix CI | homelab", ("homelab",), "Fix CI"), ("homelab | Fix CI", ("homelab",), "Fix CI"),
+                ("# fix | b", ("b",), "# fix"), ("\u280b # fix | b", ("b",), "# fix"), ("# fix | it | b", ("b",), "# fix | it"),
+                ("\U0001f680 launch it | b", ("b",), "\U0001f680 launch it"), ("\u280b Fix | the login | b", ("b",), "Fix | the login"),
+                ("gpt | Fix | b | the login", ("b",), "Fix"),
                 ("homelab", ("homelab",), ""), ("\u280b homelab", ("homelab",), ""), ("homelab | homelab", ("homelab",), "homelab"),
                 ("\u280b homelab | homelab", ("homelab",), "homelab"), ("homelab | rev3", ("rev3", "homelab"), "homelab"),
                 ("Fix CI | master | homelab", ("homelab",), ""), ("Fix CI now | homelab", ("homelab",), ""), ("x | y", (), ""),

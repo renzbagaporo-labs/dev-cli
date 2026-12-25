@@ -371,7 +371,10 @@ function sender(e) {
 // The logo and name; the name alone for you.
 const from = e => { const s = sender(e); return mark(el('span', { className: 'from' }, ...(s.kind ? [logo(s.kind)] : []), named(s.name, whole(s.name) + (s.tip ? ': ' + s.tip : ''))), { 'data-from': e.file }); };
 // The senders on the page by what they are called now, with nothing around them drawn again.
+let painted = [];
 function paintSenders() {
+  if (painted[0] === state && painted[1] === log) return;
+  painted = [state, log];
   for (const was of document.querySelectorAll('[data-from]')) {
     const e = log.find(e => e.file === was.dataset.from), is = e && from(e);
     if (is && !is.isEqualNode(was)) was.replaceWith(is);

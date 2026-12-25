@@ -92,13 +92,21 @@ def codex_on_screen(title, names, places):
     def same(field, name):  # A long one is cut short with three dots.
         return field == name or field.endswith("...") and len(field) > 20 and name.startswith(field[:-3])
 
-    fields = [re.sub(r"^[^\w\s] ", "", field) for field in clean(title).split(" | ")]  # Without a spinner.
+    bare = lambda field: re.sub(r"^[^\w\s] ", "", field)  # Without a spinner, which a name may begin like.
+    fields, found = clean(title).split(" | "), set()
     for place in filter(None, places):
-        if at := [n for n, field in enumerate(fields) if same(field, place)]:
-            del fields[at[-1]]
+        if at := [n for n, field in enumerate(fields) if same(bare(field), place)]:
+            fields[at[-1]] = None
             break
-    found = {field if field in names else field[:-3].rstrip() + "\N{HORIZONTAL ELLIPSIS}"
-             for field in fields if field in names or any(same(field, name) for name in names)}
+    for size in range(len(fields), 0, -1):  # A name with a | in it is several fields, and none of them is another.
+        for at in range(len(fields) - size + 1):
+            if None in (run := fields[at:at + size]):
+                continue
+            for text in (" | ".join(run), bare(" | ".join(run))):
+                if text in names or any(same(text, name) for name in names):
+                    found.add(text if text in names else text[:-3].rstrip() + "\N{HORIZONTAL ELLIPSIS}")
+                    fields[at:at + size] = [None] * size
+                    break
     return found.pop() if len(found) == 1 else ""
 
 

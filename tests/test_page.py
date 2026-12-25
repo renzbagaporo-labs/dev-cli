@@ -883,6 +883,10 @@ x = 1
         held = lambda: [opened.js("held.isConnected && $('stage').scrollTop === 700 && document.activeElement === $('close-file')"),
                         listed.js("held.isConnected && $('view').scrollTop === 500")]
         last = "[...document.querySelectorAll('.from')].at(-1).textContent"
+        time.sleep(3)
+        listed.js("window.asked = 0; window.every = document.querySelectorAll.bind(document); document.querySelectorAll = (s) => { asked += s === '[data-from]'; return every(s); }")
+        time.sleep(5)
+        self.assertEqual(0, listed.js("asked"))  # Nothing is new, so there is nothing to paint.
         self.assertEqual([True, True], held())
         say("title Fix the login")
         for window in (opened, listed):
