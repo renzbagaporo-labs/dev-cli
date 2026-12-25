@@ -172,6 +172,15 @@ class InstallCase(DevCase):
             self.assertEqual([], list(path.parent.glob(".*.new")))
 
 class InstallTests(InstallCase):
+    def test_a_fresh_install_says_only_what_is_still_to_do(self):
+        self.release("v1")
+        (self.home / ".bashrc").write_text(". ~/.local/share/dev-cli/dev-shell.bash\n")
+        path = f"{self.home / '.local/bin'}:{self.env['PATH']}"
+        self.assertEqual("dev: downloading v1\ndev: installed v1\n", self.install(env={"PATH": path}))
+        (self.home / ".local/bin/dev").unlink()
+        shutil.rmtree(self.releases)
+        self.assertIn(str(self.home / ".local/bin"), self.install())
+
     def test_a_fresh_install_writes_only_its_own_files_and_a_rerun_nothing(self):
         self.release("v1")
         (self.home / ".bashrc").write_text("mine\n")

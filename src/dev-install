@@ -348,7 +348,13 @@ def install(tag, update, lock):
     if current and wanted != current:
         prune({wanted, current})
     if not current:
-        say(f"{LINK.parent} has to be on PATH, and ~/.bashrc has to source {DATA / 'dev-shell.bash'}")
+        if str(LINK.parent) not in os.environ.get("PATH", "").split(os.pathsep):
+            say(f"{LINK.parent} has to be on PATH")
+        bashrc = b""
+        with contextlib.suppress(OSError):
+            bashrc = (Path.home() / ".bashrc").read_bytes()
+        if b"dev-shell.bash" not in bashrc:
+            say(f"~/.bashrc has to source {DATA / 'dev-shell.bash'}")
     if not copied:
         raise Fail(f"{wanted} is installed, but not every file it writes outside its folder; run dev-install again "
                    "once what stood in the way is gone")
