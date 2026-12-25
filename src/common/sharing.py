@@ -4,6 +4,7 @@ import contextlib
 import errno
 import fcntl
 import functools
+import io
 import itertools
 import json
 import os
@@ -204,6 +205,8 @@ def write_share(share, path, src, entry, linked):
             entry["size"] = os.fstat(out.fileno()).st_size
             try:
                 log = open("log.jsonl", "a+", errors="replace", opener=at)
+            except io.UnsupportedOperation:  # Of a pipe.
+                raise Fail(f"{path / 'log.jsonl'} is no regular file, so nothing can be logged in it")
             except OSError as error:
                 if error.errno != errno.ELOOP:
                     raise
@@ -243,10 +246,12 @@ def logged(text):
 
 
 def read_log(share):
-    """logged of the log in the folder share."""
-    log = share / "log.jsonl"
+    """logged of the log in the folder share; [] for a link, and for a pipe, which would hold up who reads it."""
     with contextlib.suppress(FileNotFoundError):
-        return [] if share.is_symlink() or log.is_symlink() else logged(log.read_text(errors="replace"))
+        if share.is_symlink() or not stat.S_ISREG((share / "log.jsonl").lstat().st_mode):
+            return []
+        with open(share / "log.jsonl", errors="replace", opener=lambda path, flags: os.open(path, flags | os.O_NONBLOCK)) as log:
+            return logged(log.read())
     return []
 
 

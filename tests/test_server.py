@@ -123,6 +123,11 @@ class ServerTests(DevCase):
         (share / "log.jsonl").symlink_to(secret)
         self.assertEqual(409, self.request("POST", "/proj/feat/upload?name=x.txt", body=b"x")[0])
         self.assertEqual("PRIVATE", secret.read_text())
+        # A pipe holds up neither the page nor who shares.
+        (share / "log.jsonl").unlink()
+        os.mkfifo(share / "log.jsonl")
+        self.assertEqual([200, 200], [self.request("GET", path)[0] for path in ("/state", "/proj/feat/log")])
+        self.assertEqual(409, self.request("POST", "/proj/feat/upload?name=x.txt", body=b"x")[0])
 
     @real_server
     def test_share_answers_every_other_method_as_a_page_not_there(self):
@@ -696,6 +701,14 @@ class ServerTests(DevCase):
         self.assertEqual(["shot.png"], [entry["name"] for entry in self.shared(wt)])
         key = {"Authorization": re.search("Bearer [0-9a-f]{64}", out)[0]}
         self.assertEqual([401, 401], [self.request("GET", path, headers=key)[0] for path in ("/", "/proj/feat/terminal")])
+        # Nor does it lead out of the worktree, by a .dev that is a link.
+        (wt / ".dev").rename(wt / "kept")
+        (outside := self.root / "outside").mkdir()
+        (wt / ".dev").symlink_to(outside)
+        self.assertEqual(409, self.request("POST", "/proj/feat/upload?name=x", headers=key, body=b"x")[0])
+        self.assertEqual([], list(outside.iterdir()))
+        (wt / ".dev").unlink()
+        (wt / "kept").rename(wt / ".dev")
         self.login("another one")
         self.assertEqual(401, self.request("POST", "/proj/feat/upload?name=x", headers=key, body=b"x")[0])
 

@@ -498,7 +498,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, b"not taken from another web page")
         if self.path == "/login":
             return self.sign_in()
-        if not self.signed_in() and not self.may_upload():
+        signed_in = self.signed_in()  # Once, as the password can change meanwhile.
+        if not signed_in and not self.may_upload():
             return self.send(401, b"sign in on this server's page first; for curl, dev share --curl prints a command with a key")
         found = self.target()
         if not found or found[3] != ["upload"]:
@@ -519,7 +520,8 @@ class Handler(BaseHTTPRequestHandler):
         note = query.get("note", [""])[0][:4000]
         upload = query.get("id", [""])[0][:64]  # The page's, the same for a file it sends again.
         try:
-            entry = share_file(folder, Limited(self.rfile, length), name, note, "me", upload=upload)
+            entry = share_file(folder, Limited(self.rfile, length), name, note, "me", upload=upload,
+                               linked=signed_in)  # The key for curl does not lead out of the worktree.
         except Fail as e:
             return self.send(409, str(e).encode())
         except (ConnectionError, TimeoutError) as e:  # The client is gone; share_file dropped the .part.
