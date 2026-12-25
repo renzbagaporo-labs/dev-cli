@@ -203,44 +203,43 @@ dev ls -la
 ```bash
 dev tell power-board-codex-move-the-gauge-connector "the tests pass, go on"
 dev tell dev-codex-7 "see the plan" --file plan.md --file drawing.svg
-dev tell codex "is the parser done?"
+dev tell codex "is the parser done?"  # The one in this worktree.
 ```
 
 Which agent a name reaches:
 
 - `dev-<kind>-<n>`, or `<kind>-<n>` for short, is always one agent's alone.
 - Any other name an agent has or had reaches it when no other agent, running or ended, had the same. The name an agent has until its session has a title goes to the running agent it was given to.
-- Then a kind alone (`codex`): the one in the worktree you are in, else the only one anywhere.
-- Then a part of a name, such as `gauge`, that fits one running agent.
-- When several fit, or the agent has ended, nothing is sent. `dev tell` lists the agents, each with its `dev-<kind>-<n>`, and exits 1.
+- A kind alone (`codex`) is the one in the worktree you are in; outside every worktree, the only one there is.
+- Whole words of a name (`gauge`, `gauge-connector`) reach the one running agent that has them in its name now.
+- Otherwise nothing is sent. `dev tell` lists the agents that fit, each with its `dev-<kind>-<n>`, and exits 1.
 
 How a message goes in, and what `dev tell` can say of it:
 
 | Agent | Way | Result |
 | --- | --- | --- |
-| Codex | `codex queue`, Codex's own command, to the session its process has loaded | `queued`: Codex starts on it as a prompt of its own once it is idle, which can take some ten seconds, or after its turn |
+| Codex | `codex queue`, Codex's own command, to the session on its screen | `queued`: Codex's queue took it. Codex starts on it as a prompt of its own once it is idle, which can take some ten seconds, or after its turn |
 | Claude Code | The socket each session has for messages from other sessions | `delivered`, `held`, or that the session shows no sign of it, by the session's transcript |
 | Antigravity and others | None | Refused |
 
-- After you interrupt a turn, Codex leaves what is queued until its next turn ends. `dev tell` says so when the last turn was interrupted.
-- `dev` never types into an agent's terminal. A draft in its input stays as it is, and a menu or a question it asks is not answered.
-- When something is not as expected, nothing is sent and `dev tell` says why.
-- Codex takes no message before the first prompt of its session.
-- `dev` sends one only to the session the Codex shows: the one its process has loaded whose name the terminal title has. The agent's name follows the same rule. Else `dev tell` refuses and says why:
-  - The title has no session name. A session gets one some seconds after its first prompt, also after `/new` and `/clear`. A setting `terminal_title` without the thread's title keeps it out for good.
-  - Two sessions the process has loaded have that name, as after `/fork`, or after `/new` when Codex gives the same title again. Give the one on the screen a name of its own with `/rename`. One you left with `/new`, `/clear`, or `/resume` is closed when it has been idle for about a minute.
-  - Another Codex has a session open that has or had that name. `/rename` helps here too. `dev` cannot tell when that Codex has quit while its session is still shown read-only here, over one of the same name: the message then goes to the one behind it.
-  - The name is that of another open worktree's folder, which the title has as well. Give the session another name.
-  - A side chat (`/side`) is on the screen. Go back to its session.
-  - The session is open in another Codex, so it is shown read-only and not loaded. Close it in the other Codex, then press R. That can take up to about a minute, also when it was open in the server all Codex share, as just after an update of `dev`.
-- The sessions of a Codex's subagents do not count.
-- A message queued when you quit Codex waits in its session until you resume that and a turn ends there.
-- `dev` finds the sessions a Codex has loaded by the locks its process holds on them, which only Linux tells. A Codex on the background server they share holds none, so it gets no messages; `dev` starts Codex [without that server](#agent-names).
+- `dev` never types into an agent's terminal: a draft there stays as it is, and no menu or question is answered.
+- When something is not as expected, or the agent goes to another session while files are copied, nothing is sent and `dev tell` says why. When a message may have arrived or not, it says that.
+- `--file` copies a regular file into the `.dev/share/` of the agent's worktree, as `dev share` does, and names its path in the message. When the message then cannot be sent, the files stay on that worktree's page, and `dev tell` names them. A message can have 20,000 characters; put more in a file.
+- A message begins with who sent it, by both names, and ends with how to answer, that it is information and not your permission, and when not to answer. One from you has only the first. Lines and tags in the text that look like `dev`'s or Claude Code's own get a `>` or lose their `<`.
+- When `dev` cannot tell which agent sends it, the message gives its kind and worktree, and `dev` refuses to send it to an agent that could be the sender itself. It is from "the developer" when `dev` found no agent above the process that sent it, so also when an agent runs the command in tmux.
+- An agent in a sandbox can ask one that has more rights to do what it may not. `dev` marks each message as another agent's and not your permission, but does not stop that.
+
+Codex:
+
+- `dev` sends only to the session on the screen: the one the process has loaded, by the locks it holds, whose name the terminal title has. The agent's name follows the same rule. When that is not certain, `dev tell` says why and what you can do, most often `/rename`. Only Linux tells the locks, and a Codex on the background server they share holds none; `dev` starts Codex [without that server](#agent-names).
+- There is no name to go by before some seconds after the first prompt, also after `/new` and `/clear`, nor with a setting `terminal_title` without the thread's title.
+- After you interrupt a turn, Codex leaves what is queued until you go on in that session and that turn ends. What is queued when you quit Codex waits until you resume the session and a turn ends there.
+- One case `dev` cannot tell: another Codex has quit, its session is still shown read-only here, and the one behind it has the same name. The message goes to the one behind it.
+
+Claude Code:
+
 - `held` means that Claude Code asks you whether to let the message in, as it does when it runs without permission prompts. Whether it asks, accepts or refuses is its setting `crossSessionInbound`, which `dev` leaves to you. A refused message leaves no trace, so `dev tell` then says it saw no sign of it.
-- Claude Code tells its model that any such message comes from another session and was not typed by you, also when you send it with `dev tell`. The message itself names you.
-- A message begins with its sender (`Message from <name>:` in Codex) and ends with how to answer. Lines and tags in the text that look like those get a `>` or lose their `<`. When `dev` cannot tell which agent sends it, the message gives its kind and worktree, and `dev` refuses to send it to an agent that could be the sender itself.
-- "The developer" as the sender means that `dev` found no agent above the process that sent it. A command that an agent starts through tmux, in a pane or a server of its own, therefore counts as yours.
-- `--file` copies a regular file into the `.dev/share/` of the agent's worktree, as `dev share` does, and names its path in the message. A message can have 20,000 characters; put more in a file.
+- Claude Code tells its model that any such message comes from another session, also one from you. The message itself names you.
 
 ## Tools for agents (`dev mcp`)
 
@@ -253,7 +252,9 @@ How a message goes in, and what `dev tell` can say of it:
 | `share` | `dev share <file> -m <note>`, for you; returns the link |
 
 - Codex keeps its commands from connecting to `herdr-core` unless its sandbox allows them the network, so `dev tell` fails there and says so. It starts MCP servers outside the sandbox, so the tools work.
-- The tools run outside Codex's sandbox and could read files it keeps from the agent's commands. So `tell` and `share` take only files that, with links resolved, are in the worktree the agent runs in or in the folder for temporary files.
+- As the tools run outside the sandbox, `dev` limits which files they touch:
+  - They take only files that, with links resolved, are in the worktree of the agent's session or in the folder for temporary files; from an agent `dev` does not know, only the latter.
+  - They write only in the worktree, the sender's for `share` and the receiver's for `tell`, and through no link. When you have put a worktree's `.dev` elsewhere by a link, `dev share` and `dev tell` in a shell follow it and the tools refuse.
 - Codex runs these tools without asking you. To be asked, set this for the server in Codex's `config.toml`:
 
   ```toml
@@ -263,7 +264,7 @@ How a message goes in, and what `dev tell` can say of it:
 
 - Codex gives an MCP server few variables of its environment. If you set `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or `TMUX_TMPDIR`, name them in the server's `env_vars` in Codex's `config.toml`.
 - A Codex on the background server they share has its MCP servers run by that, so its messages do not say which Codex sent them.
-- The server speaks MCP revision `2026-07-28` and, for clients that begin with `initialize`, `2025-11-25` and `2025-06-18`.
+- The server speaks MCP revision `2026-07-28` and, for clients that begin with `initialize`, `2025-11-25` and `2025-06-18`. When the client closes standard input, a tool still at work is ended.
 - A tool answers within 50 seconds, as Codex waits 60. A command that takes longer is stopped.
 
 ## Closing and switching tmux sessions
