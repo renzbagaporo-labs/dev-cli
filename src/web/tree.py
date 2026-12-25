@@ -5,6 +5,7 @@ import threading
 import time
 from pathlib import Path
 
+from common.agents import NAMED, named
 from common.names import Titles, live_agents, places_of
 from common.repositories import common_dir, configured_name, foreign, label, worktrees
 from common.runtime import LOCK, NAMES, Fail, same, slug, version
@@ -127,10 +128,14 @@ class Tree:
             return self.state
 
     def entries(self, folder):
-        """The folder's log, an agent's entries with the title of the session they came from, where it has one."""
+        """The folder's log, an agent's entries with the title of the session they came from, where it has one, and by
+        the name the agent has now, or had last."""
         entries = read_log(Path(folder) / ".dev/share")
         with self.lock:
+            names = self.titles.read(NAMED, lambda path: named(), {})
             for entry in entries:
+                if isinstance(entry.get("agent"), str) and entry["agent"] in names:
+                    entry["by"] = names[entry["agent"]]
                 if title := self.titles.of_session(entry.get("from"), entry.get("session"), folder):
                     entry["title"] = title
         return entries

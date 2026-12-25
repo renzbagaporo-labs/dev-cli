@@ -236,6 +236,15 @@ def names_now():
     return {agent["ref"]: agent["name"] for agents in live_agents(Titles(), places()).values() for agent in agents}
 
 
+def name_of(agent):
+    """The name the agent with this id is shown by now, else the last recorded for it, else ""."""
+    with contextlib.suppress(Exception):  # No reason for what it is told with to fail.
+        for one in itertools.chain(*live_agents(Titles(), places()).values()):
+            if one["id"] == agent:
+                return one["name"]
+    return named().get(agent, "")
+
+
 def cmd_attach(name):
     """dev __attach <name>: this terminal on the running agent of this name, the one shown or the one in herdr-core."""
     refs = {shown: ref for ref, shown in names_now().items()}

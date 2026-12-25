@@ -347,7 +347,8 @@ Sending files from a worktree (`dev share`):
 - `dev share <file> [-m <note>]` copies `<file>` into `.dev/share/`, appends to `.dev/share/log.jsonl`, and prints `<base>/<repo>[/<name>]/#<file>`.
 - `dev share` without a file prints the worktree's page link.
 - `dev` detects the sender by walking parent processes for `claude`, `codex`, `agy`, `cursor`, `opencode`, or `grok`, records its session ID (`CLAUDE_CODE_SESSION_ID`, or a `CODEX_`/`CURSOR_`/`OPENCODE_`/`ANTIGRAVITY_` `*_SESSION_ID`, `*_THREAD_ID`, or `*_CONVERSATION_ID` variable, else its PID) and tmux `window.pane`, and uses `me` when run from your shell; `--from` and `--session` override sender and session ID.
-- On the page, an agent sender shows its session title, or else its kind name (with a letter such as `session A` when multiple unnamed sessions of that kind have shared files).
+- A file shared by an agent `dev` started in `herdr-core` has the agent's id (`agent`) and its name then (`by`) in `log.jsonl`. The page shows the name the agent has now, or had last, also on a file that is open.
+- Files from a Codex or an Antigravity on the background server several of them share have neither, as nothing tells which one runs the command. The page shows them, and those of other agents, by the title of their session, or else the kind name (with a letter such as `session A` when multiple unnamed sessions of that kind have shared files).
 
 Previews, copying, and sandboxing:
 

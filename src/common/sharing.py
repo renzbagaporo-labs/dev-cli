@@ -83,8 +83,10 @@ def safe_name(name):
     return re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name).name).lstrip(".") or "file"
 
 
-def share_file(share, src, name, note, sender, session_id="", pane="", upload=""):
+def share_file(share, src, name, note, sender, session_id="", pane="", upload="", agent="", by=""):
     """Write src, a file object, into the folder share as a new file named for now and name, and log it; its entry.
+
+    agent is the id of the agent the file is from, by the name it has now.
 
     upload names one sending of a file: when the log has it, as after an answer that got lost, src is not kept and
     the entry is the one there.
@@ -100,12 +102,12 @@ def share_file(share, src, name, note, sender, session_id="", pane="", upload=""
     except FileNotFoundError:
         raise Fail(f"{share.parent} is gone, as dev rm takes it; nothing is shared")
     try:
-        return write_share(share, src, name, note, sender, session_id, pane, upload)
+        return write_share(share, src, name, note, sender, session_id, pane, upload, agent, by)
     except FileNotFoundError:
         raise Fail(f"{share} went while the file was written, as dev rm takes it; nothing is shared")
 
 
-def write_share(share, src, name, note, sender, session_id, pane, upload):
+def write_share(share, src, name, note, sender, session_id, pane, upload, agent, by):
     if (share / "log.jsonl").is_symlink():
         raise Fail(f"{share / 'log.jsonl'} is a link, which dev share does not write through")
     # A file being written has a leading dot, which safe_name gives none, so none that was shared is taken for one.
@@ -129,7 +131,8 @@ def write_share(share, src, name, note, sender, session_id, pane, upload):
     entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "from": sender, "file": target.name,
              "name": safe_name(name[-100:]), "size": 0, "note": note,
              **({"session": session_id} if session_id else {}),
-             **({"pane": pane} if pane else {}), **({"upload": upload} if upload else {})}
+             **({"pane": pane} if pane else {}), **({"upload": upload} if upload else {}),
+             **({"agent": agent, "by": by} if agent else {})}
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
     try:
         with out:

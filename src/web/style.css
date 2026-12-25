@@ -22,6 +22,8 @@ a { color: var(--acc); }
 .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mut { color: var(--mut); }
 .grow { flex: 1; min-width: 0; }
+/* Who sent a file, in place of the logo and the name in it. */
+.from { display: contents; }
 /* What an agent is called, its number in sight however short the rest is cut. */
 .named { display: flex; min-width: 0; } .agent > .named { flex: 1; }
 .num { flex: none; } .num.dash::before { content: '-'; } .num:not(.dash) { margin-left: 5px; }
@@ -112,7 +114,7 @@ body.at-tree .void h2 { color: inherit; font-weight: 500; }
 #feed { padding: 16px var(--pad) 40px; display: flex; flex-direction: column; gap: 26px; }
 #fresh { position: sticky; top: 8px; z-index: 2; align-self: center; }
 .set > h2 { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 14px; font-weight: 600; }
-.set > h2 > * { flex: none; } .set > h2 > .named { flex: 0 1 auto; font-weight: 400; }
+.set > h2 > * { flex: none; } .set > h2 .named { flex: 0 1 auto; font-weight: 400; }
 .set > h2 > .mut { font-weight: 400; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 47%), 1fr)); gap: 14px; }
 .card { display: block; min-width: 0; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; background: var(--panel); color: var(--fg); text-decoration: none; }

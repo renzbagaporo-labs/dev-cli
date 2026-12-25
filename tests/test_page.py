@@ -851,12 +851,52 @@ x = 1
         self.fake_program("opencode", "proj/feat", "OC | Write the release notes")
         here = {"pane": "1.0"}
         self.log_of(self.wt("feat"), ("01:00:00", "a.txt", "opencode", "4242", here), ("02:00:00", "b.txt", "opencode", "4343", here),
-                    ("03:00:00", "c.txt", "opencode", "", here), ("04:00:00", "d.txt", "codex", "019b3c50-aaaa", {}), ("05:00:00", "e.txt", "me", "", {}))
+                    ("03:00:00", "c.txt", "opencode", "", here), ("04:00:00", "d.txt", "codex", "019b3c50-aaaa", {}), ("05:00:00", "e.txt", "me", "", {}),
+                    ("06:00:00", "f.txt", "codex", "019b3c50-bbbb", {"agent": "f" * 16, "by": "proj-codex-its-last\nname"}),  # Anything can write the log.
+                    ("07:00:00", "g.txt", "claude", "77", {"agent": "e" * 16}))
         window = self.window("proj/feat/")
-        window.until("document.querySelectorAll('.set').length === 5 && !!document.querySelector('.who')")
-        window.until("document.querySelectorAll('.set h2 .cut')[2].innerText === 'Write the release notes'")  # Told no session.
-        self.assertEqual(["you", "Codex", "Write the release notes", "opencode, session B", "opencode, session A"], window.text(".set h2 .cut"))
-        self.assertEqual("opencode, session B: session 4343, tmux pane 1.0", window.js("document.querySelectorAll('.set h2 .cut')[3].title"))
+        window.until("document.querySelectorAll('.set').length === 7 && !!document.querySelector('.who')")
+        window.until("document.querySelectorAll('.set h2 .cut')[4].innerText === 'Write the release notes'")  # Told no session.
+        self.assertEqual(["Claude", "its-last name", "you", "Codex", "Write the release notes", "opencode, session B", "opencode, session A"], window.text(".set h2 .cut"))
+        self.assertEqual("opencode, session B: session 4343, tmux pane 1.0", window.js("document.querySelectorAll('.set h2 .cut')[5].title"))
+
+    @real_server
+    def test_who_sent_a_file_follows_the_names_and_leaves_what_is_open_as_it_is(self):
+        self.agent_setup()
+        self.dev("feat")
+        wt = self.wt("feat")
+        (wt / "long.txt").write_text("line\n" * 300)
+        agent = self.start_agent(self.pane_of("proj/feat"))
+        say = lambda text: self.sh("herdr-core", "send", agent, text, env=self.hc_env())
+        say(f"run {sys.executable} {self.program} share long.txt")
+        self.wait_for(lambda: (wt / ".dev/ran_0.txt").exists(), "the file")
+        for n in range(30):  # Of a Codex that no name tells, so many that the list is scrolled.
+            self.dev("share", "long.txt", "--from", "codex", "--session", f"0000000{n:02}", cwd=wt)
+        own = self.shared(wt)[0]["file"]
+        opened, listed = self.window(f"proj/feat/#{own}"), self.window("proj/feat/")
+        opened.until("!!document.querySelector('#stage .doc') && document.querySelector('.by .from').textContent === 'feat1'")
+        listed.until("document.querySelectorAll('.from').length === 31")
+        opened.js("window.held = $('stage').firstChild; $('stage').scrollTop = 700; $('close-file').focus()")
+        listed.js("window.held = document.querySelector('.card'); $('view').scrollTop = 500")
+        held = lambda: [opened.js("held.isConnected && $('stage').scrollTop === 700 && document.activeElement === $('close-file')"),
+                        listed.js("held.isConnected && $('view').scrollTop === 500")]
+        last = "[...document.querySelectorAll('.from')].at(-1).textContent"
+        self.assertEqual([True, True], held())
+        say("title Fix the login")
+        for window in (opened, listed):
+            window.until(last + " === 'fix-the-login'")
+        self.write(".codex/session_index.jsonl", {"id": "000000029", "thread_name": "Named later"})
+        listed.until("document.querySelector('.from').textContent === 'Named later'")
+        say("title Sort the parser")
+        opened.until(last + " === 'sort-the-parser'")
+        self.sh("herdr-core", "kill", agent, env=self.hc_env(), check=False)  # Ended, it is called the same.
+        opened.js("window.seen = new Set(); setInterval(() => seen.add(document.querySelector('.by .from').textContent), 20)")
+        opened.until("current().agents.length === 0")
+        time.sleep(3)
+        self.assertEqual(["sort-the-parser"], opened.js("[...seen]"))
+        self.assertEqual("sort-the-parser", listed.js(last))
+        self.assertEqual([True, True], held())
+        self.no_errors()
 
     @real_server
     def test_all_files_leaves_a_page_whatever_its_links_did(self):

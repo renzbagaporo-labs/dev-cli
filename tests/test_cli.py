@@ -1518,6 +1518,31 @@ class CliTests(DevCase):
         entry = self.shared(wt)[-1]
         self.assertEqual(("me", "mine", where), (entry["from"], entry["session"], entry["pane"]))
 
+    def test_share_does_not_tell_which_codex_sends_from_the_server_they_share(self):
+        self.agent_setup()
+        self.dev("feat")
+        wt = self.wt("feat")
+        (wt / "a.txt").write_text("a")
+
+        def told(name, program, args):
+            """Whether the entry of a file shared by program, run with args under the agent name, has the agent's id."""
+            script = self.fake_agent(program)
+            script.write_text(script.read_text().replace('"$@"', "a.txt"))
+            count = len(self.shared(wt)) if (wt / ".dev/share/log.jsonl").exists() else 0
+            self.sh("herdr-core", "send", name, f"run {script} {args}", env=self.hc_env())
+            self.wait_for(lambda: (wt / ".dev/ran_0.txt").exists(), "the file")
+            (wt / ".dev/ran_0.txt").unlink()
+            [entry] = self.shared(wt)[count:]
+            self.assertEqual(program, entry["from"])
+            return "agent" in entry
+
+        name = self.start_agent(self.pane_of("proj/feat"), kind="codex")
+        self.assertEqual([False, False, True], [told(name, "codex", args) for args in  # It runs under the codex.
+                                                ("app-server", "-c a=b --enable x -v app-server", "'the app-server crashed'")])
+        window = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/feat')}:", "-c",
+                         str(wt)).stdout.strip()
+        self.assertTrue(told(self.start_agent(window), "claude", "server"))  # A prompt, as Claude Code has no such server.
+
     def test_share_names_files_safely_and_never_twice(self):
         self.dev("feat")
         wt = self.wt("feat")

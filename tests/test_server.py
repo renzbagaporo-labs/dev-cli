@@ -422,6 +422,44 @@ class ServerTests(DevCase):
         self.assertEqual(["new name", "given", None, None], titles())
         self.assertNotIn("title", self.shared(wt)[0])
 
+    @real_server
+    def test_an_agents_files_carry_the_name_it_has_now_or_had_last(self):
+        self.agent_setup()
+        self.dev("feat")
+        wt = self.wt("feat")
+        (wt / "a.txt").write_text("a")
+        name = self.start_agent(self.pane_of("proj/feat"))
+        say = lambda text: self.sh("herdr-core", "send", name, text, env=self.hc_env())
+        share = f"{sys.executable} {DEV} share a.txt"
+        say(f"run {share}; {share} --from reviewer")
+        self.wait_for(lambda: (wt / ".dev/ran_0.txt").exists(), "both files")
+        entry, other = self.shared(wt)
+        self.assertEqual((self.hc_live()[0]["labels"]["dev.id"], "proj-claude-feat-1"), (entry["agent"], entry["by"]))
+        self.assertNotIn("agent", other)
+        names = lambda: [e.get("by") for e in json.loads(self.request("GET", "/proj/feat/log")[2])]
+        self.log_of(wt, entry, {**entry, "agent": "f" * 16, "by": "proj-codex-of-another-machine"}, {**entry, "agent": ["x"]})
+        say("title Sort the parser")
+        self.wait_for(lambda: self.tree()["proj/feat"]["agents"][0]["title"], "the title")
+        now = ["proj-claude-sort-the-parser", "proj-codex-of-another-machine", "proj-claude-feat-1"]
+        self.assertEqual(now, names())
+        self.sh("herdr-core", "kill", name, env=self.hc_env(), check=False)
+        self.wait_for(lambda: not self.hc_live(), "it to end")
+        self.assertEqual(now, names())
+
+    def test_a_file_has_the_name_its_agent_had_then_though_nothing_listed_the_agent(self):
+        self.agent_setup()
+        self.dev("feat")
+        wt = self.wt("feat")
+        (wt / "a.txt").write_text("a")
+        name = self.start_agent(self.pane_of("proj/feat"))
+        for text in ("title Sort the parser", f"run {sys.executable} {DEV} share a.txt"):
+            self.sh("herdr-core", "send", name, text, env=self.hc_env())
+        self.wait_for(lambda: (wt / ".dev/ran_0.txt").exists(), "the file")
+        self.assertEqual("proj-claude-sort-the-parser", self.shared(wt)[0]["by"])
+        self.sh("herdr-core", "kill", name, env=self.hc_env(), check=False)
+        self.dev("ls", "-l")
+        self.assertIn("proj-claude-sort-the-parser", (self.home / ".local/share/dev-cli/agents.jsonl").read_text())
+
     def test_a_terminal_title_is_read_for_the_task_it_names(self):
         sys.path.insert(0, str(DEV.parent))
         self.addCleanup(sys.path.remove, str(DEV.parent))

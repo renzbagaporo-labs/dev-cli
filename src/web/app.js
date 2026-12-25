@@ -189,7 +189,7 @@ const atTerm = () => /^\/terminal(?:\/(\d+\.\d+))?$/.exec(wanted());
 const termUrl = (name, pane) => urlOf(name) + '#/terminal' + (pane ? '/' + pane : '');
 const canTerm = w => !!(w?.open && state?.terminal);
 const fileUrl = (name, file) => urlOf(name) + 'files/' + encodeURIComponent(file);
-let state = null, log = [], logOf = null, logCount = -1, shown = '', lit = '';
+let state = null, log = [], logOf = null, shown = '', lit = '';
 
 // One file to the next takes no step in the history, so Back from any of them is where the first was opened from.
 function go(url) {
@@ -339,25 +339,28 @@ const extOf = name => (/\.([^.]+)$/.exec(name)?.[1] || 'file').toUpperCase().sli
 // What the log says as a whole, worked out once when it is loaded rather than for each card: the entries of each name,
 // the sets, and each agent's sessions, in the order they first sent something.
 let copies = new Map(), groups = [], sessions = new Map();
-const senderKey = e => [e.from, e.session || '', e.pane || ''].join('\t');
+const senderKey = e => (e.agent ? [e.agent] : [e.from, e.session || '', e.pane || '']).join('\t');
 function digest() {
   copies = new Map(); groups = sets(); sessions = new Map();
   const of = (map, key) => map.get(key) || map.set(key, []).get(key);
   for (const e of log) {
     of(copies, nameOf(e)).push(e);
-    const known = e.from !== 'me' && !e.title && of(sessions, e.from), id = e.session || e.pane || '';
+    const known = e.from !== 'me' && !(e.agent && e.by) && !e.title && of(sessions, e.from), id = e.session || e.pane || '';
     if (known && !known.includes(id)) known.push(id);
   }
 }
 const copiesOf = e => copies.get(nameOf(e)) || [e];
 
-// Who sent it: {kind, name, as agentNames has it, tip}. A session's name when it has one, or, for an entry that tells no session, the agent
-// now in its pane. Else the agent's kind, and a letter when several unnamed sessions of the kind have sent files: which
-// of the agents running here it was, if any, is not known, and the numbers in the sidebar would say it is.
+// Who sent it: {kind, name, as agentNames has it, tip}. An agent dev started by the name it has now, or had last. Any
+// other by its session's title when it has one, or, for an entry that tells no session, by the agent now in its pane.
+// Else the agent's kind, and a letter when several unnamed sessions of the kind have sent files: which of the agents
+// running here it was, if any, is not known, and the numbers in the sidebar would say it is.
 function sender(e) {
   if (e.from === 'me') return { name: plain('you') };
   const w = current(), kind = e.from, names = w ? agentNames(w) : [];
   const by = test => w ? w.agents.findIndex(a => a.kind === kind && test(a)) : -1;
+  const now = e.agent && (w?.agents.find(a => a.id === e.agent)?.name || e.by);
+  if (now) return { kind, name: parted(shortName(now, here().split('/')[0], kind)), tip: now };
   const own = by(a => a.session && a.session === e.session);
   if (own >= 0 || e.title) return { kind, name: own >= 0 ? names[own] : plain(e.title) };
   const at = e.pane && !e.session ? by(a => a.pane === e.pane) : -1, of = sessions.get(kind) || [], n = of.indexOf(e.session || e.pane || '');
@@ -366,7 +369,14 @@ function sender(e) {
     tip: [e.session && 'session ' + e.session, e.pane && 'tmux pane ' + e.pane].filter(Boolean).join(', ') };
 }
 // The logo and name; the name alone for you.
-const from = e => { const s = sender(e); return [...(s.kind ? [logo(s.kind)] : []), named(s.name, whole(s.name) + (s.tip ? ': ' + s.tip : ''))]; };
+const from = e => { const s = sender(e); return mark(el('span', { className: 'from' }, ...(s.kind ? [logo(s.kind)] : []), named(s.name, whole(s.name) + (s.tip ? ': ' + s.tip : ''))), { 'data-from': e.file }); };
+// The senders on the page by what they are called now, with nothing around them drawn again.
+function paintSenders() {
+  for (const was of document.querySelectorAll('[data-from]')) {
+    const e = log.find(e => e.file === was.dataset.from), is = e && from(e);
+    if (is && !is.isEqualNode(was)) was.replaceWith(is);
+  }
+}
 // Files one sender shared within three minutes of each other make a set, whatever others shared meanwhile. The set with
 // the newest file first, its files in the order shared.
 function sets() {
@@ -409,7 +419,7 @@ function empty(title, text, ...rest) { return el('div', { className: 'void' }, e
 function feed(open) {
   if (!log.length) return open ? empty('Nothing shared yet', 'Files from you and the agents appear here. To send one, use the upload arrow at the top, or paste or drop it.') : empty('Nothing shared', '');
   return el('div', { id: 'feed' }, ...groups.map(set => el('section', { className: 'set' },
-    el('h2', {}, el('span', { textContent: when(set[0]) }), el('span', { className: 'mut', textContent: `${set.length} file${set.length > 1 ? 's' : ''} from` }), ...from(set[0])),
+    el('h2', {}, el('span', { textContent: when(set[0]) }), el('span', { className: 'mut', textContent: `${set.length} file${set.length > 1 ? 's' : ''} from` }), from(set[0])),
     el('div', { className: 'grid' }, ...set.map(card)))));
 }
 
@@ -466,7 +476,7 @@ function reader(e) {
   acts.append(labelled(el('a', { className: 'btn square', href: url, download: f }, icon('download')), 'Download'),
     labelled(el('a', { className: 'btn square', href: url, target: '_blank', rel: 'noopener' }, icon('tab')), 'Open in a new tab'));
   const step = (label, ic, x) => labelled(el('a', { className: 'btn square', href: link(x) }, icon(ic)), label);
-  const about = el('div', { className: 'about' }, el('div', { className: 'note' }, ...(e.note ? [e.note, '\n'] : []), el('span', { className: 'mut by' }, ...from(e), el('span', { textContent: `${when(e)}, ${size(e.size)}` }))),
+  const about = el('div', { className: 'about' }, el('div', { className: 'note' }, ...(e.note ? [e.note, '\n'] : []), el('span', { className: 'mut by' }, from(e), el('span', { textContent: `${when(e)}, ${size(e.size)}` }))),
     ...(same.length > 1 ? [el('div', { className: 'group' }, el('span', { className: 'mut', textContent: 'Same name' }), mark(el('div', { className: 'copies' }, ...same.map((x, i) =>
       mark(el('a', { href: link(x), textContent: i + 1, title: when(x) }), { 'aria-current': x === e && 'true', 'aria-label': `File ${i + 1} of ${same.length}, ${when(x)}` }))), { role: 'group', 'aria-label': 'Files with the same name' }))] : []),
     ...(set.length > 1 ? [el('div', { className: 'group' }, step('Previous in this set', 'back', set[(at || set.length) - 1]), el('span', { className: 'mut', textContent: `${at + 1} of ${set.length}` }), step('Next in this set', 'next', set[(at + 1) % set.length]))] : []));
@@ -513,9 +523,10 @@ function renderView(name, w) {
   const lacking = !!w && !!file && logOf === name && !e, gone = lacking && looked === file;
   if (lacking && !gone) load(name);
   // An open file is drawn again only when a copy of it arrives, so neither its scroll nor a page's state is lost.
-  const key = JSON.stringify(!name ? ['none'] : !w ? ['missing', name] : logOf !== name ? ['loading', name] : e ? ['file', name, file, copiesOf(e).length] : ['feed', name, log.length, w.open, w.agents.map(a => [a.kind, a.pane, a.title]), gone]);
+  const key = JSON.stringify(!name ? ['none'] : !w ? ['missing', name] : logOf !== name ? ['loading', name] : e ? ['file', name, file, copiesOf(e).length] : ['feed', name, log.length, w.open, gone]);
+  if (logOf === name) paintSenders();
   if (key === shown) return;
-  const was = shown && JSON.parse(shown), same = was && was[0] === 'feed' && key.startsWith('["feed"') && was[1] === name && was[5] === gone;
+  const was = shown && JSON.parse(shown), same = was && was[0] === 'feed' && key.startsWith('["feed"') && was[1] === name && was[4] === gone;
   if (same && view.scrollTop > 40) {
     if (log.length > was[2] && !$('fresh')) $('feed').prepend(el('button', { id: 'fresh', type: 'button', className: 'btn primary', textContent: 'Show new files', onclick: () => { view.scrollTop = 0; route(); } }));
     return;
@@ -546,16 +557,17 @@ async function ask(url) {
   had.set(url, { tag: r.headers.get('ETag') || '', value });
   return value;
 }
-let loading = '', looked = '';  // The file the address named when the list was last asked for.
+let loading = '', raw = null, looked = '';  // The file the address named when the list was last asked for.
 async function load(name) {
   if (loading === name) return;
   loading = name;
   const file = wanted();
   try {
     const got = await ask(urlOf(name) + 'log');
-    if (here() !== name) return;
-    log = got.filter(e => typeof e?.file === 'string' && typeof e.time === 'string').map(e => ({ ...e, size: Number(e.size) || 0, from: String(e.from || 'me'), note: typeof e.note === 'string' ? e.note : '' }));
-    digest(); logOf = name; logCount = got.length; looked = file; route();
+    if (here() !== name || got === raw && logOf === name && looked === file) return;
+    raw = got;
+    log = got.filter(e => typeof e?.file === 'string' && typeof e.time === 'string').map(e => ({ ...e, size: Number(e.size) || 0, from: String(e.from || 'me'), ...Object.fromEntries(['agent', 'by'].map(k => [k, typeof e[k] === 'string' ? e[k] : ''])), note: typeof e.note === 'string' ? e.note : '' }));
+    digest(); logOf = name; looked = file; route();
   } catch { /* The next poll asks again. */ } finally { if (loading === name) loading = ''; }
 }
 const offline = is => document.querySelectorAll('.lost').forEach(e => { e.hidden = !is; });
@@ -567,7 +579,7 @@ async function poll() {
     state = got; missed = 0; offline(false);
   } catch { offline(++missed >= 2 || !state); return; }
   const w = current();
-  if (w && logOf === w.name && w.files !== logCount) load(w.name);
+  if (w && logOf === w.name) load(w.name);  // Also without a new file, as those who sent the others may have got a new name.
   route();
 }
 // Each request is short, as a browser opens six connections to a host for all its windows; a window out of sight asks nothing.
