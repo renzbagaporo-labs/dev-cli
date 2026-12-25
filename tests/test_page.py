@@ -949,6 +949,67 @@ x = 1
                     self.assertLessEqual(window.js("$('about').getBoundingClientRect().height"), 45, (n, width))
                     self.assertEqual([], window.fits())
                     window.shot(f"header_{n + 1}_agents_{width}")
+                    # With a button to copy each one's name.
+                    height = window.js("""(() => { current().agents.forEach((a, i) => { a.name = a.ref = 'dev-codex-' + i; });
+                        renderHead(here(), current()); return $('about').getBoundingClientRect().height; })()""")
+                    self.assertEqual(n + 1, window.js("[...document.querySelectorAll('#about .copy-name')].filter(e => e.checkVisibility()).length"))
+                    self.assertLessEqual(height, 70 if (n, width) == (6, 390) else 45, (n, width))
+                    self.assertEqual([], window.fits())
+                    window.shot(f"header_{n + 1}_named_agents_{width}")
+
+    @real_server
+    def test_an_agents_name_is_copied_from_the_header_and_the_sidebar(self):
+        self.agent_setup()
+        self.dev("one")
+        self.dev("two")
+        self.start_agent(self.pane_of("proj/one"))
+        self.start_agent(self.pane_of("proj/two"))
+        self.sh("tmux", "send-keys", "-t", self.pane_of("proj/two"), "title Move the gauge connector to the left side", "Enter")
+        self.fake_program("codex", "proj/two", "Outside herdr-core")
+        name = "proj-claude-move-the-gauge-connector-to"
+        window = self.window("proj/two/")
+        self.addCleanup(self.no_errors)
+        # The one outside herdr-core has no name, so no button.
+        window.until(f"document.querySelector('#about .copy-name')?.title.includes('{name}') && document.querySelectorAll('#about .who').length === 2")
+        self.assertEqual(1, window.js("document.querySelectorAll('#about .copy-name').length"))
+        window.js("document.addEventListener('copy', () => { window.copied = document.activeElement.value; })")
+        copies = lambda: window.js("[window.copied, $('toast').innerText, window.copied = '', location.pathname + location.hash].filter(x => x !== '')")
+        window.click("#about .copy-name")
+        window.until("$('toast').checkVisibility()")
+        self.assertEqual([name, "Name copied", "/proj/two/"], copies())
+        # In the sidebar it takes no room until its agent is pointed at or it has the focus, and does not follow the row's link.
+        window.click("#show-side")
+        two, one = ('#tree a[href$="/proj/%s/"] ' % which for which in ("two", "one"))
+        width = lambda of: window.js(f"document.querySelector({json.dumps(of + '.copy-name')}).getBoundingClientRect().width")
+        height = lambda: window.js(f"document.querySelector({json.dumps(two)}).getBoundingClientRect().height")
+        before = height()
+        self.assertEqual([0, 0], [width(two), width(one)])
+        for row, copied in ((two + ".agent", name), (one + ".agent", "proj-claude-one-1")):
+            x, y = window.js(f"(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector({json.dumps(row)}).getBoundingClientRect())")
+            window.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+            window.until(f"document.querySelector({json.dumps(row + ' .copy-name')}).getBoundingClientRect().width > 15")
+            x, y = window.js(f"(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector({json.dumps(row + ' .copy-name')}).getBoundingClientRect())")
+            for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+                window.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, **({"button": "left", "clickCount": 1} if kind != "mouseMoved" else {}))
+            self.assertEqual([copied, "Name copied", "/proj/two/"], copies())
+        self.assertEqual(before, height())
+        window.shot("sidebar_copy_name")
+        window.call("Input.dispatchMouseEvent", type="mouseMoved", x=800, y=600)
+        self.assertEqual(0, width(two))
+        window.js(f"document.querySelector({json.dumps(two + '.copy-name')}).focus({{ focusVisible: true }})")
+        self.assertGreater(width(two), 15)
+        # The tree drawn again leaves the focus in the header.
+        window.js("(() => { document.querySelector('#about .copy-name').focus(); treeKey = ''; route(); })()")
+        self.assertTrue(window.js("$('about').contains(document.activeElement) && document.activeElement.className === 'copy-name'"))
+        # On a phone, and with so many agents that the header shows logos alone.
+        for n in range(4):
+            self.fake_program(f"codex-{n}", "proj/two", f"Task {n}")
+        phone = self.window("proj/two/", width=390)
+        phone.until("document.querySelectorAll('#about .who').length === 6")
+        self.assertTrue(phone.sees("#about .copy-name"))
+        self.assertGreater(phone.js("document.querySelector('#about .copy-name').getBoundingClientRect().width"), 30)
+        self.assertEqual([], phone.fits())
+        phone.shot("header_copy_name_phone")
 
     @real_server
     def test_a_shared_page_reaches_neither_dev_nor_the_page_around_it(self):

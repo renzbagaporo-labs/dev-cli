@@ -174,7 +174,7 @@ dev ls -la
 
 ## Agent names
 
-`dev` names each agent it starts in `herdr-core`. `dev ls -l` and the browser page show the name.
+`dev` names each agent it starts in `herdr-core`. `dev ls -l`, the browser page and its copy button show the name.
 
 | Name | Example | Meaning |
 | --- | --- | --- |
@@ -308,6 +308,7 @@ When a dev session is open, `dev` serves a web page showing every named reposito
 - Closed worktrees remain viewable while their folder exists, but uploads and the browser terminal are off; the sidebar folds closed worktrees under a count per repository and folds repositories with nothing open under a count at the bottom.
 - The search box at the top of the sidebar (focused with `/`) matches repositories and worktrees, closed ones included; Enter opens the first match.
 - Each agent shows its logo and its session's title, else its name without the repository and kind, such as `rev3_layout-1`; an agent `dev` did not start shows its terminal title, else its kind (numbered when several of the same kind run in one worktree).
+- The copy button beside an agent in the header copies its [name](#agent-names); in the sidebar it appears when you point at the agent or move the focus to it. An agent `dev` did not start in `herdr-core` has no such name and no button.
 - `idle`, `working`, and `blocked` states appear for agents `dev` started in `herdr-core`; other agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`) are detected from the tmux session's pane processes without a state word.
 - On slow links, image thumbnails lazy-load as cards enter view, two at a time, skipping images over 3 MB, and each image is cached immutably; unchanged `/state` polls return HTTP 304 (a few hundred bytes) and pause while the tab is hidden.
 - If `dev` stops answering, the page displays an offline banner and resumes automatically once `dev` responds again.

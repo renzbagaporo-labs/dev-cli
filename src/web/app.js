@@ -245,6 +245,12 @@ function agentNames(w) {
 }
 const named = (n, tip) => el('span', { className: 'named' }, el('span', { className: 'cut', textContent: n.text, title: tip }), ...(n.num ? [el('span', { className: 'num' + (n.sep === '-' ? ' dash' : ''), textContent: n.num, title: tip })] : []));
 const agentTip = (a, n) => [whole(n), a.name, kindName(a.kind), a.pane && 'tmux pane ' + a.pane].filter((x, i, l) => x && l.indexOf(x) === i).join(', ');
+// Copies the agent's name, which one outside herdr-core has not. In the sidebar it is inside a link.
+function copyName(a) {
+  if (!a.name) return [];
+  const said = 'Copy name: ' + a.name, press = ev => { ev.preventDefault(); ev.stopPropagation(); copyText(a.name, 'Name copied'); };
+  return [mark(el('button', { type: 'button', className: 'copy-name', onclick: press }, icon('copy')), { title: said, 'aria-label': said, 'data-key': 'name ' + a.ref })];
+}
 const stateWord = s => s === 'blocked' ? el('span', { className: 'pill', textContent: 'blocked' }) : el('span', { className: 'word', textContent: s });
 
 let folded = new Set(JSON.parse(inWindow('folded') || '[]')), treeKey = '';
@@ -273,7 +279,7 @@ function renderTree() {
   const key = JSON.stringify([state.repos, at, !!atTerm(), $('search').value, [...folded], [...unfolded]]);
   if (key === treeKey) return;
   treeKey = key;
-  const focus = document.activeElement?.dataset?.key;
+  const focus = $('tree').contains(document.activeElement) && document.activeElement.dataset.key;
   const live = state.repos.filter(r => r.worktrees.some(isLive)), rest = state.repos.filter(r => !live.includes(r));
   const words = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length) {
@@ -311,8 +317,8 @@ function renderTree() {
       : [mark(el('span', { className: 'said' }, logo(w.agents[0].kind), ...(w.agents[0].state ? [stateWord(w.agents[0].state)] : [])), to(w.agents[0]))];
     return mark(el('a', { className: 'wt' + (w.open ? '' : ' shut'), href: atTerm() && canTerm(w) ? termUrl(w.name, w.agents.length === 1 ? w.agents[0].pane : '') : urlOf(w.name) },
       el('span', { className: 'top' }, house, el('span', { className: 'name grow cut', textContent: w.label, title: w.label }), ...said),
-      ...(many ? w.agents.map((a, i) => mark(el('span', { className: 'agent' }, logo(a.kind), named(names[i], agentTip(a, names[i])), ...(a.state ? [stateWord(a.state)] : [])), to(a)))
-        : w.agents.filter(a => a.title || a.name).map(a => mark(el('span', { className: 'agent one' }, named(names[0], agentTip(a, names[0]))), to(a))))),
+      ...(many ? w.agents.map((a, i) => mark(el('span', { className: 'agent' }, logo(a.kind), named(names[i], agentTip(a, names[i])), ...(a.state ? [stateWord(a.state)] : []), ...copyName(a)), to(a)))
+        : w.agents.filter(a => a.title || a.name).map(a => mark(el('span', { className: 'agent one' }, named(names[0], agentTip(a, names[0])), ...copyName(a)), to(a))))),
       { 'aria-current': w.name === at && 'page', 'data-key': w.name });
   }
 }
@@ -481,9 +487,11 @@ function renderHead(name, w) {
   $('title').textContent = w ? w.label : name;
   const names = w ? agentNames(w) : [];
   const leads = a => canTerm(w) && a.pane && !narrow.matches;  // On a phone these are too small to tap; the list's rows are not.
+  const focus = $('about').contains(document.activeElement) && document.activeElement.dataset.key;
   $('about').className = 'mut' + (names.length > 2 ? ' many' : '') + (names.length > 4 ? ' lots' : '');
   $('about').replaceChildren(...(!w ? [] : [el('span', { textContent: w.repo + (w.main ? ', main checkout' : '') + (!w.open ? ', closed' : names.length ? '' : ', no agent') }),
-    ...(w.open ? w.agents : []).map((a, i) => mark(el(leads(a) ? 'a' : 'span', { className: 'who', ...(leads(a) ? { href: termUrl(w.name, a.pane) } : {}) }, logo(a.kind), named(names[i], agentTip(a, names[i])), ...(a.state ? [stateWord(a.state)] : [])), { title: [agentTip(a, names[i]), a.state].filter(Boolean).join(', ') }))]));
+    ...(w.open ? w.agents : []).map((a, i) => el('span', { className: 'who' }, mark(el(leads(a) ? 'a' : 'span', { className: 'is', ...(leads(a) ? { href: termUrl(w.name, a.pane) } : {}) }, logo(a.kind), named(names[i], agentTip(a, names[i])), ...(a.state ? [stateWord(a.state)] : [])), { title: [agentTip(a, names[i]), a.state].filter(Boolean).join(', ') }), ...copyName(a)))]));
+  if (focus) $('about').querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
   $('shut').hidden = !w || w.open;
   $('open-tray').hidden = !w?.open; paintOther();
   $('views').hidden = !canTerm(w);

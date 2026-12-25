@@ -72,12 +72,18 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #head { display: flex; align-items: center; gap: 8px 12px; min-height: 56px; padding: 6px var(--pad); background: var(--panel); border-bottom: 1px solid var(--line); }
 #head h1 { font-size: 17px; line-height: 24px; font-weight: 600; }
 #about { display: flex; flex-wrap: wrap; gap: 0 14px; } #about > * { flex: none; } #about > .who { flex: 0 1 auto; max-width: 100%; min-width: 60px; display: flex; align-items: center; gap: 5px; }
+.who > .is { min-width: 0; display: flex; align-items: center; gap: 5px; }
+.copy-name { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin: -2px 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--mut); }
+.copy-name:hover { background: var(--inset); color: var(--fg); } .copy-name .ic { width: 14px; height: 14px; }
+/* In the sidebar it takes no room until its agent is pointed at or it has the focus, which it can get all the same. */
+.wt .copy-name { width: 20px; height: 20px; }
+.wt .copy-name:not(.agent:hover > *, :focus-visible) { width: 0; margin-left: -8px; opacity: 0; overflow: hidden; }
 #back, #show-side { display: none; }
 #back { margin-left: -8px; }
 body.alone #side { display: none; }
 body.alone #show-side { display: inline-flex; }
 /* Three or four agents are cut short to stay on two lines; of more the logos stand alone, named on hover and in the sidebar. */
-#about.many .who { max-width: 200px; } #about.lots .who { min-width: 0; } #about.lots .who :is(.cut, .word) { display: none; } #about.lots .num { margin: 0; } #about.lots .num::before { content: none; }
+#about.many .who { max-width: 200px; } #about.lots .who { min-width: 0; } #about.lots .is :is(.cut, .word) { display: none; } #about.lots .num { margin: 0; } #about.lots .num::before { content: none; }
 body.at-tree #hide-side, body.at-tree #head { display: none; }
 body.at-tree .void { height: 100%; display: grid; place-content: center; }
 body.at-tree .void h2 { color: inherit; font-weight: 500; }
@@ -201,6 +207,8 @@ body.drag #drop { display: grid; }
   #hide-side, body.alone #show-side { display: none; }
   .tools strong { flex-basis: auto; max-width: calc(100% - 52px); }  /* A long name keeps the first row, beside the close button. */
   .tools .btn { padding: 0 9px; }
-  #about.many { gap: 0 10px; } #about.many .who { min-width: 0; } #about.many .word { display: none; } #about.many .who .cut { display: none; } #about.many .num { margin: 0; } #about.many .num::before { content: none; }
+  #about.many .who { min-width: 0; } #about.many .word { display: none; } #about.many .is .cut { display: none; } #about.many .num { margin: 0; } #about.many .num::before { content: none; }
+  #about .who { gap: 1px; } #about .copy-name { width: 32px; height: 32px; margin: -5px 0; }
+  #about.many { gap: 0 6px; } #about.many .is { gap: 2px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
