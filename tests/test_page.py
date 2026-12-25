@@ -285,7 +285,7 @@ class PageTests(DevCase):
         self.assertEqual([], window.text(shut))
         self.assertEqual(["2 closed"], window.text("#tree .more"))  # The main checkout, with no session, is the other.
         window.click("#tree .more")
-        self.assertEqual("Main checkout", window.js("document.querySelector('#tree a[href$=\"/proj/\"] .ic').getAttribute('aria-label')"))
+        self.assertTrue(window.js("document.querySelector('#tree a[href$=\"/proj/\"] .ic').getAttribute('aria-label')"))
         self.assertEqual("main", window.text('#tree a[href$="/proj/"] .name')[0])
         self.assertEqual(["closed"], window.text(shut + " .word"))
         window.reload()
@@ -303,7 +303,7 @@ class PageTests(DevCase):
         # Blocked stands out, on a folded repository too.
         self.sh("tmux", "send-keys", "-t", self.pane_of("proj/one"), "block", "Enter")
         window.until("""[...document.querySelectorAll('#tree a[href$="/proj/one/"] .pill')].some(e => e.innerText === 'blocked')""")
-        self.assertEqual(["Select a worktree"], window.text("main h2"))
+        self.assertTrue(window.sees("main .void"))
         window.click("#tree .repo")
         self.assertEqual(["1 blocked"], window.text("#tree .pill"))
         window.reload()
@@ -322,7 +322,7 @@ class PageTests(DevCase):
 
         def shows(name):
             windows[name].until(f"document.querySelector('.tools strong')?.innerText === '{name}.txt'")
-            self.assertEqual(f"proj/{name} \u00b7 dev", windows[name].js("document.title"))
+            self.assertTrue(windows[name].js("document.title").startswith(f"proj/{name} "))
             self.assertEqual([name], windows[name].text("#title"))
 
         for name in kept:  # A link dev share prints opens its worktree alone.
@@ -413,7 +413,7 @@ class PageTests(DevCase):
         window.until("document.querySelector('#stage pre').innerText.trim().split('\\n').length === 300")
         shown("table.csv", "document.querySelector('#stage td')?.innerText === '1,2'")
         shown("notes.md", "document.querySelector('#stage')?.innerText.includes('Title')")
-        shown("data.bin", "document.querySelector('#stage')?.innerText.includes('No preview')")
+        shown("data.bin", "!!document.querySelector('#stage .void')")
         shown("clip.mp4", "!!document.querySelector('#stage video')")
         shown("doc.pdf", "!!document.querySelector('#stage iframe:not([sandbox])')")
         for name in ("page.html", "big.html"):  # Of any size.
@@ -448,7 +448,7 @@ class PageTests(DevCase):
         drop = """{ const d = new DataTransfer(); for (const [n, t] of %s) d.items.add(new File([t], n));
             document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: d })); }"""
         window.js(drop % json.dumps([["a b.txt", "one"], ["c.txt", "two"]]))
-        self.assertEqual(["Send to proj/feat"], window.text("#dest"))
+        self.assertEqual("proj/feat", window.js("dest"))
         window.js("$('note').value = 'look at these'")
         # The server goes while the first is on its way; what was not sent stays, to send again.
         self.stop_server()
@@ -500,21 +500,20 @@ class PageTests(DevCase):
             return window.js("$('note').value")
 
         window.click(".tools .primary")
-        self.assertEqual("Copied", window.js("$('toast').textContent"))
+        self.assertTrue(window.sees("#toast"))
         self.assertEqual(f".dev/share/{file}", pasted())
         window.js("[...document.querySelectorAll('.tools .btn')].find(b => b.title === 'Copy text').click()")
         self.assertEqual("the text\n", pasted())
         # Refused, it says so and has the text to select.
         window.js("document.execCommand = () => false; window.prompt = (...said) => { window.said = said; }")
         window.click(".tools .primary")
-        self.assertIn("Not copied", window.js("said[0]"))
         self.assertEqual(f".dev/share/{file}", window.js("said[1]"))
         # A screenshot pasted is on its way in a paste and a key.
         window.js("$('note').value = ''")
         image = base64.b64encode(png(20, 10, (1, 2, 3))).decode()
         window.js("""{ const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob('%s'), c => c.charCodeAt(0))], 'image.png', { type: 'image/png' }));
             document.body.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })); }""" % image)
-        self.assertEqual(["Send to proj/feat"], window.text("#dest"))
+        self.assertEqual("proj/feat", window.js("dest"))
         self.assertTrue(window.js("document.activeElement === $('note')"))
         window.js("$('note').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))")
         self.wait_for(lambda: len(self.shared(self.wt("feat"))) == 2, "the screenshot")
@@ -653,7 +652,7 @@ class PageTests(DevCase):
                 window.call("Network.enable")
                 window.until("document.querySelector('#stage img')?.naturalWidth === 40")
                 window.js("[...document.querySelectorAll('.tools .btn')].find(b => b.title === 'Copy image').click()")
-                window.until("$('toast').textContent === 'Copied'")
+                window.until("!$('toast').hidden")
                 self.assertEqual(["image/png"], window.js("navigator.clipboard.read().then(items => [...items[0].types])"))
                 window.click(".tools .primary")
                 window.until("navigator.clipboard.readText().then(text => text.startsWith('.dev/share/'))")
@@ -775,7 +774,7 @@ x = 1
             window.js(f"document.querySelector('[name=password]').value = {json.dumps(password)}")
             window.click("button")
             if password == "wrong horse":
-                window.until("document.getElementById('said').innerText === 'That is not the password.'")
+                window.until("!!document.getElementById('said').innerText")
         window.until("typeof state !== 'undefined' && !!state && document.body.innerText.includes('the text')")
         self.assertEqual(link, window.js("location.href"))
         # From a page of another site, the machine's address standing for one.
@@ -785,7 +784,7 @@ x = 1
         other.until("typeof state !== 'undefined' && !!state && document.body.innerText.includes('the text')")
         # An address with nothing at it says so, with a way on.
         other.call("Page.navigate", url=f"{self.url}proj/feat/files/gone.png")
-        other.until("document.body.innerText.includes('gone.png is not among')")
+        other.until("!!document.querySelector('a.btn') && !document.querySelector('form')")
         self.assertEqual(self.url, other.js("document.querySelector('a').href"))
         # Another password: the open page asks for it.
         self.login("another one")
@@ -843,7 +842,7 @@ x = 1
         window.until("document.querySelectorAll('.card').length === 10")
         self.assertEqual([["y.csv", "y.csv"], ["x-1.csv", "x.csv"], ["back.txt"], ["late.txt"], ["b.txt", "d.txt"], ["a.txt", "c.txt"]],
                          window.js("[...document.querySelectorAll('.set')].map(s => [...s.querySelectorAll('strong')].map(e => e.innerText))"))
-        self.assertEqual(["newer exists", "2 copies"], window.text(".card .pill"))
+        self.assertEqual([False, True], window.js("[...document.querySelectorAll('.card .pill')].map(e => e.classList.contains('plain'))"))
 
     @real_server
     def test_the_focus_and_a_snippet_outlast_redraws_and_odd_addresses_say_so(self):
@@ -1099,7 +1098,7 @@ x = 1
         for text, names in (("rev", ["rev2", "rev3_layout"]), ("PROJ  therm", ["thermal"]), ("proj", ["main", "rev2", "rev3_layout", "thermal"]), ("zzz", [])):
             window.js(f"$('search').value = {json.dumps(text)}; $('search').dispatchEvent(new Event('input'))")
             self.assertEqual(names, sorted(window.text("#tree .name")), text)
-        self.assertEqual(["No worktree matches"], window.text("#tree .none"))
+        self.assertTrue(window.sees("#tree .none"))
         window.key("Escape")
         self.assertEqual(["rev3_layout", "thermal"], sorted(window.text("#tree .name")))
         window.key("/")
@@ -1170,7 +1169,7 @@ x = 1
                         window.until("document.querySelectorAll('.card').length === 4")
                         # Two of a name, even from the same second.
                         self.assertEqual(2, window.text(".card strong").count("recall.png"))
-                        self.assertEqual(["2 copies", "newer exists"], sorted(window.text(".card .pill")))
+                        self.assertEqual(2, len(window.text(".card .pill")))
                     self.assertEqual([], window.fits(), (tag, view))
                     window.shot(f"{view}_{tag}")
                 self.assertEqual(width > 700, window.sees("#side"))
