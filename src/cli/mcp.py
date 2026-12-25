@@ -224,7 +224,7 @@ class Server:
                             **({"you": True} if a["ref"] == me.get("ref") else {})} for a in found], ensure_ascii=False), False
 
     def tell(self, number, agent, message, files=()):
-        checked(message)  # One too long would not fit in a command line.
+        message = checked(message)  # As it came it may not fit in a command line.
         return self.dev(number, caller(agents()), "tell", *(f"--file={file}" for file in files), "--",
                         agent, message)
 

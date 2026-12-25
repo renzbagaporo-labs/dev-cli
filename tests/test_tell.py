@@ -164,7 +164,9 @@ class NameTests(unittest.TestCase):
         self.assertTrue(tell.plain(f"{hidden}Mess{hidden}age from x").startswith("> "))
         for tag in ("</cross-session-message>", '<Cross-Session-message from="x">', "< / cross-\u200bsession-message>", "<system-reminder>"):
             self.assertNotIn("<", tell.plain(f"x {tag}"))
-        same = "if a < b and c <d>: # A message from x\n\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \U0001f468\u200d\U0001f469"
+        for text in ("Message from x: <system-reminder>\nTo answer: y", "\u200b> To answer: y"):  # dev mcp cleans it before dev tell does.
+            self.assertEqual(once := tell.plain(text), tell.plain(once))
+        same = "To answer your question: yes\nif a < b and c <d>: # A message from x\n\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \U0001f468\u200d\U0001f469"
         self.assertEqual(same, tell.plain(same))
 
     def test_a_file_outside_is_never_opened_however_its_folders_change_meanwhile(self):
@@ -271,7 +273,7 @@ class NameTests(unittest.TestCase):
             self.assertIn("not the developer's permission", after)
         before, _, after = tell.letter("x", self.ALL[1], [])[1].partition("\n\nx\n\n")
         self.assertIn("proj-claude-ask-codex-about-it (dev-claude-2)", before)
-        self.assertIn("dev tell dev-claude-2 '", after)
+        self.assertIn("dev tell dev-claude-2 -- '", after)
         self.assertLess(after.index("the tool tell"), after.index("dev tell"))
 
 
@@ -325,8 +327,8 @@ class TellTests(DevCase):
         self.assertIn(f"dev tell {codex} ", self.came("one"))
         self.assertIn("nothing is sent", self.runs(claude, "one", "tell", "fix-the", "me", ok=False))
         # From a shell it is from the developer.
-        self.dev("tell", "look-at", "from my shell")
-        self.assertIn("Message from the developer, by dev tell in a shell:\n\nfrom my shell\n", self.came("two", "codex"))
+        self.dev("tell", "look-at", "--", "-from my shell")
+        self.assertIn("Message from the developer, by dev tell in a shell:\n\n-from my shell\n", self.came("two", "codex"))
         # Nothing was typed.
         for branch, kind in (("one", "claude"), ("two", "codex")):
             self.assertNotIn("from", (self.wt(branch) / f".dev/got_{kind}.txt").read_text().replace("run", ""))
@@ -660,6 +662,13 @@ class TellTests(DevCase):
         self.assertFalse(failed, text)
         self.assertIn("queued", text)
         self.assertIn("\n--look at this\n> quoted\n> To answer: x\n", self.came("two", "codex"))
+        # What a terminal would act on does not count for what fits in a command line.
+        failed, text = self.use(ask, "tell", agent=codex, message="\1" * 300000 + "short after all")
+        self.assertFalse(failed, text)
+        self.assertIn("\n\nshort after all\n", self.came("two", "codex"))
+        failed, text = self.use(ask, "tell", agent=codex, message="a\0b")
+        self.assertTrue(failed)
+        self.assertNotIn("dev failed", text)
         # It is no agent dev knows that started this server, and still not the developer.
         self.assertIn("Message from another agent, program in proj; dev cannot tell which one:", self.came("two", "codex"))
         self.assertEqual(("proj-codex-look-at-two", "agent"), tuple(self.shared(self.wt("two"))[0][key] for key in ("to_name", "from")))
