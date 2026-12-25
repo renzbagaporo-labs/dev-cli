@@ -129,6 +129,44 @@ def opened(pid, pattern):
     return found
 
 
+def codex_loaded(pid):
+    """(Codex's folder, the ids of the sessions the process has loaded, those of the sessions other processes have), by the
+    locks held on them; those of a Codex on the server several share are the server's."""
+    folder = next(iter(opened(pid, r"^(.*)/thread-writer-locks/[^/]*$")), None)  # Newer ones show it, older ones do not.
+    folder = Path(folder or os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    held = {}
+    with contextlib.suppress(OSError):  # There is none on macOS.
+        for line in Path("/proc/locks").read_text().splitlines():
+            words = line.split()  # 4: FLOCK ADVISORY WRITE <pid> <device>:<inode> 0 EOF
+            if words[1:2] == ["FLOCK"]:
+                held[int(words[5].rpartition(":")[2])] = words[4] == str(pid)
+    ours, others = set(), set()
+    for file in (folder / "thread-writer-locks").glob("*.lock") if held else ():
+        with contextlib.suppress(OSError):
+            if (own := held.get(file.stat().st_ino)) is not None:
+                (ours if own else others).add(file.stem)
+    return folder, ours, others
+
+
+def codex_log(folder, session):
+    """The log of a session in Codex's folder, None before its first prompt."""
+    return next(folder.glob(f"sessions/*/*/*/rollout-*-{session}.jsonl"), None)
+
+
+def codex_meta(log):
+    """What the first line of a Codex session's log says of it: thread_source, user, subagent or tui_side_chat, and
+    forked_from_id among it."""
+    with contextlib.suppress(OSError, ValueError, AttributeError, RecursionError), log.open() as file:
+        meta = json.loads(file.readline()).get("payload")
+        return meta if isinstance(meta, dict) else {}
+    return {}
+
+
+def called(names, shown):
+    """Whether shown, what codex_on_screen found, is one of names, or the beginning of one where it was cut short."""
+    return shown in names or shown.endswith("\N{HORIZONTAL ELLIPSIS}") and any(name.startswith(shown[:-1]) for name in names)
+
+
 def claude_record(pid):
     """(the file in which the Claude Code that is the process pid keeps up to date what its session is, what reads it)."""
     def parse(path):
@@ -148,7 +186,7 @@ class Titles:
     AGY = Path.home() / ".gemini/antigravity-cli"
 
     def __init__(self):
-        self.files, self.logs = {}, {}
+        self.files, self.logs, self.metas = {}, {}, {}
 
     def read(self, path, parse, default):
         try:
@@ -190,10 +228,54 @@ class Titles:
             return ""
         return found.get("custom-title") or found.get("ai-title") or ""
 
-    def codex_names(self):
-        """codex_titles, as they are now."""
-        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-        return self.read(home / "session_index.jsonl", codex_titles, {})
+    def codex_names(self, folder=None):
+        """codex_titles, as they are now, of Codex's folder."""
+        folder = folder or Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        return self.read(folder / "session_index.jsonl", codex_titles, {})
+
+    def codex_metas(self, folder, ids):
+        """{session id: codex_meta of its log, {} without one}, each log read once."""
+        for one in ids - self.metas.keys():
+            if (log := codex_log(folder, one)) and (meta := codex_meta(log)):  # Which stays as it is.
+                self.metas[one] = meta
+        return {one: self.metas.get(one, {}) for one in ids}
+
+    def of_codex(self, pid, title, session, folders):
+        """(session id, its name, why the id is not certain) of the Codex that is the process pid in the open session, by
+        the sessions the process has loaded and its terminal title. folders has the folder of each open session.
+
+        The id is that of the loaded session whose name the title has, and "" with a why: "none" is loaded, the title has
+        no "title" of a session, or that of one "elsewhere", as Codex shows a session that is open in another Codex without
+        loading it, of a "folder", of "two" that are loaded, of a "side" chat, or of a "namesake" that another process has
+        loaded, which may be the one shown."""
+        home, ours, others = codex_loaded(pid) if pid else (None, set(), set())
+        # A subagent's session is never on the screen.
+        ours = {one: meta for one, meta in self.codex_metas(home, ours).items() if meta.get("thread_source") != "subagent"}
+        names = self.codex_names(home)
+        shown = codex_on_screen(title or "", {name for given in names.values() for name in given},
+                                (Path(folders.get(session, "")).name, session.partition("/")[0]))
+        if not ours:
+            return "", shown, "none"
+        if not shown:
+            only = names.get(next(iter(ours)), []) if len(ours) == 1 else []
+            return "", only[-1] if only else "", "title"
+        fits = [one for one in ours if called(names.get(one, [])[-1:], shown)]
+        if len(ours) == 1:  # Its title may still have the name before.
+            fits = [one for one in ours if called(names.get(one, []), shown)]
+        if not fits:
+            return "", shown, "elsewhere"
+        others = self.codex_metas(home, others)
+        beside = {Path(folder).name for name, folder in folders.items() if name != session}
+        if called(beside | {Path(str(meta.get("cwd", ""))).name for meta in others.values()} - {""}, shown):
+            return "", "", "folder"
+        if len(fits) > 1:
+            return "", shown, "two"
+        if ours[fits[0]].get("thread_source") == "tui_side_chat":
+            return "", shown, "side"
+        if any(called(names.get(one, []), shown) and meta.get("thread_source") not in ("subagent", "tui_side_chat")
+               for one, meta in others.items()):
+            return "", shown, "namesake"
+        return fits[0], names[fits[0]][-1], ""
 
     def of_process(self, kind, pid, folder):
         """(session id, its name) of the agent that is the process pid, by what the agent itself records of it; both ""
@@ -202,9 +284,7 @@ class Titles:
             # One it made itself stays there after /clear, when it is the last session's.
             name = clean(own.get("name") or "") if own.get("nameSource") == "user" else ""
             return own["sessionId"], name or self.of_session(kind, own["sessionId"], own.get("cwd") or folder)
-        if kind == "codex":  # Its own process has a lock per session it has loaded, unless codex share a server.
-            session = opened(pid, r"/(?:rollout-.*?-|thread-writer-locks/)([0-9a-f]{8}(?:-[0-9a-f]+){4})\.(?:jsonl|lock)$")
-        elif kind == "agy":
+        if kind == "agy":
             session = opened(pid, rf"^{re.escape(str(self.AGY))}/conversations/([\w-]+)\.db$") \
                 & self.read(self.AGY / "conversation_summaries.db", agy_titles, {}).keys()
         else:
@@ -353,10 +433,11 @@ def live_agents(titles, places):
             kind, title, own, firsts[ref] = labels.get("dev.kind") or "agent", terminal.get("title"), labels.get("dev.id", ""), \
                 labels.get("dev.first") or ref
             pid = next((p for k, p in agents_in(str(terminal.get("pid"))) if k == kind), "")
-        session, recorded = titles.of_process(kind, pid, folder) if pid else ("", "")
-        if kind == "codex" and not recorded:
-            title, recorded = "", codex_on_screen(title or "", {name for names in titles.codex_names().values() for name in names},
-                                                  (Path(folder).name, name.partition("/")[0]))
+        if kind == "codex":
+            session, recorded, _ = titles.of_codex(pid, title, name, {at: path for at, (path, _) in places.items()})
+            title = ""
+        else:
+            session, recorded = titles.of_process(kind, pid, folder) if pid else ("", "")
         found.setdefault(name, []).append({
             "kind": kind, "title": recorded or task_in(title or "", words), "session": session, "pane": pane_at,
             "state": state if state in ("idle", "working", "blocked") else "", "name": ref, "ref": ref, "id": own,

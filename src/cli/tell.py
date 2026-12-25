@@ -14,7 +14,7 @@ from pathlib import Path
 from cli.share import agent as sender
 from cli.share import session_id, within
 from common.agents import AGENTS, HC_SOCKET, LASTING, HcBarred, HcDown, hc_agents, recorded
-from common.names import Titles, claude_session, live_agents, opened, places, program_at
+from common.names import Titles, claude_session, codex_loaded, codex_log, live_agents, places, program_at
 from common.runtime import Fail, unmarked
 from common.sessions import dev_sessions
 from common.sharing import open_file, share_file
@@ -211,23 +211,50 @@ def to_claude(agent, who):
     return send
 
 
+def commandline(pid):
+    """The words of the process's command line, [""] where the system does not tell."""
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_text(errors="replace").split("\0")
+    except OSError:
+        return [""]
+
+
 def to_codex(agent, who):
-    """What queues a text from a name in the session of the Codex agent, with codex queue. Which one that is, its process
-    tells by the files of the sessions it has loaded, when there is one."""
+    """What queues a text from a name in the session of the Codex agent, with codex queue. Which one that is, Titles.of_codex
+    tells, or why it is not certain."""
+    titles = Titles()
+    words = commandline(agent["pid"])
+    unsure = {
+        "none": "has no session of its own open, so nothing is sent: " + (
+            "dev can tell that only on Linux" if not Path("/proc/locks").exists() else
+            "it may be starting, or show one that is open in another Codex. Close it there, then press R in this one"
+            if "--no-daemon" in words else
+            "it runs on a server that several Codex share, and nothing tells which session it shows. Start it again through dev, "
+            "which gives it one of its own"),
+        "title": "has no session's name in its terminal title, by which dev tells which one it shows; nothing is sent. A session "
+                 "gets its name some seconds after its first prompt, before which it takes no message; the setting "
+                 "terminal_title can leave it out for good",
+        "elsewhere": "shows a session that it has not loaded, as it is open in another Codex; nothing is sent. Close it there, then "
+                     "press R in this one",
+        "folder": "shows a session with the name of another worktree's folder, so its terminal title does not tell which of the two "
+                  "it means; nothing is sent. Give the session another name with /rename",
+        "two": "has two sessions of one name loaded, and nothing tells which it shows; nothing is sent. Give the one it shows a name "
+               "of its own with /rename. One left with /new, /clear or /resume is closed when it has been idle for a minute",
+        "side": "shows a side chat (/side), and a message is for the session it belongs to; nothing is sent. Go back to that "
+                "one, then try again",
+        "namesake": "shows a session with a name that one open in another Codex has or had, and nothing tells which of them it is; "
+                    "nothing is sent. Give this one a name of its own with /rename"}
+
     def session():
-        """(its id, its log)"""
-        loaded = opened(agent["pid"], r"/thread-writer-locks/([0-9a-f]{8}(?:-[0-9a-f]+){4})\.lock$")
-        logs = opened(agent["pid"], r"^(.*/sessions/.*/rollout-.*\.jsonl)$")
-        ids = loaded | {log[-42:-6] for log in logs}
-        if not ids:
-            raise Fail(f"nothing tells which session {who} shows; nothing is sent. dev can tell on Linux, for a Codex it started, "
-                       "without the server all Codex share")
-        if len(ids) > 1:
-            raise Fail(f"{who} has several sessions loaded, and nothing tells which one it shows; nothing is sent. After /new "
-                       "or /resume Codex closes the one before within a minute, so try again then; after /fork it keeps both")
-        if not logs:
-            raise Fail(f"{who} has had no prompt in its session yet, and Codex takes no message before the first; nothing is sent")
-        return ids.pop(), Path(logs.pop())
+        """(its id, its log, Codex's folder)"""
+        title = next((t.get("title") for t in hc_agents() if t["name"] == agent["ref"]), "")
+        own, _, why = titles.of_codex(agent["pid"], title, agent["worktree"], {name: path for _, name, path in dev_sessions()})
+        if why:
+            raise Fail(f"{who} {unsure[why]}")
+        home = codex_loaded(agent["pid"])[0]
+        if not (log := codex_log(home, own)):
+            raise Fail(f"the session {who} shows has no log; nothing is sent")
+        return own, log, home
 
     def interrupted(log):
         """Whether the last turn in the log was, after which Codex leaves what is queued until another one ends."""
@@ -239,14 +266,12 @@ def to_codex(agent, who):
     session()
 
     def send(name, text):
-        own, log = session()
-        home = str(log).rpartition("/sessions/")[0]
+        own, log, home = session()
         try:
-            words = Path(f"/proc/{agent['pid']}/cmdline").read_text(errors="replace").split("\0")
-            # The program that runs, also when an update has put another in its place.
+            exe = f"/proc/{agent['pid']}/exe"  # The program that runs, also when an update has put another in its place.
             done = subprocess.run([*words[:program_at(words) + 1], "queue", f"--thread={own}", f"--message=Message from {name}:\n\n{text}"],
-                                  executable=f"/proc/{agent['pid']}/exe", env={**unmarked(), "CODEX_HOME": home}, cwd=home, text=True,
-                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                                  executable=exe if os.path.exists(exe) else None, env={**unmarked(), "CODEX_HOME": str(home)},
+                                  cwd=home, text=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
         except OSError as error:
             raise Fail(f"{who} did not get it: {error.strerror}")
         except subprocess.TimeoutExpired:

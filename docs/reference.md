@@ -187,7 +187,7 @@ dev ls -la
 - The title is the one you gave the session (`/rename`), else the one the agent made. When two agents would be shown by the same name, each gets its number from `dev-<kind>-<n>` added, as in `…-move-the-gauge-connector-7`. The page shows that number behind the title when agents of one kind in a worktree have the same.
 - `dev` does not name anything inside the agent, and reads the title where the agent keeps it:
   - Claude Code: the name you gave, by `sessions/<pid>.json` in its configuration folder, else the title in its session's transcript, else its terminal title. Claude Code keeps a name you gave for the session `/clear` starts, so the agent keeps it too.
-  - Codex: the field of its terminal title that is a name `session_index.jsonl` has, whatever else a `terminal_title` setting puts there and in which order. One field with the project's name is left out, so a session may be named like its repository. With two names there, the agent keeps its first name. When its process has one session loaded, the name recorded for that session goes first, whatever its terminal title says.
+  - Codex: the field of its terminal title that is a name `session_index.jsonl` has, whatever else a `terminal_title` setting puts there and in which order. One field with the project's name is left out, so a session may be named like its repository. With two names there, the agent keeps its first name. When the title has no such name and the process has one session loaded, it is that session's.
   - Antigravity: `conversation_summaries.db`, for the conversation whose file its process has open, as it does from the first prompt on. macOS does not tell which files those are, so there it is the terminal title.
   - Others: the terminal title.
 - `dev` starts Codex with `--no-daemon`, where Codex has it. By default all your Codex share one background server, which has their sessions and runs their commands and MCP servers with the environment of the Codex that started it. With `--no-daemon` each Codex does that itself, so `dev` can tell which session, command and file is whose; a session then is not among those of the shared server, as for its remote control. Pass `--no-daemon` or `--remote` yourself and `dev` adds nothing.
@@ -223,11 +223,19 @@ How a message goes in, and what `dev tell` can say of it:
 | Antigravity and others | None | Refused |
 
 - After you interrupt a turn, Codex leaves what is queued until its next turn ends. `dev tell` says so when the last turn was interrupted.
-- A message queued when you quit Codex waits in its session until you resume that and a turn ends there.
 - `dev` never types into an agent's terminal. A draft in its input stays as it is, and a menu or a question it asks is not answered.
 - When something is not as expected, nothing is sent and `dev tell` says why.
-- Codex takes no message before the first prompt of its session. Nor does `dev` send one while its process has several sessions loaded, as nothing tells which one is on the screen: for up to a minute after `/new` or `/resume`, longer while the session before still works, and for good after `/fork`, until you start Codex again.
-- `dev` finds a Codex session by the files its process has open, which only Linux tells. A Codex on the background server they share has none, so it gets no messages; `dev` starts Codex [without that server](#agent-names).
+- Codex takes no message before the first prompt of its session.
+- `dev` sends one only to the session the Codex shows: the one its process has loaded whose name the terminal title has. The agent's name follows the same rule. Else `dev tell` refuses and says why:
+  - The title has no session name. A session gets one some seconds after its first prompt, also after `/new` and `/clear`. A setting `terminal_title` without the thread's title keeps it out for good.
+  - Two sessions the process has loaded have that name, as after `/fork`, or after `/new` when Codex gives the same title again. Give the one on the screen a name of its own with `/rename`. One you left with `/new`, `/clear`, or `/resume` is closed when it has been idle for about a minute.
+  - Another Codex has a session open that has or had that name. `/rename` helps here too. `dev` cannot tell when that Codex has quit while its session is still shown read-only here, over one of the same name: the message then goes to the one behind it.
+  - The name is that of another open worktree's folder, which the title has as well. Give the session another name.
+  - A side chat (`/side`) is on the screen. Go back to its session.
+  - The session is open in another Codex, so it is shown read-only and not loaded. Close it in the other Codex, then press R. That can take up to about a minute, also when it was open in the server all Codex share, as just after an update of `dev`.
+- The sessions of a Codex's subagents do not count.
+- A message queued when you quit Codex waits in its session until you resume that and a turn ends there.
+- `dev` finds the sessions a Codex has loaded by the locks its process holds on them, which only Linux tells. A Codex on the background server they share holds none, so it gets no messages; `dev` starts Codex [without that server](#agent-names).
 - `held` means that Claude Code asks you whether to let the message in, as it does when it runs without permission prompts. Whether it asks, accepts or refuses is its setting `crossSessionInbound`, which `dev` leaves to you. A refused message leaves no trace, so `dev tell` then says it saw no sign of it.
 - Claude Code tells its model that any such message comes from another session and was not typed by you, also when you send it with `dev tell`. The message itself names you.
 - A message begins with its sender (`Message from <name>:` in Codex) and ends with how to answer. Lines and tags in the text that look like those get a `>` or lose their `<`. When `dev` cannot tell which agent sends it, the message gives its kind and worktree, and `dev` refuses to send it to an agent that could be the sender itself.

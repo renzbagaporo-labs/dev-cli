@@ -24,7 +24,7 @@ from common.runtime import Fail  # noqa: E402
 # transcript that has what became of each message, by .dev/mode: hold or refuse, else it is let in. Codex: codex queue,
 # and a lock and, from the first prompt on, a log open for each session its process has loaded.
 TALKS = r"""#!/usr/bin/env python3
-import glob, json, os, socket, sys, threading
+import fcntl, glob, json, os, socket, sys, threading
 kind, home = os.path.basename(sys.argv[0]), os.path.expanduser("~")
 def came(where, text):
     with open(where + "/.dev/came_" + kind + ".txt", "a") as f:
@@ -40,19 +40,26 @@ def listen(sock, log):
                                    else {"type": "queue-operation", "operation": "enqueue", "content": text}) + "\n")
         if not mode:
             came(".", text)
-def session(number, prompted):
+def session(number, prompted, source="user", name="", fork="", locked=True):
     # What stays open for one session.
-    own, log = f"{os.getpid():08x}-0000-4000-8000-{number:012}", f"{home}/.codex/sessions/2026/rollout-2026-12-26T00-00-00-"
+    own, day = f"{os.getpid():08x}-0000-4000-8000-{number:012}", f"{home}/.codex/sessions/2026/12/26"
     os.makedirs(home + "/.codex/thread-writer-locks", exist_ok=True)
-    os.makedirs(os.path.dirname(log), exist_ok=True)
-    yield open(f"{home}/.codex/thread-writer-locks/{own}.lock", "w")
+    os.makedirs(day, exist_ok=True)
+    if locked:
+        lock = open(f"{home}/.codex/thread-writer-locks/{own}.lock", "w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield lock
     if prompted:
-        yield open(log + own + ".jsonl", "w")
-        print(os.getcwd(), file=open(log + own + ".jsonl", "w"))
+        with open(f"{day}/rollout-2026-12-26T00-00-00-{own}.jsonl", "w") as f:
+            f.write(json.dumps({"type": "session_meta", "payload": {
+                "cwd": os.getcwd(), "thread_source": source, "forked_from_id": own[:-1] + fork}}) + "\n")
+        with open(home + "/.codex/session_index.jsonl", "a") as f:
+            f.write(json.dumps({"id": own, "thread_name": name or f"Look at {os.path.basename(os.getcwd())}"}) + "\n")
 if kind == "codex" and sys.argv[1:2] == ["queue"]:
     own, text = sys.argv[2].partition("=")[2], sys.argv[3].partition("=")[2]
-    [log] = glob.glob(os.environ["CODEX_HOME"] + "/sessions/*/rollout-*" + own + ".jsonl")
-    came(open(log).readline().strip(), text)
+    [log] = glob.glob(os.environ["CODEX_HOME"] + "/sessions/*/*/*/rollout-*" + own + ".jsonl")
+    came(json.loads(open(log).readline())["payload"]["cwd"], text)
+    print(own[-1], file=open(json.loads(open(log).readline())["payload"]["cwd"] + "/.dev/sessions.txt", "a"))
     sys.exit()
 if kind == "claude" and "--version" not in sys.argv and not os.path.exists(".dev/none"):
     sock, at, log = socket.socket(socket.AF_UNIX), f"{home}/{os.getpid()}.sock", f"{home}/.claude/projects/x/{os.getpid():08}.jsonl"
@@ -63,11 +70,14 @@ if kind == "claude" and "--version" not in sys.argv and not os.path.exists(".dev
     with open(f"{home}/.claude/sessions/{os.getpid()}.json", "w") as f:
         json.dump({"pid": os.getpid(), "sessionId": f"{os.getpid():08}", "messagingSocketPath": at, "peerProtocol": 1}, f)
     threading.Thread(target=listen, args=(sock, log), daemon=True).start()
-loaded = [*session(1, True)] if kind == "codex" and "--help" not in sys.argv and not os.path.exists(".dev/none") else []
-if os.path.exists(".dev/fork"):
-    loaded += session(2, True)
-if os.path.exists(".dev/first"):
-    loaded = [*session(3, False)]
+mark = lambda name: os.path.exists(".dev/" + name)
+if kind == "codex" and "--help" not in sys.argv:
+    loaded = [] if mark("none") else [*session(1, not mark("first"))]
+    for name, more in (("spawned", {"source": "subagent"}), ("side", {"source": "tui_side_chat", "fork": "1", "name": "A side matter"}),
+                       ("fork", {"fork": "1"}), ("new", {"name": "Another job"}), ("closed", {"locked": False}), ("other", {"name": "Look at one"})):
+        loaded += session(3 if name == "side" else 2, True, **more) if mark(name) else []
+    if not mark("first") and not mark("none"):
+        print(f"\033]2;Look at {os.path.basename(os.getcwd())} | {os.path.basename(os.getcwd())}\007", end="", flush=True)
 """ + FAKE_AGENT.partition("\n")[2]
 
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
@@ -190,6 +200,8 @@ class TellTests(DevCase):
         pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full(f'proj/{branch}')}:",
                        "-c", str(self.wt(branch))).stdout.strip()
         name = self.start_agent(pane, kind=kind)
+        if kind == "codex" and not {"none", "first"} & {*marks}:
+            self.wait_for(lambda: "Look at" in str(next(t for t in self.hc_live() if t["name"] == name).get("title")), "its title")
         if title:
             self.type(name, f"title {title}")
             self.wait_for(lambda: next(t for t in self.hc_live() if t["name"] == name).get("title") == title, "the title")
@@ -212,25 +224,25 @@ class TellTests(DevCase):
 
     def test_an_agents_message_arrives_with_a_name_to_answer_to(self):
         claude, codex = self.started("one", title="Fix the login"), self.started("two", "codex")
-        self.assertIn(f"queued for proj-codex-two-1 ({codex})", self.runs(claude, "one", "tell", "proj-codex-two-1", "is it tight?"))
+        self.assertIn(f"queued for proj-codex-look-at-two ({codex})", self.runs(claude, "one", "tell", "proj-codex-two-1", "is it tight?"))
         said = self.came("two", "codex")
         self.assertTrue(said.startswith("Message from proj-claude-fix-the-login:\n\nis it tight?\n"), said)
         for part in (f"dev tell {claude} ", "proj/one", "another agent"):
             self.assertIn(part, said)
         self.assertIn("delivered to proj-claude-fix-the-login", self.runs(codex, "two", "tell", claude, "it is"))
-        self.assertTrue(self.came("one").startswith('<cross-session-message from-name="proj-codex-two-1">\nit is\n'), self.came("one"))
+        self.assertTrue(self.came("one").startswith('<cross-session-message from-name="proj-codex-look-at-two">\nit is\n'), self.came("one"))
         self.assertIn(f"dev tell {codex} ", self.came("one"))
         self.assertIn("nothing is sent", self.runs(claude, "one", "tell", "fix-the", "me", ok=False))
         # From a shell it is from the developer.
-        self.dev("tell", "two-1", "from my shell")
+        self.dev("tell", "look-at", "from my shell")
         self.assertIn("Message from the developer, by dev tell in a shell:\n\nfrom my shell\n", self.came("two", "codex"))
         # Nothing was typed.
         for branch, kind in (("one", "claude"), ("two", "codex")):
             self.assertNotIn("from", (self.wt(branch) / f".dev/got_{kind}.txt").read_text().replace("run", ""))
-        self.assertEqual(sorted(["proj-claude-fix-the-login", claude, "proj-codex-two-1", codex]), self.dev("__complete", "tell", "").split())
+        self.assertEqual(sorted(["proj-claude-fix-the-login", claude, "proj-codex-look-at-two", codex]), self.dev("__complete", "tell", "").split())
         self.assertEqual([], self.dev("__complete", "tell", claude, "").split())
         self.dev("close", "-f", "two")
-        self.assertIn("has ended", self.dev("tell", "proj-codex-two-1", "hello", ok=False))
+        self.assertIn("has ended", self.dev("tell", "proj-codex-look-at-two", "hello", ok=False))
 
     def test_what_is_said_of_a_message_is_what_became_of_it(self):
         self.started("one")
@@ -251,7 +263,7 @@ class TellTests(DevCase):
 
     def test_a_codex_that_was_interrupted_is_said_to_wait_for_its_next_turn(self):
         self.started("one", "codex")
-        [log] = (self.home / ".codex/sessions/2026").iterdir()
+        [log] = (self.home / ".codex/sessions/2026/12/26").iterdir()
         for turn, said in (("turn_aborted", "after its next one"), ("task_complete", "ten seconds")):
             with log.open("a") as file:
                 file.write('{"type":"event_msg","payload":{"type":"%s"}}\n' % turn)
@@ -260,8 +272,8 @@ class TellTests(DevCase):
     def test_nothing_is_sent_to_an_agent_that_cannot_take_it_or_whose_session_is_not_certain(self):
         (self.root / "a.txt").write_text("a")
         for branch, kind, marks, why in (("agy", "agy", (), "Antigravity"), ("early", "claude", ("none",), "no session yet"),
-                                         ("forked", "codex", ("fork",), "several sessions"), ("first", "codex", ("first",), "no prompt"),
-                                         ("shared", "codex", ("none",), "nothing tells which session")):
+                                         ("forked", "codex", ("fork",), "two sessions of one name"), ("first", "codex", ("first",), "after its first prompt"),
+                                         ("elsewhere", "codex", ("none",), "open in another Codex")):
             name = self.started(branch, kind, marks=marks)
             said = self.dev("tell", name, "hello", "--file", str(self.root / "a.txt"), ok=False)
             self.assertIn(why, said)
@@ -274,6 +286,67 @@ class TellTests(DevCase):
         self.assertIn("in a way dev knows", self.dev("tell", name, "hello", ok=False))
         for text, why in (("x" * 30000, "file"), (" \n", "empty")):
             self.assertIn(why, self.dev("tell", name, text, ok=False))
+
+    def test_a_codex_that_shows_what_another_has_open_gets_nothing_in_the_session_behind_it(self):
+        other, name = self.started("other", "codex"), self.started("one", "codex")
+        self.write(".codex/session_index.jsonl", *map(json.loads, (self.home / ".codex/session_index.jsonl").read_text().splitlines()),
+                   {"id": "c", "thread_name": "Look at the wiring of the whole board"})
+        ours = ("Look at one | one", "\u280b Look at one | one", "[ ! ] Action Required | Look at one | one", "gpt | Look at one")
+        for title, why in (*((title, "") for title in ours), ("Look at other | other", "has not loaded"), ("Look at the wiring of... | x", "has not loaded"),
+                           ("one", "terminal title"), ("gpt-6", "terminal title"), ("Look at one | Look at other", "terminal title")):
+            self.type(name, f"title {title}")
+            self.wait_for(lambda: next(t for t in self.hc_live() if t["name"] == name)["title"] == title, "the title")
+            self.assertIn(why or "queued", self.dev("tell", name, "hello", ok=not why), title)
+            if why == "has not loaded":  # Nor is it shown by the name of the one behind.
+                self.assertNotIn("look-at-one", self.dev("ls", "-l"))
+        self.assertEqual(len(ours), self.came("one", "codex").count("hello"))
+        self.assertEqual("", self.came("other", "codex"))
+        self.assertIn("queued", self.dev("tell", other, "hello"))
+
+    def titled(self, name, title):
+        self.type(name, f"title {title}")
+        self.wait_for(lambda: next(t for t in self.hc_live() if t["name"] == name)["title"] == title, "the title")
+
+    def test_a_codex_with_several_sessions_gets_a_message_in_the_one_its_title_names(self):
+        name = self.started("one", "codex", marks=("new", "side"))
+        for title, why, shown in (("Look at one | one", "", "look-at-one"), ("Another job | one", "", "another-job"), ("Look at one | one", "", "look-at-one"),
+                                  ("A side matter | one", "side chat", "a-side-matter"), ("one", "after its first prompt", "one-1")):
+            self.titled(name, title)
+            self.assertIn(why or "queued", self.dev("tell", name, "hello", ok=not why), title)
+            self.assertIn(f"proj-codex-{shown} ", self.dev("ls", "-l"))
+        self.assertEqual("1\n2\n1\n", (self.wt("one") / ".dev/sessions.txt").read_text())
+
+    def test_a_name_that_another_session_has_counts_only_while_that_is_open(self):
+        name = self.started("one", "codex", marks=("closed",))
+        self.assertIn("queued", self.dev("tell", name, "hello"))
+        other = self.started("two", "codex", marks=("other",))
+        self.assertIn("open in another Codex has or had", self.dev("tell", name, "hello", ok=False))
+        self.sh("herdr-core", "kill", other, env=self.hc_env(), check=False)
+        self.wait_for(lambda: len(self.hc_live()) == 1, "it to end")
+        self.assertIn("queued", self.dev("tell", name, "hello"))
+
+    def test_a_session_named_like_another_worktrees_folder_is_not_taken_for_the_one_on_the_screen(self):
+        self.dev("two")
+        name = self.started("one", "codex")
+        own = f"{next(t for t in self.hc_live() if t['name'] == name)['pid']:08x}-0000-4000-8000-{1:012}"
+        for given, why in (("two", "folder"), ("proj", ""), ("three", "")):
+            self.write(".codex/session_index.jsonl", {"id": own, "thread_name": given}, {"id": "x", "thread_name": "one"})
+            for title in (f"{given} | one", f"one | {given}"):  # The second may be of a session one in the folder two.
+                self.titled(name, title)
+                self.assertIn(why or "queued", self.dev("tell", name, "hello", ok=not why), title)
+        self.assertNotIn("proj-codex-two", self.dev("ls", "-l"))
+
+    def test_a_codex_with_subagents_takes_messages_and_keeps_its_name(self):
+        self.started("one", "codex", marks=("spawned",))
+        self.assertIn("queued for proj-codex-look-at-one ", self.dev("tell", "codex", "hello"))
+
+    def test_a_codex_on_the_server_several_share_is_told_apart_from_one_that_shows_anothers_session(self):
+        self.dev("one")
+        pane = self.pane_of("proj/one")
+        (self.wt("one") / ".dev/none").write_text("")
+        self.sh("tmux", "send-keys", "-t", pane, f"export PATH={self.root / 'bin'}:$PATH; {sys.executable} {DEV} __agent codex --remote=x", "Enter")
+        self.wait_for(lambda: self.hc_live(), "the agent")
+        self.wait_for(lambda: "server that several Codex share" in self.dev("tell", "codex", "hello", ok=False), "the reason")
 
     def test_only_a_regular_file_is_sent_and_a_copy_that_is_stopped_leaves_nothing(self):
         name = self.started("one")
@@ -308,7 +381,7 @@ class TellTests(DevCase):
         self.runs(claude, "one", "tell", codex, "see these", "--file", "a.txt", "--file", "b c.md")
         ids = {t["name"]: t["labels"]["dev.id"] for t in self.hc_live()}
         entries = self.shared(self.wt("two"))
-        self.assertEqual([("claude", ids[claude], "proj-claude-fix-the-login", ids[codex], "proj-codex-two-1", "see these")] * 2,
+        self.assertEqual([("claude", ids[claude], "proj-claude-fix-the-login", ids[codex], "proj-codex-look-at-two", "see these")] * 2,
                          [tuple(e[key] for key in ("from", "agent", "by", "to", "to_name", "note")) for e in entries])
         for entry, text in zip(entries, ("a.txt", "b c.md")):
             path = self.wt("two") / ".dev/share" / entry["file"]
@@ -432,7 +505,7 @@ class TellTests(DevCase):
         self.assertFalse(failed)
         self.assertEqual([{"name": "proj-claude-fix-the-login", "id_name": claude, "worktree": "proj/one",
                            "kind": "claude", "title": "Fix the login", "state": "idle"},
-                          {"name": "proj-codex-two-1", "id_name": codex, "worktree": "proj/two", "kind": "codex", "title": "",
+                          {"name": "proj-codex-look-at-two", "id_name": codex, "worktree": "proj/two", "kind": "codex", "title": "Look at two",
                            "state": "idle"}], sorted(json.loads(text), key=lambda agent: agent["worktree"]))
         (self.main / "-n.txt").write_text("notes")
         failed, text = self.use(ask, "tell", agent="codex", message="--look at this", files=["-n.txt"])
@@ -441,7 +514,7 @@ class TellTests(DevCase):
         self.assertIn("\n--look at this\n", self.came("two", "codex"))
         # It is no agent dev knows that started this server, and still not the developer.
         self.assertIn("Message from a program in proj:", self.came("two", "codex"))
-        self.assertEqual(("proj-codex-two-1", "agent"), tuple(self.shared(self.wt("two"))[0][key] for key in ("to_name", "from")))
+        self.assertEqual(("proj-codex-look-at-two", "agent"), tuple(self.shared(self.wt("two"))[0][key] for key in ("to_name", "from")))
         self.assertFalse(self.use(ask, "share", file="first.txt", note=None)[0])
         self.assertEqual("", self.shared(self.main)[-1]["note"])
         failed, text = self.use(ask, "tell", agent="nobody", message="x")
@@ -491,7 +564,7 @@ class TellTests(DevCase):
         self.assertIn(codex, self.came("one"))
         self.wait_for(lambda: (self.wt("two") / ".dev/share/log.jsonl").exists(), "the file")
         entry, [terminal] = self.shared(self.wt("two"))[0], [t for t in self.hc_live() if t["name"] == codex]
-        self.assertEqual(("codex", terminal["labels"]["dev.id"], "proj-codex-two-1"), tuple(entry[key] for key in ("from", "agent", "by")))
+        self.assertEqual(("codex", terminal["labels"]["dev.id"], "proj-codex-look-at-two"), tuple(entry[key] for key in ("from", "agent", "by")))
         self.assertTrue(entry["session"].endswith("-000000000001"), entry)
         self.wait_for(lambda: len((self.root / "answers").read_text().splitlines()) == 3, "the answers")
         answers = {a["id"]: a["result"] for a in map(json.loads, (self.root / "answers").read_text().splitlines())}

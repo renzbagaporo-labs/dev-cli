@@ -44,7 +44,7 @@ GITCONFIG = """\
 # environment it was given and each line typed into it, and answers. "title x" gives it that terminal title, "run x"
 # has it run a command, "work" keeps it working until "rest", and a line with block in it leaves it blocked.
 FAKE_AGENT = r"""#!/usr/bin/env python3
-import os, subprocess, sys
+import fcntl, os, subprocess, sys
 if "--help" in sys.argv:
     print("--no-daemon")
     sys.exit(0)
@@ -65,6 +65,8 @@ for line in sys.stdin:
     word, _, rest = line.strip().partition(" ")
     if word == "open":
         got.held = [*getattr(got, "held", []), open(rest)]
+        if rest.endswith(".lock"):
+            fcntl.flock(got.held[-1], fcntl.LOCK_EX)
     if word == "title":
         print(f"\033]2;{rest}\007", end="", flush=True)
     if word == "run":
