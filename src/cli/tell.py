@@ -15,7 +15,7 @@ from cli.share import agent as sender
 from cli.share import for_agent, here, session_id, within
 from common.agents import AGENTS, HC_SOCKET, LASTING, HcBarred, HcDown, hc_agents, recorded
 from common.names import Titles, claude_session, codex_loaded, codex_log, live_agents, places, program_at
-from common.runtime import Fail, unmarked
+from common.runtime import Fail, objects_in, unmarked
 from common.sessions import dev_sessions
 from common.sharing import open_file, share_file
 
@@ -25,16 +25,22 @@ SEEN = 6  # Seconds Claude Code has to take a message in.
 KINDS = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
 
 
-def agents():
-    """The running agents dev started, as live_agents has them, with their session (worktree)."""
+def terminals():
+    """hc_agents, none while herdr-core does not run."""
     try:
-        hc_agents()
+        return hc_agents()
     except HcBarred:
         raise Fail("this process may not connect to herdr-core, as in Codex's sandbox: use the tools of the MCP server "
                    "dev-cli, which dev mcp is, instead")
     except HcDown:
         return []
-    return [{**a, "worktree": name} for name, found in live_agents(Titles(), places()).items() for a in found if a["ref"]]
+
+
+def agents():
+    """The running agents dev started, as live_agents has them, with their session (worktree)."""
+    running = terminals()
+    return [{**a, "worktree": name} for name, found in (live_agents(Titles(), places(), running) if running else {}).items()
+            for a in found if a["ref"]]
 
 
 def caller(others):
@@ -168,51 +174,74 @@ def letter(message, me, paths):
                               *(["\n".join(["---", *end])] if end else [])])
 
 
+# For a message of which nobody knows whether it arrived.
+MAYBE = "It may have arrived, so do not send it again; tell the developer, who can look in that session"
+ANOTHER = "went to another session meanwhile, as with /new or /clear; nothing is sent"
+
+
 def to_claude(agent, who):
     """What sends a text from a name to the Claude Code agent, over the socket its session has for others' messages, and
     says what its transcript then has of it."""
-    session = claude_session(agent["pid"])
-    at = session.get("messagingSocketPath")
-    if not session:
-        raise Fail(f"{who} has no session yet: it may be starting, or asking whether to trust its folder; nothing is sent")
-    if session.get("peerProtocol") != 1 or not isinstance(at, str):
-        raise Fail(f"{who} takes no messages in a way dev knows; nothing is sent. Its Claude Code may be too old, or newer than dev")
+    def session():
+        own = claude_session(agent["pid"])
+        if not own:
+            raise Fail(f"{who} has no session yet: it may be starting, or asking the developer whether to trust its folder; "
+                       "nothing is sent")
+        if own.get("peerProtocol") != 1 or not isinstance(own.get("messagingSocketPath"), str):
+            raise Fail(f"{who} takes no messages in a way dev knows; nothing is sent. Its Claude Code may be too old, or newer "
+                       "than dev")
+        return own
+
+    own = session()["sessionId"]
 
     def log():
         home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-        return next((home / "projects").glob(f"*/{session['sessionId']}.jsonl"), None)
+        return next((home / "projects").glob(f"*/{own}.jsonl"), None)
+
+    def came(name, text, before):
+        """What the transcript says of the text, from before on; "" for nothing."""
+        with contextlib.suppress(OSError):
+            if not (file := log()):
+                return ""
+            with file.open("rb") as lines:
+                lines.seek(before)
+                entries = objects_in(lines.read().decode(errors="replace"))
+            for entry in entries:
+                said = entry.get("content")
+                if entry.get("type") == "queue-operation" and said == text:
+                    return f"delivered to {who}" + {
+                        "working": ", which is working and reads it when it gets to it",
+                        "blocked": ", which waits for the developer's answer and reads it after that"}.get(agent["state"], "")
+                if entry.get("type") == "system" and str(said).startswith("Held peer message") and html.escape(name) in str(said):
+                    return (f"held by {who}: its Claude Code asks the developer whether to let the message in. Do not "
+                            "send it again")
+        return ""
 
     def send(name, text):
+        now = session()
+        if now["sessionId"] != own:
+            raise Fail(f"{who} {ANOTHER}")
         text = f"<cross-session-message from-name=\"{html.escape(name)}\">\n{text}\n</cross-session-message>"
-        before = file.stat().st_size if (file := log()) else 0
-        try:
-            with socket.socket(socket.AF_UNIX) as conn:
-                conn.settimeout(10)
-                conn.connect(at)
+        before = 0
+        with contextlib.suppress(OSError):
+            before = file.stat().st_size if (file := log()) else 0
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(10)
+            try:
+                conn.connect(now["messagingSocketPath"])
+            except OSError as error:
+                raise Fail(f"{who} did not get it: {error.strerror or error}")
+            try:
                 conn.sendall(json.dumps({"type": "user", "message": {"role": "user", "content": text}}).encode() + b"\n")
-        except OSError as error:
-            raise Fail(f"{who} did not get it: {error.strerror or error}")
+            except OSError as error:
+                raise Fail(f"the connection to {who} broke while the message was sent: {error.strerror or error}. {MAYBE}")
         deadline = time.monotonic() + SEEN
         while time.monotonic() < deadline:
             time.sleep(0.2)
-            with contextlib.suppress(OSError):
-                if not (file := log()):
-                    continue
-                with file.open("rb") as lines:
-                    lines.seek(before)
-                    for line in lines:
-                        with contextlib.suppress(ValueError, RecursionError):
-                            entry = json.loads(line)
-                            said = entry.get("content") if isinstance(entry, dict) else None
-                            if entry.get("type") == "queue-operation" and said == text:
-                                return f"delivered to {who}" + {
-                                    "working": ", which is working and reads it when it gets to it",
-                                    "blocked": ", which waits for the developer's answer and reads it after that"}.get(agent["state"], "")
-                            if entry.get("type") == "system" and str(said).startswith("Held peer message") and html.escape(name) in str(said):
-                                return (f"held by {who}: its Claude Code asks the developer whether to let the message in. Do not "
-                                        "send it again")
+            if said := came(name, text, before):
+                return said
         return (f"given to {who}, but its session shows no sign of it: Claude Code may be set to refuse messages, and does not "
-                "say so. Look before sending it again")
+                f"say so. {MAYBE}")
     return send
 
 
@@ -230,37 +259,37 @@ def to_codex(agent, who):
     titles = Titles()
     words = commandline(agent["pid"])
     unsure = {
-        "none": "has no session of its own open, so nothing is sent: " + (
+        "none": "has no session of its own open: " + (
             "dev can tell that only on Linux" if not Path("/proc/locks").exists() else
-            "it may be starting, or show one that is open in another Codex. Close it there, then press R in this one"
-            if "--no-daemon" in words else
-            "it runs on a server that several Codex share, and nothing tells which session it shows. Start it again through dev, "
-            "which gives it one of its own"),
-        "title": "has no session's name in its terminal title, by which dev tells which one it shows; nothing is sent. A session "
-                 "gets its name some seconds after its first prompt, before which it takes no message; the setting "
-                 "terminal_title can leave it out for good",
-        "kind": "has a session loaded of a kind dev does not know, so nothing tells which it shows; nothing is sent. Its Codex may "
-                "be newer than dev",
-        "elsewhere": "shows a session that it has not loaded, as it is open in another Codex; nothing is sent. Close it there, then "
+            "it may be starting, or show one that is open in another Codex, which the developer can close there and then press R in "
+            "this one" if "--no-daemon" in words else
+            "it runs on a server that several Codex share, and nothing tells which session it shows. When the developer starts it "
+            "again through dev, it gets one of its own"),
+        "title": "has no session's name in its terminal title, by which dev tells which one it shows. A session gets its name some "
+                 "seconds after the developer's first prompt; the setting terminal_title can leave it out for good",
+        "kind": "has a session loaded of a kind dev does not know, so nothing tells which it shows. Its Codex may be newer than dev",
+        "elsewhere": "shows a session that it has not loaded, as it is open in another Codex. The developer can close it there, then "
                      "press R in this one",
         "folder": "shows a session with the name of another worktree's folder, so its terminal title does not tell which of the two "
-                  "it means; nothing is sent. Give the session another name with /rename",
-        "two": "has two sessions of one name loaded, and nothing tells which it shows; nothing is sent. Give the one it shows a name "
-               "of its own with /rename. One left with /new, /clear or /resume is closed when it has been idle for a minute",
-        "side": "shows a side chat (/side), and a message is for the session it belongs to; nothing is sent. Go back to that "
-                "one, then try again",
-        "namesake": "shows a session with a name that one open in another Codex has or had, and nothing tells which of them it is; "
-                    "nothing is sent. Give this one a name of its own with /rename"}
+                  "it means. The developer can give the session another name with /rename",
+        "two": "has two sessions of one name loaded, and nothing tells which it shows. The developer can give the one it shows a name "
+               "of its own with /rename; one left with /new, /clear or /resume is closed when it has been idle for a minute",
+        "side": "shows a side chat (/side), and a message is for the session it belongs to, to which only the developer can go back",
+        "namesake": "shows a session with a name that one open in another Codex has or had, and nothing tells which of them it is. "
+                    "The developer can give this one a name of its own with /rename"}
 
     def session():
         """(its id, its log, Codex's folder)"""
-        title = next((t.get("title") for t in hc_agents() if t["name"] == agent["ref"]), "")
-        own, _, why = titles.of_codex(agent["pid"], title, agent["worktree"], {name: path for _, name, path in dev_sessions()})
+        terminal = next((t for t in terminals() if t["name"] == agent["ref"]), None)
+        if not terminal:
+            raise Fail(f"{who} has ended; nothing is sent")
+        own, _, why = titles.of_codex(agent["pid"], terminal.get("title"), agent["worktree"],
+                                      {name: path for _, name, path in dev_sessions()})
         if why:
-            raise Fail(f"{who} {unsure[why]}")
+            raise Fail(f"nothing is sent, as {who} {unsure[why]}")
         home = codex_loaded(agent["pid"])[0]
         if not (log := codex_log(home, own)):
-            raise Fail(f"the session {who} shows has no log; nothing is sent")
+            raise Fail(f"nothing is sent, as the session {who} shows has no log")
         return own, log, home
 
     def interrupted(log):
@@ -270,10 +299,12 @@ def to_codex(agent, who):
             turns = re.findall(rb'"type":\s?"event_msg","payload":\s?{"type":\s?"(task_started|task_complete|turn_aborted)"', file.read())
             return turns[-1:] == [b"turn_aborted"]
 
-    session()
+    first = session()[0]
 
     def send(name, text):
         own, log, home = session()
+        if own != first:
+            raise Fail(f"{who} {ANOTHER}")
         try:
             exe = f"/proc/{agent['pid']}/exe"  # The program that runs, also when an update has put another in its place.
             done = subprocess.run([*words[:program_at(words) + 1], "queue", f"--thread={own}", f"--message={text}"],
@@ -282,11 +313,12 @@ def to_codex(agent, who):
         except OSError as error:
             raise Fail(f"{who} did not get it: {error.strerror}")
         except subprocess.TimeoutExpired:
-            raise Fail(f"Codex took too long to queue it, so {who} may get it or not; look before sending it again")
+            raise Fail(f"Codex took too long to queue it for {who}. {MAYBE}")
         if done.returncode:
             raise Fail(f"{who} did not get it: {(done.stderr.strip() or 'codex queue failed').splitlines()[0]}")
         if agent["state"] != "working" and interrupted(log):
-            return f"queued for {who}, whose last turn was interrupted: it starts on it after its next one"
+            return (f"queued for {who}, whose last turn the developer interrupted: it waits there until the developer goes on in "
+                    "that session. Do not send it again")
         return f"queued for {who}, " + {
             "working": "which is working and starts on it when its turn ends",
             "blocked": "which waits for the developer's answer and starts on it when that turn ends"}.get(

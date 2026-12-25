@@ -35,6 +35,8 @@ def listen(sock, log):
     while True:
         text = json.loads(sock.accept()[0].makefile().readline())["message"]["content"]
         mode = open(".dev/mode").read() if os.path.exists(".dev/mode") else ""
+        with open(log, "a") as f:
+            f.write("[]\n3\nnull\n{\n")
         if mode != "refuse":
             name = text.partition('from-name="')[2].partition('"')[0]
             with open(log, "a") as f:
@@ -214,6 +216,17 @@ class NameTests(unittest.TestCase):
                 self.assertEqual([Path("share")], [path.relative_to(root / "outside") for path in (root / "outside").rglob("*")])
                 self.assertTrue(written)
 
+    def test_a_message_that_may_have_arrived_is_not_said_to_have_failed(self):
+        session = {"sessionId": "x", "peerProtocol": 1, "messagingSocketPath": "/x"}
+        agent = {**an_agent("dev-claude-1"), "state": ""}
+        with mock.patch.object(tell, "claude_session", return_value=session), mock.patch.object(tell.socket, "socket") as made:
+            conn = made.return_value.__enter__.return_value
+            for call, said in (("sendall", "may have arrived"), ("connect", "did not get it")):
+                getattr(conn, call).side_effect = BrokenPipeError(32, "Broken pipe")
+                with self.assertRaises(Fail) as raised:
+                    tell.to_claude(agent, "it")("me", "text")
+                self.assertIn(said, str(raised.exception))
+
     def test_a_sender_is_the_developer_only_without_an_agent(self):
         self.assertEqual("Message from the developer, by dev tell in a shell:\n\nx", tell.letter("x", None, [])[1])
         for me in (self.ALL[1], {"kind": "codex", "worktree": "proj/one"}, {"kind": "", "worktree": ""}):
@@ -308,7 +321,7 @@ class TellTests(DevCase):
     def test_a_codex_that_was_interrupted_is_said_to_wait_for_its_next_turn(self):
         self.started("one", "codex")
         [log] = (self.home / ".codex/sessions/2026/12/26").iterdir()
-        for turn, said in (("turn_aborted", "after its next one"), ("task_complete", "ten seconds")):
+        for turn, said in (("turn_aborted", "until the developer goes on"), ("task_complete", "ten seconds")):
             with log.open("a") as file:
                 file.write('{"type":"event_msg","payload":{"type":"%s"}}\n' % turn)
             self.assertIn(said, self.dev("tell", "codex", turn))
@@ -316,7 +329,7 @@ class TellTests(DevCase):
     def test_nothing_is_sent_to_an_agent_that_cannot_take_it_or_whose_session_is_not_certain(self):
         (self.root / "a.txt").write_text("a")
         for branch, kind, marks, why in (("agy", "agy", (), "Antigravity"), ("early", "claude", ("none",), "no session yet"),
-                                         ("forked", "codex", ("fork",), "two sessions of one name"), ("first", "codex", ("first",), "after its first prompt"),
+                                         ("forked", "codex", ("fork",), "two sessions of one name"), ("first", "codex", ("first",), "first prompt"),
                                          ("elsewhere", "codex", ("none",), "open in another Codex")):
             name = self.started(branch, kind, marks=marks)
             said = self.dev("tell", name, "hello", "--file", str(self.root / "a.txt"), ok=False)
@@ -347,6 +360,27 @@ class TellTests(DevCase):
         self.assertEqual("", self.came("other", "codex"))
         self.assertIn("queued", self.dev("tell", other, "hello"))
 
+    def test_a_message_goes_to_no_other_session_than_the_one_there_when_its_files_were_sent(self):
+        with (self.root / "big").open("wb") as file:
+            file.truncate(1 << 30)
+        for branch, kind, marks in (("one", "codex", ("new",)), ("two", "claude", ())):
+            name = self.started(branch, kind, marks=marks)
+            sending = subprocess.Popen([sys.executable, str(self.program), "tell", name, "x", "--file", str(self.root / "big")], env=self.env,
+                                       stderr=subprocess.PIPE, text=True)
+            share = self.wt(branch) / ".dev/share"
+            self.wait_for(lambda: [*share.glob(".*.part")], "the copy")
+            sending.send_signal(signal.SIGSTOP)
+            if kind == "codex":
+                self.titled(name, "Another job | one")
+            else:
+                [record] = (self.home / ".claude/sessions").iterdir()
+                record.write_text(json.dumps({**json.loads(record.read_text()), "sessionId": "another"}))
+            sending.send_signal(signal.SIGCONT)
+            said = sending.communicate(timeout=60)[1]
+            self.assertIn("another session meanwhile", said)
+            self.assertIn(self.shared(self.wt(branch))[0]["file"], said)
+            self.assertEqual((1, ""), (sending.returncode, self.came(branch, kind)))
+
     def test_a_codex_gets_nothing_while_it_has_a_session_loaded_that_may_be_the_one_shown(self):
         name = self.started("one", "codex", marks=("new",))
         logs = sorted((self.home / ".codex/sessions/2026/12/26").iterdir())
@@ -371,7 +405,7 @@ class TellTests(DevCase):
     def test_a_codex_with_several_sessions_gets_a_message_in_the_one_its_title_names(self):
         name = self.started("one", "codex", marks=("new", "side"))
         for title, why, shown in (("Look at one | one", "", "look-at-one"), ("Another job | one", "", "another-job"), ("Look at one | one", "", "look-at-one"),
-                                  ("A side matter | one", "side chat", "a-side-matter"), ("one", "after its first prompt", "one-1")):
+                                  ("A side matter | one", "side chat", "a-side-matter"), ("one", "first prompt", "one-1")):
             self.titled(name, title)
             self.assertIn(why or "queued", self.dev("tell", name, "hello", ok=not why), title)
             self.assertIn(f"proj-codex-{shown} ", self.dev("ls", "-l"))
@@ -652,6 +686,23 @@ class TellTests(DevCase):
         self.dev("tell", other, "x", "--file", "a.txt", cwd=self.wt("one"))
         self.dev("share", "a.txt", cwd=self.wt("one"))
         self.assertEqual(["a", "a"], [path.read_text() for path in self.root.glob("*/kept/share/*a.txt")])
+
+    def test_what_still_runs_is_ended_when_the_client_goes(self):
+        other = self.started("one")
+        self.dev("main")
+        (self.root / "temporary").mkdir()
+        self.env["TMPDIR"] = str(self.root / "temporary")
+        with (self.root / "temporary/big").open("wb") as file:
+            file.truncate(1 << 38)
+        ask = self.serve()
+        ask.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "tell", "_meta": META, "arguments": {
+            "agent": other, "message": "x", "files": [str(self.root / "temporary/big")]}}}) + "\n")
+        ask.process.stdin.flush()
+        share = self.wt("one") / ".dev/share"
+        self.wait_for(lambda: [*share.glob(".*.part")], "the copy")
+        ask.process.stdin.close()
+        self.assertEqual(0, ask.process.wait(timeout=20))
+        self.assertEqual(([], ""), ([*share.glob(".*.part")], self.came("one")))
 
     def test_mcp_started_by_an_agent_sends_as_that_agent_without_its_environment(self):
         claude, codex = self.started("one"), self.started("two", "codex")
