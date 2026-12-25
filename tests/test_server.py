@@ -375,13 +375,16 @@ class ServerTests(DevCase):
         pane = self.pane_of("proj/feat1")
         self.start_agent(pane)
         agents = lambda: self.tree()["proj/feat1"]["agents"]
-        claude = {"kind": "claude", "title": "", "state": "idle", "session": "", "pane": "0.0"}
-        self.wait_for(lambda: agents() == [claude], "the agent")
+        claude = {"kind": "claude", "title": "", "state": "idle", "session": "", "pane": "0.0", "name": "proj-claude-feat1-1", "ref": "dev-claude-1"}
+        self.wait_for(lambda: agents(), "the agent")
+        claude["id"] = agents()[0]["id"]
+        self.assertRegex(claude["id"], "^[0-9a-f]{16}$")
+        self.assertEqual([claude], agents())
         # What the agent records of its own process, when its title says nothing.
         [terminal] = self.hc_live()
         self.write(f".claude/sessions/{terminal['pid']}.json",
                    {"pid": terminal["pid"], "sessionId": "11111111-aaaa", "name": "a recorded task", "nameSource": "user"})
-        claude |= {"session": "11111111-aaaa", "title": "a recorded task"}
+        claude |= {"session": "11111111-aaaa", "title": "a recorded task", "name": "proj-claude-a-recorded-task"}
         self.wait_for(lambda: agents() == [claude], "the recorded name")
         # One of another process is no one's.
         self.write(f".claude/sessions/{terminal['pid']}.json", {"pid": 1, "sessionId": "2" * 8, "name": "not this one"})
@@ -389,8 +392,9 @@ class ServerTests(DevCase):
         # One dev did not start tells no state, and its title is its pane's.
         shutil.copy(shutil.which("sleep"), self.root / "codex-linux")
         self.type_in_new_window("proj/feat1", f"{self.root}/codex-linux 300")
-        codex = {"kind": "codex", "title": "", "state": "", "session": "", "pane": "1.0"}
+        codex = {"kind": "codex", "title": "", "state": "", "session": "", "pane": "1.0", "name": "", "ref": "", "id": ""}
         self.wait_for(lambda: agents()[1:] == [codex], "the other agent")
+        self.write(".codex/session_index.jsonl", {"id": "a", "thread_name": "<b>Sort</b> the parser"})
         self.sh("tmux", "select-pane", "-t", f"={self.full('proj/feat1')}:1.0", "-T", "\u280b <b>Sort</b> the parser | proj")
         self.wait_for(lambda: agents()[1:] == [{**codex, "title": "<b>Sort</b> the parser"}], "its title")
         # A command that only names an agent is none.
@@ -421,7 +425,7 @@ class ServerTests(DevCase):
     def test_a_terminal_title_is_read_for_the_task_it_names(self):
         sys.path.insert(0, str(DEV.parent))
         self.addCleanup(sys.path.remove, str(DEV.parent))
-        from web.tree import task_in
+        from common.names import task_in
         for title, task in (
                 ("\u2733 Fix the login", "Fix the login"), ("\u280b proj", ""), ("\u2733 Claude Code", ""),
                 ("OC | Sort the parser", "Sort the parser"), ("\u2839 Review the plan | proj", "Review the plan"),

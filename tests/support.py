@@ -40,10 +40,11 @@ GITCONFIG = """\
 """
 
 
-# A claude for the agent tests: reports its state to hc through OSC 7501 as Claude Code does, notes the
-# environment it was given, and answers each line typed into it.
+# A claude, codex and agy for the agent tests: reports its state to hc through OSC 7501 as Claude Code does, notes the
+# environment it was given and each line typed into it, and answers. "title x" gives it that terminal title, "run x"
+# has it run a command, "work" keeps it working until "rest", and a line with block in it leaves it blocked.
 FAKE_AGENT = r"""#!/usr/bin/env python3
-import os, sys
+import os, subprocess, sys
 if "--version" in sys.argv:
     print("fake claude 1.0")
     sys.exit(0)
@@ -53,10 +54,22 @@ def status(state):
     sys.stdout.write(f"\033]7501;state={state}:app=claude-code\033\\")
     sys.stdout.flush()
 status("idle")
+got = open(f".dev/got_{os.path.basename(sys.argv[0])}.txt", "a", buffering=1)
 for line in sys.stdin:
     status("working")
     print("got: " + line.strip(), flush=True)
-    status("blocked" if "block" in line else "done")
+    got.write(line)
+    word, _, rest = line.strip().partition(" ")
+    if word == "open":
+        got.held = [*getattr(got, "held", []), open(rest)]
+    if word == "title":
+        print(f"\033]2;{rest}\007", end="", flush=True)
+    if word == "run":
+        with open(".dev/ran.txt", "w") as out:
+            code = subprocess.run(rest, shell=True, stdout=out, stderr=out).returncode
+        os.replace(".dev/ran.txt", f".dev/ran_{code}.txt")
+    if word != "work":
+        status("blocked" if "block" in line else "done")
 """
 
 def real_server(test):
@@ -327,15 +340,15 @@ class DevCase(unittest.TestCase):
     # Agents in hc terminals (dev __agent), against a real herdr-core and a stand-in claude.
 
     def agent_setup(self):
-        """herdr-core on PATH, and a claude that reports its state to hc as Claude Code does and notes
-        the environment it was given in agent_env.txt."""
+        """herdr-core on PATH, and a claude, a codex and an agy as FAKE_AGENT has them."""
         hc = os.environ.get("DEV_TEST_HERDR_CORE") or shutil.which("herdr-core")
         if not hc:
             self.skipTest("needs herdr-core (DEV_TEST_HERDR_CORE or on PATH)")
         (self.root / "bin/herdr-core").symlink_to(hc)
-        fake = self.root / "bin/claude"
-        fake.write_text(FAKE_AGENT)
-        fake.chmod(0o755)
+        for kind in ("claude", "codex", "agy"):
+            fake = self.root / "bin" / kind
+            fake.write_text(FAKE_AGENT)
+            fake.chmod(0o755)
         self.addCleanup(self.sh, "herdr-core", "server", "stop", env=self.hc_env(), check=False)
 
     def hc_env(self):
@@ -358,18 +371,19 @@ class DevCase(unittest.TestCase):
             return []
         return []
 
-    def start_agent(self, target, prefix=""):
-        """Type dev __agent claude into the tmux pane target, as the shell function does, and wait for it."""
-        before = len(self.hc_live())
+    def start_agent(self, target, prefix="", kind="claude"):
+        """Type dev __agent <kind> into the tmux pane target, as the shell function does, and wait for it; its name."""
+        before = {t["name"] for t in self.hc_live()}
+        fresh = lambda: [t["name"] for t in self.hc_live() if t["name"] not in before and (t.get("status") or {}).get("state") == "idle"]
         # A pane's login shell sets its own PATH: the test's bin, with claude and herdr-core, goes first again.
-        line = f"export PATH={self.root / 'bin'}:$PATH; {prefix}{sys.executable} {self.program} __agent claude"
+        line = f"export PATH={self.root / 'bin'}:$PATH; {prefix}{sys.executable} {self.program} __agent {kind}"
         self.sh("tmux", "send-keys", "-t", target, line, "Enter")
         try:
-            self.wait_for(lambda: len([t for t in self.hc_live() if (t.get("status") or {}).get("state") == "idle"]) > before,
-                          "the agent to report idle")
+            self.wait_for(fresh, "the agent to report idle")
         except AssertionError:
             screen = self.sh("tmux", "capture-pane", "-p", "-t", target, check=False).stdout.strip()
             self.fail(f"the agent did not report idle; hc has {self.hc_live()}; the pane shows:\n{screen}")
+        return fresh()[0]
 
     def archives(self, name="feat"):
         folder = self.home / ".local/share/dev-cli/archive/proj" / name

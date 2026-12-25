@@ -1,9 +1,12 @@
 """The agents that run in dev's herdr-core server, and the panes attached to them."""
 
 import contextlib
+import fcntl
 import itertools
 import json
 import os
+import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -11,10 +14,13 @@ import sys
 import time
 from pathlib import Path
 
-from common.runtime import HERE, Fail
+from common.runtime import DATA, HERE, Fail, held, read_lines
 from common.sessions import client_session, is_dev_session
 
 AGENTS = r"(claude|codex|agy|cursor|opencode|grok)"
+LASTING = rf"dev-{AGENTS}-([0-9]{{1,9}})"  # An agent's name in herdr-core.
+# Every name each agent dev started had, a line each, the last its latest: {time, id, name, ref, kind, worktree}.
+NAMED = DATA / "agents.jsonl"
 
 # Agents in hc terminals. In a dev session the shell runs claude, codex and agy through
 # dev __agent, which starts each in a terminal of dev's own herdr-core (hc) server and puts the pane
@@ -107,15 +113,25 @@ def hc_stop():
                    capture_output=True, text=True)
 
 
+def hc_terminals(**given):
+    """hc's terminals, each with its labels and a name; one without, as an agent can start, by its address."""
+    return [{**t, "name": t.get("name") or t["address"], "labels": t.get("labels") or {}}
+            for t in hc_call("terminal.list", **given).get("terminals", [])]
+
+
+def hc_agents():
+    """The live agents dev started, of every session, as hc lists them."""
+    return [t for t in hc_terminals(timeout=5) if t.get("state") == "live" and t["labels"].get("dev.session")]
+
+
 def agents_of(name):
     """The live agents of the session <key> name, as hc lists them: [{name, status, ...}]."""
     if not hc_binary():
         return []
     try:
-        listed = hc_call("terminal.list", labels={"dev.session": name})
+        return [t for t in hc_terminals(labels={"dev.session": name}) if t.get("state") == "live"]
     except HcDown:
         return []
-    return [t for t in listed.get("terminals", []) if t.get("state") == "live"]
 
 
 def agent_word(terminal):
@@ -123,16 +139,6 @@ def agent_word(terminal):
     status = terminal.get("status")
     word = status.get("state") if isinstance(status, dict) else status
     return {"done": "idle", None: "running"}.get(word, word)
-
-
-def agent_line(terminal):
-    """An agent as dev ls -l and a refusal list it."""
-    return f"{terminal['name']}  {agent_word(terminal)} (hc)"
-
-
-def agent_lines(name):
-    """A line per live agent of the session, for refusals."""
-    return [agent_line(t) for t in agents_of(name)]
 
 
 def kill_agents(name):
@@ -148,6 +154,46 @@ def name_process(name):
         ctypes.CDLL(None).prctl(15, name.encode()[:15], 0, 0, 0)  # PR_SET_NAME
 
 
+def named():
+    """{an agent's id: the last name recorded for it}, of every agent dev started, those that ended too."""
+    return {entry["id"]: entry["name"] for entry in recorded() if isinstance(entry.get("id"), str)
+            and isinstance(entry.get("name"), str)}
+
+
+def recorded():
+    """The entries of NAMED, none of a file that cannot be read."""
+    with contextlib.suppress(OSError):
+        return read_lines(NAMED)
+    return []
+
+
+def record(agents):
+    """Append the name each agent, {id, name, ref, kind, worktree}, has from now on to NAMED: every name one had leads
+    to its id. Not being able to is no reason for an agent not to start or be listed."""
+    with contextlib.suppress(OSError):
+        NAMED.parent.mkdir(parents=True, exist_ok=True)
+        lines = [json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **agent}) + "\n" for agent in agents]
+        with open(NAMED, "a+b", opener=lambda path, flags: os.open(path, flags, 0o600)) as file:  # Titles are yours alone.
+            fcntl.flock(file, fcntl.LOCK_EX)
+            if file.seek(0, os.SEEK_END):
+                file.seek(-1, os.SEEK_END)
+                if file.read(1) != b"\n":  # What a dev that was killed left.
+                    lines.insert(0, "\n")
+            file.write("".join(lines).encode())
+
+
+def names_for(kind, session, terminals):
+    """(the name in herdr-core, the name shown until there is a title) for a new agent in session, given the terminals
+    herdr-core has. The first is dev-<kind>-<n>, n one more than any agent had, by NAMED and by those running; the other
+    <repo>-<kind>-<worktree>-<n>, main for the main checkout, n the smallest none of those running there has."""
+    refs = [str(entry.get("ref")) for entry in recorded()] + [terminal["name"] for terminal in terminals]
+    last = max((int(match[2]) for ref in refs if (match := re.fullmatch(LASTING, ref))), default=0)
+    repo_name, _, worktree = session.partition("/")
+    taken = {terminal["labels"].get("dev.first") for terminal in terminals}
+    first = (f"{repo_name}-{kind}-{worktree or 'main'}-{n}" for n in itertools.count(1))
+    return f"dev-{kind}-{last + 1}", next(name for name in first if name not in taken)
+
+
 def cmd_agent(kind, args):
     """dev __agent <kind> [args]: the agent in an hc terminal, this pane on it; as it is outside a dev
     session, off a terminal, for a headless run, or without herdr-core."""
@@ -160,13 +206,23 @@ def cmd_agent(kind, args):
     if not wrap:
         os.execv(real, [kind, *args])
     hc_start()
-    taken = {t.get("name") for t in hc_call("terminal.list").get("terminals", [])}
-    base = f"{full[:2]}-{kind}"
-    name = next(n for n in (base if i == 1 else f"{base}-{i}" for i in itertools.count(1)) if n not in taken)
     env = {k: v for k, v in os.environ.items() if not k.startswith("HC_")}
-    hc_call("terminal.run", argv=[real, *args], cwd=os.getcwd(), name=name, env=env, no_parent=True,
-            no_notify=True, rm=True, labels={"dev.session": full[3:], "dev.kind": kind,
-                                             "dev.pane": os.environ.get("TMUX_PANE", "")})
+    with contextlib.ExitStack() as locked:
+        with contextlib.suppress(OSError):  # Better an agent without the lock than none.
+            locked.enter_context(held("agents", "another agent to start"))  # Until it runs, so that no other takes its names.
+        name, first = names_for(kind, full[3:], hc_terminals())
+        # The id tells it from any other for good, also should NAMED get lost and its number be given again.
+        own = secrets.token_hex(8)
+        run = lambda name: hc_call("terminal.run", argv=[real, *args], cwd=os.getcwd(), name=name, env=env, no_parent=True,
+                                   no_notify=True, rm=True, labels={
+                                       "dev.session": full[3:], "dev.kind": kind, "dev.pane": os.environ.get("TMUX_PANE", ""),
+                                       "dev.id": own, "dev.first": first})
+        try:
+            run(name)
+        except Fail:  # Its number is taken after all.
+            name = f"dev-{kind}-{own}"
+            run(name)
+        record([{"id": own, "name": first, "ref": name, "kind": kind, "worktree": full[3:]}])
     attach(name, kind)
 
 

@@ -267,6 +267,7 @@ class PageTests(DevCase):
         self.dev("shut")
         self.dev("close", "shut")
         self.start_agent(self.pane_of("proj/one"))
+        self.write(".codex/session_index.jsonl", {"id": "a", "thread_name": f"Sort the <i>parser</i> {LONG}"})
         self.fake_program("codex", "proj/two", "\u280b Sort the <i>parser</i> " + LONG)
         self.fake_program("codex-b", "proj/two", "two")
         self.fake_program("codex-c", "proj/two", "")
@@ -275,7 +276,9 @@ class PageTests(DevCase):
         two = '#tree a[href$="/proj/two/"]'
         window.until(f"document.querySelectorAll('{two} .agent').length === 4")
         self.assertEqual("page", window.js("document.querySelector('#tree [aria-current]')?.getAttribute('aria-current') || 'page'"))
-        self.assertEqual([f"Sort the <i>parser</i> {LONG}", "Codex 2", "Codex 3", "Review the plan"], window.text(two + " .agent .cut"))
+        self.assertEqual([f"Sort the <i>parser</i> {LONG}", "Codex", "2", "Codex", "3", "Review the plan"],
+                         window.text(f"{two} .agent :is(.cut, .num)"))
+        window.until(f"document.querySelector('{two.replace('two', 'one')} .agent .named')?.textContent === 'one1'")
         self.assertEqual(["Codex", "Codex", "Codex", "Cursor"],
                          window.js(f"[...document.querySelectorAll('{two} .logo')].map(e => e.title === e.getAttribute('aria-label') && e.title)"))
         self.assertEqual(4, window.js(f"document.querySelectorAll('{two} .logo svg[fill=currentColor] path').length"))
@@ -310,6 +313,33 @@ class PageTests(DevCase):
         self.assertEqual(["1 blocked"], window.text("#tree .pill"))
         self.assertEqual([], window.fits())
         self.no_errors()
+
+    @real_server
+    def test_the_number_agents_are_told_apart_by_stays_in_sight(self):
+        self.agent_setup()
+        self.dev("a_worktree_with_a_long_name_of_its_own")
+        where = "proj/a_worktree_with_a_long_name_of_its_own"
+        for n, title in enumerate(("title Fix the login", "title Fix the login", "", "title Something else entirely")):
+            pane = self.pane_of(where) if not n else self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full(where)}:",
+                                                             "-c", str(self.wt(where[5:]))).stdout.strip()
+            self.start_agent(pane)
+            self.sh("tmux", "send-keys", "-t", pane, title, *(["Enter"] if title else []))
+        numbers = lambda window, at: window.js(f"""[...document.querySelectorAll('{at} .num')].map(e => {{ const r = e.getBoundingClientRect();
+            return r.width > 4 && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === e && e.textContent; }})""")
+        window = self.window(where + "/")
+        window.click("#show-side")
+        window.until("document.querySelectorAll('#about .num').length === 3")
+        self.assertEqual([["1", "2", "3"]] * 2, [numbers(window, "#about"), numbers(window, "#tree")])
+        window.shot("agents_alike")
+        phone = self.window(where + "/", width=390)
+        phone.until("document.querySelectorAll('#about .num').length === 3")
+        self.assertEqual(["1", "2", "3"], numbers(phone, "#about"))
+        self.assertEqual([], phone.fits())
+        phone.shot("agents_alike_phone")
+        phone = self.window(width=390)
+        phone.until("document.querySelectorAll('#tree .num').length === 3")
+        self.assertEqual(["1", "2", "3"], numbers(phone, "#tree"))
+        phone.shot("agents_alike_phone_tree")
 
     @real_server
     def test_each_window_keeps_its_own_worktree_and_sidebar(self):

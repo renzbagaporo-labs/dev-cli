@@ -227,13 +227,24 @@ function logo(kind) {
   e.classList.add('logo');
   return mark(e, { role: 'img', 'aria-label': kindName(kind), title: kindName(kind) });
 }
-// What an agent is called: what its session is about, else its kind, numbered when several of the kind are here.
+// A name without its repository and kind, which stand beside it: <repo>-<kind>-<rest>.
+const shortName = (name, repo, kind) => name.startsWith(`${repo}-${kind}-`) ? name.slice(repo.length + kind.length + 2) : name;
+// What an agent is called: what its session is about, else the rest of its name, else, without one, its kind. As {text,
+// sep, num}: num, a number told apart by, stays in sight where the text is cut short. A name ends in one; a kind or a
+// title has one when several here have the same.
+const parted = name => { const [, text, num] = /^(.*?)(?:-(\d{1,9}))?$/s.exec(name); return { text, sep: num ? '-' : '', num: num || '' }; };
+const plain = text => ({ text, sep: '', num: '' });
+const whole = n => n.text + n.sep + n.num;
 function agentNames(w) {
-  const count = {}, seen = {};
-  w.agents.forEach(a => { count[a.kind] = (count[a.kind] || 0) + 1; });
-  return w.agents.map(a => { const n = seen[a.kind] = (seen[a.kind] || 0) + 1; return a.title || kindName(a.kind) + (count[a.kind] > 1 ? ' ' + n : ''); });
+  return w.agents.map(a => {
+    const kin = w.agents.filter(b => b.kind === a.kind), same = kin.filter(b => b.title.toLowerCase() === a.title.toLowerCase());
+    if (!a.title && a.name) return parted(shortName(a.name, w.name.split('/')[0], a.kind));
+    const num = (a.title ? same : kin).length < 2 ? '' : a.title && same.every(b => b.ref) ? a.ref.split('-').at(-1).slice(-4) : kin.indexOf(a) + 1;
+    return { text: a.title || kindName(a.kind), sep: num && ' ', num: String(num) };
+  });
 }
-const agentTip = (a, name) => [name, kindName(a.kind), a.pane && 'tmux pane ' + a.pane].filter((x, i, l) => x && l.indexOf(x) === i).join(', ');
+const named = (n, tip) => el('span', { className: 'named' }, el('span', { className: 'cut', textContent: n.text, title: tip }), ...(n.num ? [el('span', { className: 'num' + (n.sep === '-' ? ' dash' : ''), textContent: n.num, title: tip })] : []));
+const agentTip = (a, n) => [whole(n), a.name, kindName(a.kind), a.pane && 'tmux pane ' + a.pane].filter((x, i, l) => x && l.indexOf(x) === i).join(', ');
 const stateWord = s => s === 'blocked' ? el('span', { className: 'pill', textContent: 'blocked' }) : el('span', { className: 'word', textContent: s });
 
 let folded = new Set(JSON.parse(inWindow('folded') || '[]')), treeKey = '';
@@ -300,8 +311,8 @@ function renderTree() {
       : [mark(el('span', { className: 'said' }, logo(w.agents[0].kind), ...(w.agents[0].state ? [stateWord(w.agents[0].state)] : [])), to(w.agents[0]))];
     return mark(el('a', { className: 'wt' + (w.open ? '' : ' shut'), href: atTerm() && canTerm(w) ? termUrl(w.name, w.agents.length === 1 ? w.agents[0].pane : '') : urlOf(w.name) },
       el('span', { className: 'top' }, house, el('span', { className: 'name grow cut', textContent: w.label, title: w.label }), ...said),
-      ...(many ? w.agents.map((a, i) => mark(el('span', { className: 'agent' }, logo(a.kind), mark(el('span', { className: 'grow cut', textContent: names[i] }), { title: agentTip(a, names[i]) }), ...(a.state ? [stateWord(a.state)] : [])), to(a)))
-        : w.agents.filter(a => a.title).map(a => mark(el('span', { className: 'agent one' }, mark(el('span', { className: 'grow cut', textContent: a.title }), { title: agentTip(a, a.title) })), to(a))))),
+      ...(many ? w.agents.map((a, i) => mark(el('span', { className: 'agent' }, logo(a.kind), named(names[i], agentTip(a, names[i])), ...(a.state ? [stateWord(a.state)] : [])), to(a)))
+        : w.agents.filter(a => a.title || a.name).map(a => mark(el('span', { className: 'agent one' }, named(names[0], agentTip(a, names[0]))), to(a))))),
       { 'aria-current': w.name === at && 'page', 'data-key': w.name });
   }
 }
@@ -334,22 +345,22 @@ function digest() {
 }
 const copiesOf = e => copies.get(nameOf(e)) || [e];
 
-// Who sent it: {kind, name, tip}. A session's name when it has one, or, for an entry that tells no session, the agent
+// Who sent it: {kind, name, as agentNames has it, tip}. A session's name when it has one, or, for an entry that tells no session, the agent
 // now in its pane. Else the agent's kind, and a letter when several unnamed sessions of the kind have sent files: which
 // of the agents running here it was, if any, is not known, and the numbers in the sidebar would say it is.
 function sender(e) {
-  if (e.from === 'me') return { name: 'you' };
+  if (e.from === 'me') return { name: plain('you') };
   const w = current(), kind = e.from, names = w ? agentNames(w) : [];
   const by = test => w ? w.agents.findIndex(a => a.kind === kind && test(a)) : -1;
   const own = by(a => a.session && a.session === e.session);
-  if (own >= 0 || e.title) return { kind, name: own >= 0 ? names[own] : e.title };
+  if (own >= 0 || e.title) return { kind, name: own >= 0 ? names[own] : plain(e.title) };
   const at = e.pane && !e.session ? by(a => a.pane === e.pane) : -1, of = sessions.get(kind) || [], n = of.indexOf(e.session || e.pane || '');
   if (at >= 0) return { kind, name: names[at] };
-  return { kind, name: kindName(kind) + (of.length > 1 ? ', session ' + (n < 26 ? String.fromCharCode(65 + n) : n + 1) : ''),
+  return { kind, name: plain(kindName(kind) + (of.length > 1 ? ', session ' + (n < 26 ? String.fromCharCode(65 + n) : n + 1) : '')),
     tip: [e.session && 'session ' + e.session, e.pane && 'tmux pane ' + e.pane].filter(Boolean).join(', ') };
 }
 // The logo and name; the name alone for you.
-const from = e => { const s = sender(e); return [...(s.kind ? [logo(s.kind)] : []), el('span', { className: 'cut', textContent: s.name, title: s.tip ? s.name + ': ' + s.tip : s.name })]; };
+const from = e => { const s = sender(e); return [...(s.kind ? [logo(s.kind)] : []), named(s.name, whole(s.name) + (s.tip ? ': ' + s.tip : ''))]; };
 // Files one sender shared within three minutes of each other make a set, whatever others shared meanwhile. The set with
 // the newest file first, its files in the order shared.
 function sets() {
@@ -472,7 +483,7 @@ function renderHead(name, w) {
   const leads = a => canTerm(w) && a.pane && !narrow.matches;  // On a phone these are too small to tap; the list's rows are not.
   $('about').className = 'mut' + (names.length > 2 ? ' many' : '') + (names.length > 4 ? ' lots' : '');
   $('about').replaceChildren(...(!w ? [] : [el('span', { textContent: w.repo + (w.main ? ', main checkout' : '') + (!w.open ? ', closed' : names.length ? '' : ', no agent') }),
-    ...(w.open ? w.agents : []).map((a, i) => mark(el(leads(a) ? 'a' : 'span', { className: 'who', ...(leads(a) ? { href: termUrl(w.name, a.pane) } : {}) }, logo(a.kind), el('span', { className: 'cut', textContent: names[i], title: agentTip(a, names[i]) }), ...(a.state ? [stateWord(a.state)] : [])), { title: [agentTip(a, names[i]), a.state].filter(Boolean).join(', ') }))]));
+    ...(w.open ? w.agents : []).map((a, i) => mark(el(leads(a) ? 'a' : 'span', { className: 'who', ...(leads(a) ? { href: termUrl(w.name, a.pane) } : {}) }, logo(a.kind), named(names[i], agentTip(a, names[i])), ...(a.state ? [stateWord(a.state)] : [])), { title: [agentTip(a, names[i]), a.state].filter(Boolean).join(', ') }))]));
   $('shut').hidden = !w || w.open;
   $('open-tray').hidden = !w?.open; paintOther();
   $('views').hidden = !canTerm(w);

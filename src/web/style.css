@@ -22,6 +22,9 @@ a { color: var(--acc); }
 .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mut { color: var(--mut); }
 .grow { flex: 1; min-width: 0; }
+/* What an agent is called, its number in sight however short the rest is cut. */
+.named { display: flex; min-width: 0; } .agent > .named { flex: 1; }
+.num { flex: none; } .num.dash::before { content: '-'; } .num:not(.dash) { margin-left: 5px; }
 .ic { display: inline-flex; width: 16px; height: 16px; flex: none; }
 .ic svg { width: 100%; height: 100%; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid var(--line);
@@ -74,7 +77,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 body.alone #side { display: none; }
 body.alone #show-side { display: inline-flex; }
 /* Three or four agents are cut short to stay on two lines; of more the logos stand alone, named on hover and in the sidebar. */
-#about.many .who { max-width: 200px; } #about.lots .who { min-width: 0; } #about.lots .who > :is(.cut, .word) { display: none; }
+#about.many .who { max-width: 200px; } #about.lots .who { min-width: 0; } #about.lots .who :is(.cut, .word) { display: none; } #about.lots .num { margin: 0; } #about.lots .num::before { content: none; }
 body.at-tree #hide-side, body.at-tree #head { display: none; }
 body.at-tree .void { height: 100%; display: grid; place-content: center; }
 body.at-tree .void h2 { color: inherit; font-weight: 500; }
@@ -103,7 +106,7 @@ body.at-tree .void h2 { color: inherit; font-weight: 500; }
 #feed { padding: 16px var(--pad) 40px; display: flex; flex-direction: column; gap: 26px; }
 #fresh { position: sticky; top: 8px; z-index: 2; align-self: center; }
 .set > h2 { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 14px; font-weight: 600; }
-.set > h2 > * { flex: none; } .set > h2 > .cut { flex: 0 1 auto; font-weight: 400; }
+.set > h2 > * { flex: none; } .set > h2 > .named { flex: 0 1 auto; font-weight: 400; }
 .set > h2 > .mut { font-weight: 400; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 47%), 1fr)); gap: 14px; }
 .card { display: block; min-width: 0; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; background: var(--panel); color: var(--fg); text-decoration: none; }
@@ -198,6 +201,6 @@ body.drag #drop { display: grid; }
   #hide-side, body.alone #show-side { display: none; }
   .tools strong { flex-basis: auto; max-width: calc(100% - 52px); }  /* A long name keeps the first row, beside the close button. */
   .tools .btn { padding: 0 9px; }
-  #about.many { gap: 0 10px; } #about.many .who { min-width: 0; } #about.many .word { display: none; } #about.many .who > .cut { display: none; }
+  #about.many { gap: 0 10px; } #about.many .who { min-width: 0; } #about.many .word { display: none; } #about.many .who .cut { display: none; } #about.many .num { margin: 0; } #about.many .num::before { content: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

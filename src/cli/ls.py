@@ -7,7 +7,8 @@ import time
 from pathlib import Path
 
 from cli.branches import base_of, born, default_ref
-from common.agents import agent_line, agent_word, agents_of
+from common.agents import agent_word, agents_of
+from common.names import agent_lines
 from common.repositories import label, main_checkout, registered_mains, repo, worktrees
 from common.runtime import LOCK, git, same, slug
 from common.sessions import busy, busy_lines, dev_sessions, is_dev_session, session, sessions
@@ -114,8 +115,8 @@ def busy_state(full, long, details):
     if long and full:
         # The share link on a line of its own, as a long one wraps badly in a column.
         details.append((full, [page_url(full[3:])] + (busy_lines(full) if names else [])
-                        + [agent_line(t) for t in agents]))
-    words = [(f"{t['name'].split('-', 1)[1]}: {agent_word(t)}", "yellow" if agent_word(t) == "blocked" else "cyan")
+                        + agent_lines(full[3:])))
+    words = [(f"{t['labels'].get('dev.kind') or 'agent'}: {agent_word(t)}", "yellow" if agent_word(t) == "blocked" else "cyan")
              for t in agents]
     if not names:
         return words

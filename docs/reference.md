@@ -9,6 +9,7 @@ Rules, configuration, and edge cases for `dev`. See [README.md](../README.md) fo
 - [Worktree setup, hooks, and `.dev/`](#worktree-setup-hooks-and-dev)
 - [Repository names, moves, and copies](#repository-names-moves-and-copies)
 - [Listing worktrees and sessions (`dev ls`)](#listing-worktrees-and-sessions-dev-ls)
+- [Agent names](#agent-names)
 - [Closing and switching tmux sessions](#closing-and-switching-tmux-sessions)
 - [Working across repositories and outside one](#working-across-repositories-and-outside-one)
 - [Removing worktrees (`dev rm`)](#removing-worktrees-dev-rm)
@@ -152,7 +153,7 @@ dev ls -la
 ```
 
 - `dev ls -l` adds `SIZE` (worktree disk usage, excluding `.git` so shared git objects are not counted) and `.DEV` (disk usage of `.dev/`).
-- `dev ls -l` also prints a section below the table for each open session listed: its browser page link, each busy pane's `window.pane` (matching tmux's status bar and `prefix q`) with its full command line, and each live `herdr-core` agent (`<name>  <state> (hc)`).
+- `dev ls -l` also prints a section below the table for each open session listed: its browser page link, each busy pane's `window.pane` (matching tmux's status bar and `prefix q`) with its full command line, and each live `herdr-core` agent (`<name>  <state> (hc)`, see [Agent names](#agent-names)).
 - `dev ls -a` lists every named repository from `names/` (the current repository first), plus open sessions of unregistered repositories.
 - Outside a repository without `-a`, `dev ls` lists open dev sessions with columns `KEY`, `SESSION`, `PATH`, and `STATE` (`-l` adds the detail sections below without `SIZE` or `.DEV`).
 - `dev ls` uses colour only when standard output is a terminal, `NO_COLOR` is unset or empty, and `TERM` is not `dumb`.
@@ -170,6 +171,27 @@ dev ls -la
 | `not managed by dev` | Non-main worktree not locked by `dev` |
 | `no worktree` | Open session of the repository whose worktree is gone (or any session named like `d<k> <repo>/<x>`) |
 | `not registered` | With `-a`, an open dev session whose repository is not recorded in `names/` |
+
+## Agent names
+
+`dev` names each agent it starts in `herdr-core`. `dev ls -l` and the browser page show the name.
+
+| Name | Example | Meaning |
+| --- | --- | --- |
+| `<repo>-<kind>-<title>` | `power-board-codex-move-the-gauge-connector` | The name shown once the agent's session has a title: the first five words of it, that part up to 40 characters, in small letters and digits of any language |
+| `<repo>-<kind>-<worktree>-<n>` | `power-board-codex-rev3_layout-1` | The name shown until then, and in a new session again: `n` is the lowest number no running agent of that kind in the worktree has; `<worktree>` is `main` for the main checkout |
+| `dev-<kind>-<n>` | `dev-codex-7` | The agent's name in `herdr-core`, the same for as long as it runs |
+
+- The title is the one you gave the session (`/rename`), else the one the agent made. When two agents would be shown by the same name, each gets its number from `dev-<kind>-<n>` added, as in `…-move-the-gauge-connector-7`. The page shows that number behind the title when agents of one kind in a worktree have the same.
+- `dev` does not name anything inside the agent, and reads the title where the agent keeps it:
+  - Claude Code: the name you gave, by `sessions/<pid>.json` in its configuration folder, else the title in its session's transcript, else its terminal title. Claude Code keeps a name you gave for the session `/clear` starts, so the agent keeps it too.
+  - Codex: the field of its terminal title that is a name `session_index.jsonl` has, whatever else a `terminal_title` setting puts there and in which order. One field with the project's name is left out, so a session may be named like its repository. With two names there, the agent keeps its first name. When a Codex runs without the server they share by default, as with `--no-daemon`, and has one session open, the name recorded for that session goes first. With a setting that leaves the thread's title out, a Codex on the shared server keeps its first name.
+  - Antigravity: `conversation_summaries.db`, for the conversation whose file its process has open, as it does from the first prompt on. macOS does not tell which files those are, so there it is the terminal title.
+  - Others: the terminal title.
+- When neither the agent's files nor its terminal title tell which session it shows, `dev` uses its first name rather than another session's title.
+- `dev close` and `dev rm` list the agents they refuse for by the shown name.
+- An agent whose pane was closed runs on. `dev __attach <name>`, with either of its names, as `dev ls -l` lists it, puts the terminal you are in on it.
+- `$XDG_DATA_HOME/dev-cli/agents.jsonl` has every name an agent was shown by, with an id that is never given twice. Without that file, numbers start again after the highest of the running agents. An agent starts without it too: when the number is taken, `dev-<kind>-<16 letters and digits>` is its name in `herdr-core`.
 
 ## Closing and switching tmux sessions
 
@@ -285,7 +307,7 @@ When a dev session is open, `dev` serves a web page showing every named reposito
 - Only the main checkout and worktrees managed by `dev` are listed (not manual git worktrees); when two checkouts share a slugged address (such as `my.app` and `my-app`), the open session's folder takes that address.
 - Closed worktrees remain viewable while their folder exists, but uploads and the browser terminal are off; the sidebar folds closed worktrees under a count per repository and folds repositories with nothing open under a count at the bottom.
 - The search box at the top of the sidebar (focused with `/`) matches repositories and worktrees, closed ones included; Enter opens the first match.
-- Each agent shows its logo and session description: the task from its terminal title, else the session title recorded by Claude Code or Codex (when the process identifies its session), else the agent's kind name (numbered when several of the same kind run in one worktree).
+- Each agent shows its logo and its session's title, else its name without the repository and kind, such as `rev3_layout-1`; an agent `dev` did not start shows its terminal title, else its kind (numbered when several of the same kind run in one worktree).
 - `idle`, `working`, and `blocked` states appear for agents `dev` started in `herdr-core`; other agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`) are detected from the tmux session's pane processes without a state word.
 - On slow links, image thumbnails lazy-load as cards enter view, two at a time, skipping images over 3 MB, and each image is cached immutably; unchanged `/state` polls return HTTP 304 (a few hundred bytes) and pause while the tab is hidden.
 - If `dev` stops answering, the page displays an offline banner and resumes automatically once `dev` responds again.
@@ -323,7 +345,7 @@ Sending files from a worktree (`dev share`):
 
 - `dev share <file> [-m <note>]` copies `<file>` into `.dev/share/`, appends to `.dev/share/log.jsonl`, and prints `<base>/<repo>[/<name>]/#<file>`.
 - `dev share` without a file prints the worktree's page link.
-- `dev` detects the sender by walking parent processes for `claude`, `codex`, `agy`, `cursor`, `opencode`, or `grok`, records its session ID (`CLAUDE_CODE_SESSION_ID`, or a `CODEX_`/`CURSOR_`/`OPENCODE_` `*_SESSION_ID`, `*_THREAD_ID`, or `*_CONVERSATION_ID` variable, else its PID) and tmux `window.pane`, and uses `me` when run from your shell; `--from` and `--session` override sender and session ID.
+- `dev` detects the sender by walking parent processes for `claude`, `codex`, `agy`, `cursor`, `opencode`, or `grok`, records its session ID (`CLAUDE_CODE_SESSION_ID`, or a `CODEX_`/`CURSOR_`/`OPENCODE_`/`ANTIGRAVITY_` `*_SESSION_ID`, `*_THREAD_ID`, or `*_CONVERSATION_ID` variable, else its PID) and tmux `window.pane`, and uses `me` when run from your shell; `--from` and `--session` override sender and session ID.
 - On the page, an agent sender shows its session title, or else its kind name (with a letter such as `session A` when multiple unnamed sessions of that kind have shared files).
 
 Previews, copying, and sandboxing:
@@ -555,7 +577,7 @@ All keys are stored in the repository's local git config (`--local`), which work
 | `SSH_CONNECTION` | Third field provides the default `<address>` for share URLs (read from tmux session env inside tmux) | environment |
 | `TMUX`, `TMUX_PANE` | Used to detect tmux, identify the current session, switch only its clients, skip `dev`'s own pane in busy checks, and record pane in `dev share` | set by tmux |
 | `CLAUDE_CODE_SESSION_ID` | Session ID recorded by `dev share` when run under Claude Code | environment |
-| `CODEX_*`, `CURSOR_*`, `OPENCODE_*` (`_SESSION_ID`, `_THREAD_ID`, `_CONVERSATION_ID`) | Session ID recorded by `dev share` when run under Codex, Cursor, or OpenCode | environment |
+| `CODEX_*`, `CURSOR_*`, `OPENCODE_*`, `ANTIGRAVITY_*` (`_SESSION_ID`, `_THREAD_ID`, `_CONVERSATION_ID`) | Session ID recorded by `dev share` when run under Codex, Cursor, OpenCode, or Antigravity | environment |
 | `CLAUDE_CONFIG_DIR` | Claude Code config directory read when archiving sessions and resolving browser titles | `~/.claude` |
 | `CODEX_HOME` | Codex home directory read when archiving sessions and resolving browser titles | `~/.codex` |
 | `GROK_HOME` | Grok home directory read when archiving sessions | `~/.grok` |
@@ -571,7 +593,8 @@ All keys are stored in the repository's local git config (`--local`), which work
 | `$XDG_DATA_HOME/dev-cli/releases/<tag>/` | Installed release files (including `dev`, `dev-install`, and `herdr-core`) |
 | `$XDG_DATA_HOME/dev-cli/share/server.json` | Share server lock file holding its PID and port |
 | `$XDG_DATA_HOME/dev-cli/share/server.log` | Share server log file |
-| `$XDG_DATA_HOME/dev-cli/locks/` | Exclusive lock files for `dev-install`, sessions, repositories, and worktrees |
+| `$XDG_DATA_HOME/dev-cli/agents.jsonl` | Every name each agent had: `time`, `id`, `name`, `ref`, `kind`, `worktree` |
+| `$XDG_DATA_HOME/dev-cli/locks/` | Exclusive lock files for `dev-install`, sessions, agents, repositories, and worktrees |
 | `$XDG_DATA_HOME/dev-cli/dev-shell.bash` | Bash prompt variables and `herdr-core` agent wrappers |
 | `$XDG_DATA_HOME/bash-completion/completions/dev` | Bash tab completion script |
 | `$XDG_CONFIG_HOME/dev-cli/share.json` | Browser server settings (`url`, `port`, `hosts`, `terminal`) |

@@ -178,8 +178,8 @@ def main(argv):
         from common.agents import cmd_agent
         return cmd_agent(argv[1], argv[2:])
     if argv[:1] == ["__attach"] and len(argv) == 2:
-        from common.agents import attach
-        return attach(argv[1])
+        from common.names import cmd_attach
+        return cmd_attach(argv[1])
     if argv[:1] == ["share"]:
         parser = argparse.ArgumentParser(prog="dev share", description="Copy a file into this worktree's "
                                          ".dev/share/, log it and print its link on the session's share page.")

@@ -1598,7 +1598,7 @@ class CliTests(DevCase):
         self.start_agent(self.pane_of("proj/feat1"), prefix="export FOO=from-pane; ")
         agents = self.hc_live()
         self.assertEqual(1, len(agents))
-        self.assertTrue(agents[0]["name"].endswith("-claude"), agents[0])
+        self.assertEqual("dev-claude-1", agents[0]["name"])
         env = (self.wt("feat1") / ".dev/agent_env.txt").read_text()
         self.assertIn("FOO=from-pane\n", env)
         self.assertIn(f"TMUX_PANE={self.pane_of('proj/feat1')}\n", env)
@@ -1607,7 +1607,7 @@ class CliTests(DevCase):
                          "-c", str(self.wt("feat1"))).stdout.strip()
         self.sh("tmux", "send-keys", "-t", window, "unset FOO", "Enter")
         self.start_agent(window)
-        self.assertEqual(["", "-2"], sorted(t["name"].split("claude")[1] for t in self.hc_live()))
+        self.assertEqual(["dev-claude-1", "dev-claude-2"], sorted(t["name"] for t in self.hc_live()))
         self.assertIn("FOO=\n", (self.wt("feat1") / ".dev/agent_env.txt").read_text())
         self.assertIn("claude: idle", self.dev("ls"))
 

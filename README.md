@@ -134,6 +134,7 @@ For reverse-proxy HTTPS setup, `curl` uploads, and `share.json` options, see [do
 
 - `~/.local/share/dev-cli/worktrees/<repo>/<name>/`: the worktrees, each with its `.dev/`
 - `~/.local/share/dev-cli/archive/<repo>/<name>/<time>/`: what `dev rm` archived
+- `~/.local/share/dev-cli/agents.jsonl`: the names each agent had
 - `~/.local/share/dev-cli/releases/<tag>/`: the installed releases
 - `~/.config/dev-cli/`: your settings, and a script per repository in `hooks/` that runs in each new worktree
 - `~/.local/state/dev-cli/`: the socket of the server the agents run in
@@ -155,7 +156,7 @@ Then it copies the Claude Code, Codex, Grok, Antigravity and OpenCode sessions r
 
 - `src/dev`: entry point
 - `src/cli/`: command implementations (`main.py`, `worktrees.py`, `branches.py`, `ls.py`, `remove.py`, `share.py`, `archive.py`)
-- `src/common/`: shared code (`runtime.py`, `repositories.py`, `sessions.py`, `agents.py`, `sharing.py`); `cli/` and `web/` import from `common/` and not from each other
+- `src/common/`: shared code (`runtime.py`, `repositories.py`, `sessions.py`, `agents.py`, `names.py`, `sharing.py`); `cli/` and `web/` import from `common/` and not from each other
 - `src/web/`: HTTP and WebSocket server (`server.py`, `tree.py`, `terminal.py`) and frontend (`index.html`, `style.css`, `app.js`)
 - `src/dev-install`: the installer, a file that needs none of the others, and `src/install/`, what it copies out of a release
 

@@ -1,0 +1,300 @@
+"""The names agents have and are shown by."""
+
+import contextlib
+import fcntl
+import json
+import os
+import re
+import sqlite3
+import sys
+import unittest
+
+from support import DEV, DevCase
+
+sys.path.insert(0, str(DEV.parent))
+from common.names import Titles, codex_on_screen, shown_names, title_slug  # noqa: E402
+
+CODEX_ID, AGY_ID = "01a2adb5-f9ca-76f3-aa2f-b7d8be237895", "8c0f1d6e-0000-4000-8000-000000000001"
+
+
+class NameTests(DevCase):
+    def setUp(self):
+        super().setUp()
+        self.agent_setup()
+
+    def start(self, branch, kind="claude"):
+        self.dev(branch)
+        pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full(f'proj/{branch}')}:",
+                       "-c", str(self.wt(branch))).stdout.strip()
+        return self.start_agent(pane, kind=kind)
+
+    def say(self, name, text):
+        self.sh("herdr-core", "send", name, text, env=self.hc_env())
+
+    def listed(self):
+        """The names dev ls -l shows."""
+        return sorted(line.split()[0] for line in self.dev("ls", "-l").splitlines() if line.endswith("(hc)"))
+
+    def shows(self, *names):
+        self.wait_for(lambda: self.listed() == sorted(names), f"dev ls -l to show {names}, not {self.listed()}")
+
+    def records(self):
+        """{an agent's id: the names it had}"""
+        found = {}
+        for line in (self.home / ".local/share/dev-cli/agents.jsonl").read_text(errors="replace").splitlines():
+            with contextlib.suppress(ValueError, TypeError):
+                entry = json.loads(line)
+                name = entry.get("name") if isinstance(entry, dict) else None
+                found.setdefault(entry["id"], []).append(name) if name else None
+        return found
+
+    def test_an_agent_has_a_number_of_its_own_and_until_it_has_a_title_the_first_free_one_of_its_worktree(self):
+        first = self.start("one")
+        self.assertEqual(["dev-claude-1", "dev-codex-2", "dev-codex-3", "dev-codex-4"],
+                         [first, self.start("one", "codex"), self.start("one", "codex"), self.start("two", "codex")])
+        self.shows("proj-claude-one-1", "proj-codex-one-1", "proj-codex-one-2", "proj-codex-two-1")
+        self.sh("herdr-core", "kill", "dev-codex-2", env=self.hc_env(), check=False)
+        self.wait_for(lambda: len(self.hc_live()) == 3, "it to end")
+        self.assertEqual("dev-codex-5", self.start("one", "codex"))
+        self.shows("proj-claude-one-1", "proj-codex-one-1", "proj-codex-one-2", "proj-codex-two-1")
+        # Each id is another's, also of two that had the same name.
+        self.assertEqual(5, len(self.records()))
+
+    def test_an_agent_in_the_main_checkout(self):
+        self.dev("main")
+        (self.main / ".dev").mkdir(exist_ok=True)
+        self.start_agent(self.pane_of("proj"))
+        self.shows("proj-claude-main-1")
+
+    def test_a_number_is_not_given_again_and_an_id_not_even_when_the_record_is_lost(self):
+        def restart():
+            self.dev("close", "-f", "one")
+            self.sh("herdr-core", "server", "stop", env=self.hc_env())
+
+        self.start("one")
+        [first] = self.records()
+        restart()
+        self.assertEqual("dev-codex-2", self.start("one", "codex"))
+        restart()
+        record = self.home / ".local/share/dev-cli/agents.jsonl"
+        record.write_bytes(b"\xff\xfe\x00 no record\n[1]\n{\"id\": 5, \"ref\": null}\n{\"id\": \"cut o")
+        self.assertEqual("dev-claude-1", self.start("one"))
+        self.assertEqual([True], [again != first for again in self.records()])
+        record.unlink()
+        self.assertEqual("dev-claude-2", self.start("one"))  # The one that runs still counts.
+
+    def test_an_agent_starts_and_is_listed_when_the_record_cannot_be_written(self):
+        record = self.home / ".local/share/dev-cli/agents.jsonl"
+        record.mkdir(parents=True)
+        self.assertEqual("dev-claude-1", self.start("one"))
+        self.say("dev-claude-1", "title Fix the login")
+        self.shows("proj-claude-fix-the-login")
+
+    def test_an_agent_is_shown_by_its_title_and_every_name_it_had_is_kept(self):
+        first, second = self.start("one"), self.start("two")
+        self.say(first, "title Fix the login")
+        self.shows("proj-claude-fix-the-login", "proj-claude-two-1")
+        # Two alike get their numbers, wherever they run.
+        self.say(second, "title Fix: the login!")
+        self.shows("proj-claude-fix-the-login-1", "proj-claude-fix-the-login-2")
+        self.say(second, "title \u6f22\u5b57 \u3092\u76f4\u3059")
+        self.shows("proj-claude-fix-the-login", "proj-claude-\u6f22\u5b57-\u3092\u76f4\u3059")
+        self.say(second, "title Claude Code")  # No title again, as in a new session.
+        self.shows("proj-claude-fix-the-login", "proj-claude-two-1")
+        ids = {t["name"]: t["labels"]["dev.id"] for t in self.hc_live()}
+        self.dev("close", "-f", "one")
+        self.assertEqual(["proj-claude-one-1", "proj-claude-fix-the-login", "proj-claude-fix-the-login-1", "proj-claude-fix-the-login"],
+                         self.records()[ids[first]])
+        self.assertEqual(["proj-claude-two-1", "proj-claude-fix-the-login-2", "proj-claude-\u6f22\u5b57-\u3092\u76f4\u3059",
+                          "proj-claude-two-1"], self.records()[ids[second]])
+
+    def test_a_name_claude_was_given_goes_before_its_terminals_title(self):
+        self.start("one")
+        [terminal] = self.hc_live()
+        name = lambda text, source: self.write(f".claude/sessions/{terminal['pid']}.json", {
+            "pid": terminal["pid"], "sessionId": "11111111-aaaa", "name": text, "nameSource": source})
+        name("one-4f", "derived")
+        self.shows("proj-claude-one-1")
+        self.say("dev-claude-1", "title Made by the terminal")
+        self.shows("proj-claude-made-by-the-terminal")
+        name("My own name", "user")
+        self.shows("proj-claude-my-own-name")
+        # One Claude Code made stays in the record after /clear, so it counts by the transcript of the session.
+        name("Of the last session", "auto")
+        self.say("dev-claude-1", "title Claude Code")
+        self.shows("proj-claude-one-1")
+        folder = re.sub("[^A-Za-z0-9]", "-", str(self.wt("one")))
+        self.write(f".claude/projects/{folder}/11111111-aaaa.jsonl", {"type": "ai-title", "aiTitle": "Of this session"})
+        self.shows("proj-claude-of-this-session")
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc")
+    def test_the_name_codex_records_goes_before_its_terminals_title_when_its_session_is_certain(self):
+        self.start("one", "codex")
+        self.write(".codex/session_index.jsonl", {"id": CODEX_ID, "thread_name": "Made by Codex"}, {"id": CODEX_ID, "thread_name": "My own"})
+        self.say("dev-codex-1", "title Made by Codex | proj")
+        self.shows("proj-codex-made-by-codex")
+        for n, session in enumerate((CODEX_ID, CODEX_ID[:-1] + "0")):
+            lock = self.home / f".codex/thread-writer-locks/{session}.lock"
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            lock.write_text("")
+            self.say("dev-codex-1", f"open {lock}")
+            self.shows("proj-codex-made-by-codex" if n else "proj-codex-my-own")  # With two, which is on the screen?
+
+    def agy_conversation(self, cid, title, parent=""):
+        agy = self.home / ".gemini/antigravity-cli"
+        (agy / "conversations").mkdir(parents=True, exist_ok=True)
+        with contextlib.closing(sqlite3.connect(agy / "conversation_summaries.db")) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id text PRIMARY KEY, title text, "
+                       "parent_conversation_id text)")
+            db.execute("REPLACE INTO conversation_summaries VALUES (?, ?, ?)", (cid, title, parent))
+        (agy / f"conversations/{cid}.db").write_text("")
+        return agy / f"conversations/{cid}.db"
+
+    def test_antigravitys_name_is_of_the_conversation_its_process_has_open(self):
+        self.agy_conversation(AGY_ID, "Explain the ground plane")
+        self.agy_conversation("sub", "A subagent's", AGY_ID)
+        self.start("one", "agy")
+        self.agy_conversation("other", "Of one that ended here")
+        self.shows("proj-agy-one-1")
+        if os.path.isdir("/proc/self/fd"):
+            for cid in (AGY_ID, "sub"):
+                self.say("dev-agy-1", f"open {self.home}/.gemini/antigravity-cli/conversations/{cid}.db")
+            self.shows("proj-agy-explain-the-ground-plane")
+            self.agy_conversation(AGY_ID, "Given with rename")
+            self.shows("proj-agy-given-with-rename")
+        self.assertNotIn("proj-agy-of-one-that-ended-here", sum(self.records().values(), []))
+
+    def test_codexs_name_is_only_one_it_gave_a_session_whatever_its_terminal_title_has(self):
+        self.start("one", "codex")
+        long = "A name that goes on and on, until nobody reads it to its end"
+        self.write(".codex/session_index.jsonl", {"id": CODEX_ID, "thread_name": "Fix the login"}, {"id": "b", "thread_name": "Fix"},
+                   {"id": "c", "thread_name": long}, {"id": "d", "thread_name": "one"})
+        for title, name in (("gpt-6 | 84% left", "one-1"), ("one", "one-1"), ("gpt-6 | 83% left", "one-1"), ("\u280b Fix the login | proj", "fix-the-login"),
+                            ("gpt-6 | Fix | 83%", "fix"), ("Fixes | one", "one-1"), (long[:40] + "... | one", "a-name-that-goes-on"), ("one | one", "one")):
+            self.say("dev-codex-1", f"title {title}")
+            self.wait_for(lambda: self.hc_live()[0]["title"] == title, "the title")
+            self.assertEqual([f"proj-codex-{name}"], self.listed(), title)
+
+    def test_an_agent_starts_beside_terminals_without_a_name(self):
+        self.start("one")
+        self.say("dev-claude-1", "run herdr-core run --bg --no-parent sleep 300")
+        self.sh("herdr-core", "run", "--bg", "--no-parent", "--label", "dev.session=proj/one", "sleep", "300", env=self.hc_env())
+        self.wait_for(lambda: len(self.hc_live()) == 3, "three terminals")
+        self.dev("two")
+        pane = self.pane_of("proj/two")
+        self.sh("tmux", "send-keys", "-t", pane, f"export PATH={self.root / 'bin'}:$PATH; {sys.executable} {DEV} __agent claude", "Enter")
+        self.wait_for(lambda: "proj-claude-two-1" in self.listed(), "the agent")
+        self.assertEqual(3, len(self.listed()))
+        self.assertIn("agent: running", self.dev("ls"))  # Of no kind.
+        self.dev("close", "-f", "one")
+        self.wait_for(lambda: self.listed() == ["proj-claude-two-1"], "only the other to run")
+
+    def test_an_agent_starts_whatever_is_wrong_with_the_lock_and_the_record(self):
+        data = self.home / ".local/share/dev-cli"
+        self.start("one")
+        (data / "locks/agents").unlink()
+        (data / "locks/agents").mkdir()
+        self.assertEqual("dev-claude-2", self.start("one"))
+        with (data / "agents.jsonl").open("a") as file:
+            file.write(json.dumps({"id": "x", "name": "y", "ref": "dev-codex-" + "9" * 5000}) + "\n")
+        self.assertEqual("dev-claude-3", self.start("one"))
+        with (data / "agents.jsonl").open("a") as file:  # The highest number there is, so the next is not counted.
+            file.write(json.dumps({"id": "x", "name": "y", "ref": "dev-codex-" + "9" * 9}) + "\n")
+        self.assertEqual("dev-claude-1000000000", self.start("one"))
+        self.assertRegex(self.start("one"), "^dev-claude-[0-9a-f]{16}$")
+        self.shows(*(f"proj-claude-one-{n}" for n in range(1, 6)))
+
+    def test_dev_close_and_dev_rm_refuse_with_the_names_shown(self):
+        self.start("one")
+        self.say("dev-claude-1", "title Fix the login")
+        self.shows("proj-claude-fix-the-login")
+        self.assertEqual("0o600", oct((self.home / ".local/share/dev-cli/agents.jsonl").stat().st_mode & 0o777))
+        for command in ("close", "rm"):
+            self.assertIn("\nproj-claude-fix-the-login  idle (hc)", self.dev(command, "one", ok=False))
+
+    def test_an_agent_herdr_core_has_under_another_name_is_listed_and_closed(self):
+        self.start("one", "codex")
+        self.dev("two")
+        self.sh("herdr-core", "run", "--bg", "--no-parent", "--rm", "--name", "d9-codex", "--cwd", str(self.wt("two")), "--label",
+                "dev.session=proj/two", "--label", "dev.kind=codex", "codex", env=self.hc_env())
+        self.shows("d9-codex", "proj-codex-one-1")
+        self.assertIn("d9-codex", self.dev("close", "two", ok=False))
+        self.dev("close", "-f", "two")
+        self.wait_for(lambda: len(self.hc_live()) == 1, "it to end")
+
+    def test_a_codex_title_is_a_whole_field_that_is_a_name_and_not_the_project(self):
+        names = {"homelab", "master", "Fix CI", "power-board: fix it", "A long one that Codex cuts short somewhere"}
+        for title, places, found in (
+                ("Fix CI | homelab", ("homelab",), "Fix CI"), ("homelab | Fix CI", ("homelab",), "Fix CI"),
+                ("homelab", ("homelab",), ""), ("\u280b homelab", ("homelab",), ""), ("homelab | homelab", ("homelab",), "homelab"),
+                ("\u280b homelab | homelab", ("homelab",), "homelab"), ("homelab | rev3", ("rev3", "homelab"), "homelab"),
+                ("Fix CI | master | homelab", ("homelab",), ""), ("Fix CI now | homelab", ("homelab",), ""), ("x | y", (), ""),
+                ("[ ! ] Action Required | gpt | power-board: fix it | b", ("b",), "power-board: fix it"),
+                ("A long one that Codex cuts... | b", ("b",), "A long one that Codex cuts\u2026"),
+                ("Fix CI | a-very-long-folder-name-cut-...", ("a-very-long-folder-name-cut-short",), "Fix CI")):
+            self.assertEqual(found, codex_on_screen(title, names, places), title)
+
+    def test_a_claude_title_is_found_however_far_back_and_read_on_from_there(self):
+        titles, big = Titles(), {"type": "user", "message": "x" * 700000}
+        log = self.write("a.jsonl", {"type": "custom-title", "customTitle": "Given"}, big, {"type": "ai-title", "aiTitle": "Made"}, big)
+        self.assertEqual("Given", titles.transcript(log))
+        log = self.write("b.jsonl", big, {"type": "ai-title", "aiTitle": "Made"}, big, big)
+        self.assertEqual("Made", titles.transcript(log))
+        with log.open("rb+") as file:  # What was read is not read again.
+            file.write(b"\0" * 100000)
+        half = json.dumps({"type": "ai-title", "aiTitle": "Made again"})
+        for text, title in ((half[:20], "Made"), (half[20:] + "\n", "Made again"), (json.dumps(big) + "\n", "Made again"),
+                            (json.dumps({"type": "custom-title", "customTitle": "Given"}) + "\n", "Given"), (half + "\n", "Given")):
+            with log.open("a") as file:
+                file.write(text)
+            self.assertEqual(title, titles.transcript(log))
+        self.write("b.jsonl", {"type": "ai-title", "aiTitle": "Of another"})
+        self.assertEqual("Of another", titles.transcript(log))
+        self.assertEqual("", titles.transcript(self.home / "none.jsonl"))
+
+    def test_an_agent_without_a_pane_is_attached_again_by_the_name_shown(self):
+        self.start("one")
+        self.sh("tmux", "kill-window", "-t", f"={self.full('proj/one')}:1")
+        self.say("dev-claude-1", "title Fix the login")
+        self.shows("proj-claude-fix-the-login")
+        self.assertIn("proj-claude-one-1", self.dev("__attach", "proj-claude-one-1", ok=False))
+        self.sh("tmux", "send-keys", "-t", self.pane_of("proj/one"),
+                f"export PATH={self.root / 'bin'}:$PATH; {sys.executable} {DEV} __attach proj-claude-fix-the-login", "Enter")
+        self.wait_for(lambda: "got: title Fix the login" in self.sh("tmux", "capture-pane", "-p", "-t", self.pane_of("proj/one")).stdout, "its screen")
+
+    def test_an_agent_that_waits_for_another_to_start_says_so(self):
+        self.start("one")
+        with (self.home / ".local/share/dev-cli/locks/agents").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.dev("two")
+            pane = self.pane_of("proj/two")
+            self.sh("tmux", "send-keys", "-t", pane, f"export PATH={self.root / 'bin'}:$PATH; {sys.executable} {DEV} __agent claude", "Enter")
+            self.wait_for(lambda: "waiting for another agent to start" in self.sh("tmux", "capture-pane", "-p", "-t", pane).stdout, "the message")
+        self.shows("proj-claude-one-1", "proj-claude-two-1")
+
+    def test_a_title_becomes_a_short_part_of_a_name(self):
+        for title, slug in (("Move the gauge connector", "move-the-gauge-connector"), ("Caf\u00e9: fix #12!", "caf\u00e9-fix-12"),
+                            ("Cafe\u0301", "caf\u00e9"), ("Gr\u00f6\u00dfe pr\u00fcfen", "gr\u00f6\u00dfe-pr\u00fcfen"),
+                            ("\u6f22\u5b57", "\u6f22\u5b57"), ("\u0939\u093f\u0928\u094d\u0926\u0940", "\u0939\u093f\u0928\u094d\u0926\u0940"),
+                            ("naming_test-1", "naming-test-1"), ("\U0001f680 !?", ""), ("one two three four five six", "one-two-three-four-five"),
+                            ("x" * 90, "x" * 40)):
+            self.assertEqual(slug, title_slug(title))
+
+    def test_no_two_agents_are_shown_alike(self):
+        def shown(*agents):
+            return [*shown_names([(session, {"kind": "codex", "title": title, "ref": ref}, first)
+                                  for session, title, ref, first in agents]).values()]
+
+        names = shown(("proj/a", "fix", "dev-codex-7", "proj-codex-a-1"), ("proj/b", "Fix", "dev-codex-8", "proj-codex-b-1"),
+                      ("proj/c", "fix 7", "dev-codex-9", "proj-codex-c-1"), ("proj/a", "", "dev-codex-10", "proj-codex-a-2"),
+                      ("proj/c", "a 2", "dev-codex-11", "proj-codex-c-2"))
+        self.assertEqual(5, len(set(names)), names)
+        self.assertEqual(4, len({name.casefold() for name in shown(
+            ("p", "Fix", "dev-codex-1", "f"), ("p", "fix", "dev-codex-2", "f"), ("p", "Fix 1", "dev-codex-3", "f"),
+            ("p", "Fix 1 3", "dev-codex-4", "f"))}))
+        # Nor as the name another has in herdr-core.
+        self.assertEqual(["dev-codex-main-1"], shown(("dev", "3", "dev-codex-9", "dev-codex-main-1")))
+
+
+if __name__ == "__main__":
+    unittest.main()

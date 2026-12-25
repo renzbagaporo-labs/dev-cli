@@ -7,7 +7,8 @@ from pathlib import Path
 
 from cli.archive import archive_sessions, latest_archive, new_archive
 from cli.branches import born, remove_branch
-from common.agents import agent_lines, kill_agents
+from common.agents import kill_agents
+from common.names import agent_lines
 from common.repositories import find, foreign, label, main_checkout, named, repo, repo_lock, worktree_lock, worktrees
 from common.runtime import ARCHIVE, LOCK, Fail, git, ident, refuse, slug, tmux
 from common.sessions import (

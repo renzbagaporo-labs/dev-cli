@@ -1,0 +1,323 @@
+"""What each running agent is about and is called: its session's title and its names."""
+
+import contextlib
+import functools
+import itertools
+import json
+import os
+import re
+import socket
+import sqlite3
+import unicodedata
+from pathlib import Path
+
+from common.agents import AGENTS, LASTING, NAMED, HcDown, agent_word, agents_of, attach, hc_agents, hc_binary, named, record
+from common.repositories import configured_name
+from common.runtime import Fail, git, read_lines, run, tmux
+from common.sessions import dev_sessions, is_dev_session
+
+# An agent's names, and what else its terminal title says besides the task, when a part of the title is only that.
+KINDS = {"claude": "claude|claude code", "codex": "codex|openai codex", "agy": "agy|antigravity", "grok": "grok|grok build",
+         "opencode": "opencode|oc", "cursor": "cursor|cursor agent|agent"}
+NO_TASK = "|".join(KINDS.values()) + "|ready|idle|working|thinking|running|waiting|starting|action required"
+TITLE_MAX = 120
+# How much of a title goes in a name.
+NAME_WORDS, NAME_MAX = 5, 40
+
+
+def clean(text):
+    """A title from a terminal or an agent's file, which is any text at all, as one plain line of at most TITLE_MAX."""
+    text = "".join(" " if c.isspace() else c for c in str(text) if c.isspace() or unicodedata.category(c)[0] != "C")
+    text = " ".join(text.split())
+    return text if len(text) <= TITLE_MAX else text[:TITLE_MAX - 1].rstrip() + "\N{HORIZONTAL ELLIPSIS}"
+
+
+def task_in(title, places=()):
+    """The task a terminal title names, "" when it names none: without a spinner or status sign, and the agent's name,
+    its state and places, the folder and the like, at either end."""
+    def said(part):
+        word = part.strip("[]()!.\N{HORIZONTAL ELLIPSIS} ").lower()
+        return (not word or word in known or re.fullmatch(NO_TASK, word)
+                or re.fullmatch(r"[~/]\S*", part)
+                or re.match(AGENTS + r"(-agent)? (resume\b|-)", word))  # Or its title for a command.
+
+    if re.match(r"\S+@\S+: ?[~/]", title):  # A shell's own title.
+        return ""
+    known = {str(place).lower() for place in places}
+    text = clean(title)
+    # Symbols, and what is drawn with punctuation; a bracket, a quote, #, @, $ or / may begin a task.
+    signs = lambda c: unicodedata.category(c) in ("So", "Sk") or c in " *\u00b7\u2022\u2026-\u2013\u2014|:"
+    text = "".join(itertools.dropwhile(signs, text))
+    parts = re.split(r"( [-|\u00b7\u2022\u2013\u2014] |: )", text)  # Each second one a separator.
+    while parts and said(parts[0]):
+        parts = parts[2:]
+    while parts and said(parts[-1]):
+        parts = parts[:-2]
+    return "".join(parts).strip(" |")
+
+
+def titles_in(file, start, end):
+    """{custom-title: the title given to the session, ai-title: the one Claude Code made} of the part of a transcript, a
+    file, from start to end, the latest of each. Read from its end, in growing steps, until one that was given."""
+    found, rest, step = {}, b"", 1 << 18
+    while end > start and "custom-title" not in found:
+        at = max(start, end - step)
+        file.seek(at)
+        text = file.read(end - at) + rest
+        rest, _, text = text.partition(b"\n") if at > start else (b"", b"", text)  # A line that begins further back.
+        for line in reversed(text.split(b"\n")) if b'-title"' in text else ():
+            if b'-title"' in line[:200]:
+                with contextlib.suppress(ValueError, AttributeError, TypeError, RecursionError):
+                    entry = json.loads(line)
+                    if title := entry.get("customTitle") or entry.get("aiTitle"):
+                        found.setdefault(entry.get("type"), title)
+        end, step = at, min(step * 4, 1 << 24)
+    return found
+
+
+def codex_titles(index):
+    """{session id: its names}, the latest last, of Codex's session_index.jsonl, to which a new name is appended."""
+    found = {}
+    for entry in read_lines(index):
+        if isinstance(entry.get("id"), str) and (name := clean(entry.get("thread_name") or "")):
+            found.setdefault(entry["id"], []).append(name)
+    return found
+
+
+def codex_on_screen(title, names, places):
+    """The one of names, those Codex gave its sessions, that is a field of its terminal title. Which fields there are, in
+    which order, is up to a setting of Codex; by default they are the name and the project. The project is the first
+    of places that is a field, and that one field is no name, though a session may be called the same. "" without a
+    name, or with two."""
+    def same(field, name):  # A long one is cut short with three dots.
+        return field == name or field.endswith("...") and len(field) > 20 and name.startswith(field[:-3])
+
+    fields = [re.sub(r"^[^\w\s] ", "", field) for field in clean(title).split(" | ")]  # Without a spinner.
+    for place in filter(None, places):
+        if at := [n for n, field in enumerate(fields) if same(field, place)]:
+            del fields[at[-1]]
+            break
+    found = {field if field in names else field[:-3].rstrip() + "\N{HORIZONTAL ELLIPSIS}"
+             for field in fields if field in names or any(same(field, name) for name in names)}
+    return found.pop() if len(found) == 1 else ""
+
+
+def agy_titles(db):
+    """{conversation id: title} of Antigravity's conversation_summaries.db, without its subagents': the title given with
+    /rename, else the one Antigravity made."""
+    with contextlib.closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=1)) as conn:
+        rows = conn.execute("SELECT conversation_id, title, parent_conversation_id FROM conversation_summaries")
+        return {cid: title or "" for cid, title, parent in rows if not parent}
+
+
+def opened(pid, pattern):
+    """What pattern's group matches in the paths of the files the process holds open; nothing where the system does
+    not tell."""
+    found = set()
+    with contextlib.suppress(OSError):
+        for link in os.scandir(f"/proc/{pid}/fd"):
+            with contextlib.suppress(OSError):
+                found |= set(re.findall(pattern, os.readlink(link.path)))
+    return found
+
+
+class Titles:
+    """The names agents' own files give their sessions, each file read again only when it changed."""
+    AGY = Path.home() / ".gemini/antigravity-cli"
+
+    def __init__(self):
+        self.files, self.logs = {}, {}
+
+    def read(self, path, parse, default):
+        try:
+            stamp = [(stat.st_mtime_ns, stat.st_size) for stat in (path.stat(), *(
+                log.stat() for log in [path.with_name(path.name + "-wal")] if log.exists()))]  # A database's latest.
+            if self.files.get(path, (None,))[0] != stamp:
+                self.files[path] = stamp, parse(path)
+            return self.files[path][1]
+        except (OSError, ValueError, TypeError, RecursionError, sqlite3.Error):
+            return default
+
+    def of_session(self, kind, session, folder):
+        """The name of the session with this id, that ran in folder; "" without one."""
+        if not re.fullmatch(r"[\w-]{8,64}", str(session)):
+            return ""
+        if kind == "codex":
+            return self.codex_names().get(session, [""])[-1]
+        if kind == "claude":
+            home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+            log = home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(folder)) / f"{session}.jsonl"
+            return clean(self.transcript(log))
+        if kind == "agy":
+            return clean(self.read(self.AGY / "conversation_summaries.db", agy_titles, {}).get(session, ""))
+        return ""
+
+    def transcript(self, log):
+        """The title of a Claude Code transcript: the one given to the session, else the one Claude Code made. Of one
+        read before, only what was added since."""
+        try:
+            stat = log.stat()
+            number, end, found = self.logs.get(log, (0, 0, {}))
+            if number != stat.st_ino or stat.st_size < end:  # Another file, or cut short.
+                end, found = 0, {}
+            if stat.st_size > end:
+                with log.open("rb") as file:  # From a little before, as the last line may have been half written.
+                    found = {**found, **titles_in(file, max(0, end - 4096), stat.st_size)}
+                self.logs[log] = stat.st_ino, stat.st_size, found
+        except OSError:
+            return ""
+        return found.get("custom-title") or found.get("ai-title") or ""
+
+    def codex_names(self):
+        """codex_titles, as they are now."""
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        return self.read(home / "session_index.jsonl", codex_titles, {})
+
+    def of_process(self, kind, pid, folder):
+        """(session id, its name) of the agent that is the process pid, by what the agent itself records of it; both ""
+        when that leaves a doubt which session is on its screen."""
+        if kind == "claude":  # Its sessions/<pid>.json, which it keeps up to date.
+            home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+            own = self.read(home / "sessions" / f"{pid}.json", lambda path: json.loads(path.read_text()), {})
+            if isinstance(own, dict) and str(own.get("pid")) == str(pid) and own.get("sessionId"):
+                # One it made itself stays there after /clear, when it is the last session's.
+                name = clean(own.get("name") or "") if own.get("nameSource") == "user" else ""
+                return own["sessionId"], name or self.of_session(kind, own["sessionId"], own.get("cwd") or folder)
+        if kind == "codex":  # Its own process has a lock per session it has loaded, unless codex share a server.
+            session = opened(pid, r"/(?:rollout-.*?-|thread-writer-locks/)([0-9a-f]{8}(?:-[0-9a-f]+){4})\.(?:jsonl|lock)$")
+        elif kind == "agy":
+            session = opened(pid, rf"^{re.escape(str(self.AGY))}/conversations/([\w-]+)\.db$") \
+                & self.read(self.AGY / "conversation_summaries.db", agy_titles, {}).keys()
+        else:
+            session = ()
+        if len(session) == 1:
+            return (only := next(iter(session))), self.of_session(kind, only, folder)
+        return "", ""
+
+
+def places_of(name, path, branch, repo_name):
+    """What live_agents asks of the session name: its folder, and the words a title in it may be made of."""
+    return path, {branch, repo_name, Path(path).name, *name.split("/")}
+
+
+def places():
+    """places_of for each open session."""
+    return {name: places_of(name, path, git(path, "branch", "--show-current", check=False).stdout.strip(),
+                            configured_name(path)) for _, name, path in dev_sessions()}
+
+
+def title_slug(title):
+    """The first words of a title as a part of a name: small letters and digits of any language, and -."""
+    kept = "".join(c if unicodedata.category(c)[0] in "LM" or c.isdecimal() else " " for c in unicodedata.normalize("NFC", title.lower()))
+    words = kept.split()[:NAME_WORDS]
+    while len(words) > 1 and len("-".join(words)) > NAME_MAX:
+        words.pop()
+    return "-".join(words)[:NAME_MAX]
+
+
+def shown_names(agents):
+    """{an agent's name in herdr-core: the name it is shown by}, for agents, [(session name, agent, the name until it has
+    a title)]: <repo>-<kind>-<title>, with the agent's number where two would be the same."""
+    names = {}
+    for session, agent, first in agents:
+        part = title_slug(agent["title"])
+        name = f"{session.partition('/')[0]}-{agent['kind']}-{part}" if part else first
+        names[agent["ref"]] = first if re.fullmatch(LASTING, name) else name  # As in a repository named dev.
+    # With its number one can still be the same as another, whose title ends in it.
+    while len(set(low := [name.casefold() for name in names.values()])) < len(low):
+        names = {ref: name if low.count(name.casefold()) == 1 else ref if name.endswith(tail := ref[ref.rfind("-"):])
+                 else name + tail for ref, name in names.items()}
+    return names
+
+
+@functools.cache
+def names_now():
+    """{an agent's name in herdr-core: the name it is shown by}, as a dev command needs it once."""
+    return {agent["ref"]: agent["name"] for agents in live_agents(Titles(), places()).values() for agent in agents}
+
+
+def cmd_attach(name):
+    """dev __attach <name>: this terminal on the running agent of this name, the one shown or the one in herdr-core."""
+    refs = {shown: ref for ref, shown in names_now().items()}
+    if name not in refs and name not in refs.values():
+        raise Fail(f"no running agent has the name {name}; dev ls -l lists them")
+    attach(refs.get(name, name))
+
+
+def agent_lines(name):
+    """A line per live agent of the session name, for dev ls -l and refusals."""
+    return [f"{names_now().get(terminal['name'], terminal['name'])}  {agent_word(terminal)} (hc)" for terminal in agents_of(name)]
+
+
+def live_agents(titles, places):
+    """{session name: its agents} for the open sessions, in the order of their panes: [{kind, title, state, session,
+    pane, name, ref, id}]. title is what the session is about, state one of idle, working and blocked, session its id
+    and pane the tmux window.pane, each "" when nothing tells it for certain. name is the one shown, by shown_names, ref
+    the one in herdr-core and id what tells it from any other for good; all are "" for an agent outside herdr-core.
+    places has (folder, words its title may be made of) for each session."""
+    try:
+        terminals = hc_agents() if hc_binary() else []
+    except (Fail, HcDown, OSError):
+        terminals = []
+    hc = {t["name"]: t for t in terminals}
+    children, commands = {}, {}
+    for line in run("ps", "-A", "-ww", "-o", "pid=,ppid=,command=", check=False).stdout.splitlines():
+        pid, parent, *command = line.split(None, 2)
+        commands[pid] = command[0].split() if command else []
+        children.setdefault(parent, []).append(pid)
+
+    def kind_of(pid):
+        words = commands.get(pid) or [""]
+        if any("/cursor-agent/" in word for word in words[:3]):
+            return "cursor"  # Which its command agent does not tell.
+        names = [Path(word).name.lower() for word in words[:2]]
+        # The program, or the script a runtime runs.
+        for name in names if re.fullmatch(r"node|bun|deno|python[\d.]*", names[0]) else names[:1]:
+            if match := re.fullmatch(AGENTS + r"(\.js|-.*)?", name):
+                return match[1]
+        return ""
+
+    def agents_in(pid):
+        """(kind, pid) of the agents under the process pid, kind an hc terminal for one attached there; what an agent
+        itself runs is not looked at."""
+        words = commands.get(pid) or [""]
+        if len(words) > 2 and Path(words[0]).name == "herdr-core" and words[1] == "attach":
+            return [(hc.pop(words[2]), "")] if words[2] in hc else []
+        if kind := kind_of(pid):
+            return [(kind, pid)]
+        return [found for child in children.get(pid, []) for found in agents_in(child)]
+
+    def add(name, kind, pid, title, pane_at):
+        state, ref, own, (folder, words) = "", "", "", places.get(name, ("", ()))
+        if isinstance(kind, dict):
+            terminal, state, ref, labels = kind, agent_word(kind), kind["name"], kind["labels"]
+            kind, title, own, firsts[ref] = labels.get("dev.kind") or "agent", terminal.get("title"), labels.get("dev.id", ""), \
+                labels.get("dev.first") or ref
+            pid = next((p for k, p in agents_in(str(terminal.get("pid"))) if k == kind), "")
+        session, recorded = titles.of_process(kind, pid, folder) if pid else ("", "")
+        if kind == "codex" and not recorded:
+            title, recorded = "", codex_on_screen(title or "", {name for names in titles.codex_names().values() for name in names},
+                                                  (Path(folder).name, name.partition("/")[0]))
+        found.setdefault(name, []).append({
+            "kind": kind, "title": recorded or task_in(title or "", words), "session": session, "pane": pane_at,
+            "state": state if state in ("idle", "working", "blocked") else "", "name": ref, "ref": ref, "id": own})
+
+    found, firsts, host = {}, {}, socket.gethostname()
+    # The title last, as it may hold anything; tmux's own is the host's name.
+    panes = tmux("list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}\t#{window_index}.#{pane_index}\t#{pane_title}",
+                 check=False)
+    for line in panes.stdout.splitlines():
+        full, pid, pane_at, title = [*line.split("\t", 3), "", "", ""][:4]
+        if is_dev_session(full):
+            for kind, agent_pid in agents_in(pid):
+                add(full[3:], kind, agent_pid, "" if title in (host, host.partition(".")[0]) else title, pane_at)
+    for terminal in [*hc.values()]:  # Those no pane shows.
+        add(terminal["labels"]["dev.session"], terminal, "", "", "")
+    ours = [(session, agent, firsts[agent["ref"]]) for session, agents in found.items() for agent in agents if agent["ref"]]
+    names, known = shown_names(ours), titles.read(NAMED, lambda path: named(), {})
+    for _, agent, _ in ours:
+        agent["name"] = names[agent["ref"]]
+    if fresh := [{"id": agent["id"], "name": agent["name"], "ref": agent["ref"], "kind": agent["kind"], "worktree": session}
+                 for session, agent, _ in ours if agent["id"] and agent["name"] != known.get(agent["id"])]:
+        record(fresh)
+    return found

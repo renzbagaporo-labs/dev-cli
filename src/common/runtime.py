@@ -2,6 +2,8 @@
 
 import contextlib
 import fcntl
+import json
+import math
 import os
 import re
 import subprocess
@@ -85,6 +87,27 @@ def held(name, waiting=None):
                 print(f"dev: waiting for {waiting}", file=sys.stderr)
             fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+def finite(number):
+    """A JSON number's float; ValueError for NaN and the infinities, which Python reads and writes and browsers refuse."""
+    value = float(number)
+    if not math.isfinite(value):
+        raise ValueError(number)
+    return value
+
+
+def read_lines(path):
+    """The objects of a JSON Lines file, without the lines that are none."""
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+    entries = []
+    for line in lines:
+        with contextlib.suppress(ValueError, RecursionError):
+            entries.append(json.loads(line, parse_constant=finite, parse_float=finite))
+    return [entry for entry in entries if isinstance(entry, dict)]
 
 
 def refuse(text, message):
