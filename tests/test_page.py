@@ -761,6 +761,37 @@ x = 1
         self.no_errors()
 
     @real_server
+    def test_signing_in_goes_on_to_the_address_asked_for_also_by_a_link_from_another_site(self):
+        self.dev("feat")
+        file = self.share(self.wt("feat"), "a.txt", "the text")
+        self.login("correct horse")
+        link = f"{self.url}proj/feat/#{file}"
+        window = Window(self, width=390, height=800)
+        window.call("Page.navigate", url=link)
+        window.until("document.activeElement?.name === 'password'")
+        self.assertEqual([], window.fits())
+        window.shot("sign-in-phone")
+        for password in ("wrong horse", "correct horse"):
+            window.js(f"document.querySelector('[name=password]').value = {json.dumps(password)}")
+            window.click("button")
+            if password == "wrong horse":
+                window.until("document.getElementById('said').innerText === 'That is not the password.'")
+        window.until("typeof state !== 'undefined' && !!state && document.body.innerText.includes('the text')")
+        self.assertEqual(link, window.js("location.href"))
+        # From a page of another site, the machine's address standing for one.
+        other = Window(self)
+        other.call("Page.navigate", url="data:text/html,<a href='%s'>x</a>" % link.replace("#", "%23"))
+        other.click("a")
+        other.until("typeof state !== 'undefined' && !!state && document.body.innerText.includes('the text')")
+        # An address with nothing at it says so, with a way on.
+        other.call("Page.navigate", url=f"{self.url}proj/feat/files/gone.png")
+        other.until("document.body.innerText.includes('gone.png is not among')")
+        self.assertEqual(self.url, other.js("document.querySelector('a').href"))
+        # Another password: the open page asks for it.
+        self.login("another one")
+        window.until("!!document.querySelector('[name=password]')")
+
+    @real_server
     def test_a_log_of_two_thousand_files_is_drawn_at_once(self):
         self.dev("feat")
         self.log_of(self.wt("feat"), *((f"{n // 3600:02}:{n // 60 % 60:02}:{n % 60:02}", f"plot-{n:04}.txt", "claude", f"aaaaaaaa-{n % 5}", {}) for n in range(0, 80000, 40)))

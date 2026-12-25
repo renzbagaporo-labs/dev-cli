@@ -153,9 +153,10 @@ class DevCase(unittest.TestCase):
             os.kill(pid, signal.SIGTERM)
             self.wait_for(lambda: self.server_pid() is None, "the share server to stop")
 
-    def sh(self, *command, cwd=None, check=True, env=None, stdin=subprocess.DEVNULL):
+    def sh(self, *command, cwd=None, check=True, env=None, stdin=subprocess.DEVNULL, given=None):
         result = subprocess.run(command, cwd=cwd or self.root, env={**self.env, **(env or {})},
-                                capture_output=True, text=True, stdin=stdin, timeout=120)
+                                capture_output=True, text=True, timeout=120,
+                                **({"stdin": stdin} if given is None else {"input": given}))
         if check and result.returncode:
             self.fail(f"{command} exited {result.returncode}:\n{result.stdout}{result.stderr}")
         return result
@@ -176,6 +177,10 @@ class DevCase(unittest.TestCase):
         # A crash exits 1 too: a refusal is dev's own message, never a traceback.
         self.assertNotIn("Traceback (most recent call last)", result.stderr)
         return result.stdout + result.stderr
+
+    def login(self, password):
+        """dev login with password on standard input, as a setup program gives it."""
+        return self.sh(sys.executable, str(self.program), "login", given=password).stdout
 
     def commit(self, where, message):
         path = self.root / where

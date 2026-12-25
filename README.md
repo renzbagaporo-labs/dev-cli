@@ -95,12 +95,13 @@ dev update
 | `dev close [<branch>] [-f]` | End the tmux session and keep the worktree (`-f` ends busy sessions) |
 | `dev rm [<branch>] [-D] [--keep-tmp]` | Archive `.dev/` and agent sessions, remove worktree, session, and merged branch |
 | `dev share [<file>] [-m <note>] [--curl]` | Print the page link, copy a file to `.dev/share/`, or print a `curl` upload command |
+| `dev login [--off]` | Set the password the pages ask for, or remove it |
 | `dev init [<ref>]` | Record or show the default base ref (`git config dev.base`), or initialize a repo if none |
 | `dev name [<name>]` | Print or set the repository's name (`git config dev.name`) |
 | `dev update` | Install the latest release unless pinned |
 | `dev --version` | Print the installed release tag |
 
-Outside a repository, `dev`, `dev ls`, `dev <repo>/<name>`, `dev close`, and `dev rm` work on open dev sessions (and with `-a` or `<repo>/<name>`, closed worktrees of named repositories). See [docs/reference.md](docs/reference.md) for all flags, branch resolution, hooks, and completion details.
+Outside a repository, these commands work on open dev sessions; `dev -a`, `dev ls -a` and `dev <repo>/<name>` also reach the closed worktrees of named repositories. See [docs/reference.md](docs/reference.md) for all flags, branch resolution, hooks, and completion details.
 
 ## In the browser
 
@@ -110,12 +111,20 @@ When `dev` opens a session, it starts one background HTTP server per machine; th
 - `/<repo>/` (main checkout) and `/<repo>/<name>/` (worktree) show shared files in `.dev/share/` and a browser terminal (`#/terminal`, a tmux client over WebSocket).
 - Pasting, dropping, or uploading files saves them in `.dev/share/`, logs them in `.dev/share/log.jsonl`, and notifies attached tmux clients. The page previews images, video, audio, CSV and TSV tables, Markdown (with Mermaid diagrams), code, sandboxed HTML, and PDFs.
 
-The server has no login, by design. It listens on every interface, on port 8765 unless `~/.config/dev-cli/share.json` names another. Anyone who can reach that port can:
+The server listens on every IPv4 interface, on port 8765 unless `~/.config/dev-cli/share.json` names another. Anyone who can reach that port can:
 
 - see your named repositories, worktrees and agents;
 - read the files in each worktree's `.dev/share/`;
 - send files to open sessions as you;
 - open the terminal of an open session and run commands there as you. `"terminal": false` in `share.json` turns the terminal off.
+
+To have all of that ask for a password, set one:
+
+```bash
+dev login
+```
+
+Each browser then signs in once and stays signed in for a year.
 
 For reverse-proxy HTTPS setup, `curl` uploads, and `share.json` options, see [docs/reference.md](docs/reference.md).
 

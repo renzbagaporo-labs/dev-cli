@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from common.agents import AGENTS
+from common.login import stored, upload_key
 from common.repositories import require_repo
 from common.runtime import Fail, run, tmux
 from common.sessions import dev_sessions, session
@@ -49,7 +50,9 @@ def cmd_share(file, note, sender, given_session, curl):
         start_server()  # For a session opened before dev had it, or a server that died.
     url = page_url(session(main, top))
     if curl:
-        return print(f"curl --data-binary @FILE \\\n  '{url}upload?name=FILE'")
+        password = stored()
+        key = f"-H 'Authorization: Bearer {upload_key(password)}' \\\n  " if password else ""
+        return print(f"curl {key}--data-binary @FILE \\\n  '{url}upload?name=FILE'")
     if file is None:
         return print(url)
     found, pid = agent()

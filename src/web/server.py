@@ -5,6 +5,7 @@ import contextlib
 import fcntl
 import gzip
 import hashlib
+import hmac
 import html
 import ipaddress
 import json
@@ -23,6 +24,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from common.agents import hc_stop
+from common.login import YEAR, matches, stored, ticket, upload_key, valid
 from common.runtime import CONFIG, ENTRY, HERE, LINK, RELEASES, SHARE, WEB, Fail, tmux
 from common.sessions import clients_of, dev_sessions, plain
 from common.sharing import configured_sites, safe_name, share_config, share_file, site, terminal_on
@@ -32,6 +34,7 @@ from web.tree import Tree
 # dev in the browser: the worktrees with their agents, and the files that pass between them and you.
 
 MAX_UPLOAD = 1 << 30
+COOKIE = "dev_login"
 POLL = 3  # seconds between the server's looks for an open dev session
 CDNS = "https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com"
 # Script runs in the page only with the nonce of its own answer, so nothing a shared file brings along can; and no
@@ -62,6 +65,7 @@ class ShareServer(ThreadingHTTPServer):
         self.connections, self.changed = 0, threading.Condition()
         self.tree = Tree()
         self.terminals = set()
+        self.guesses = threading.Lock()
 
     def start(self):
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -98,6 +102,7 @@ def serve(args):
     first, exits 0 when this release can."""
     if args == ["--check"]:
         page()
+        message()
         return
     if args:
         lock, server = os.fdopen(int(args[0]), "a"), ShareServer(0, int(args[1]))
@@ -106,6 +111,7 @@ def serve(args):
     else:
         lock, server = start_serving()
     server.start()
+    known = password_state()
     again = 0  # When to look for another release, later after one that could not take over.
     while dev_sessions():
         try:
@@ -115,6 +121,8 @@ def serve(args):
             print(f"dev: still serving from {ENTRY}: {error}", file=sys.stderr, flush=True)
             again = time.monotonic() + 20 * POLL
         end_leftovers(server)
+        if known != (known := password_state()):
+            end_terminals(server)  # Opened with the password there was, or with none.
         time.sleep(POLL)
     # The port first, then the lock: a server that starts once the lock is free can bind. A session
     # opened meanwhile found this one running and started none, so look once more.
@@ -127,6 +135,14 @@ def serve(args):
     lock.close()
     if dev_sessions():
         os.execv(sys.executable, [sys.executable, str(ENTRY), "__serve"])
+
+
+def password_state():
+    """Something that changes when the password does."""
+    try:
+        return stored()
+    except Fail:
+        return False
 
 
 def end_terminals(server):
@@ -207,13 +223,18 @@ def hand_over(server, lock, dev):
         server.start()
 
 
+def with_style(name):
+    return (HERE / "web" / name).read_text().replace("{{style}}\n", (HERE / "web/style.css").read_text())
+
+
+def message():
+    """The page that says one thing, or asks for the password."""
+    return with_style("message.html")
+
+
 def page():
     """The page, in one piece: web/index.html with its style and script in it."""
-    web = HERE / "web"
-    text = (web / "index.html").read_text()
-    for name, file in (("{{style}}\n", "style.css"), ("{{script}}\n", "app.js")):
-        text = text.replace(name, (web / file).read_text())
-    return text
+    return with_style("index.html").replace("{{script}}\n", (HERE / "web/app.js").read_text())
 
 
 def own_host(host):
@@ -230,6 +251,15 @@ def own_host(host):
         return True
     url, hosts = configured_sites()
     return name in {socket.gethostname().lower(), urlsplit(url).hostname, *(h.lower() for h in hosts)}
+
+
+SIGN_IN = """<h1>Sign in to dev</h1>
+<form class="grow" style="display: grid; gap: 14px">
+<input type="text" name="username" value="dev" autocomplete="username" hidden>
+<input class="field" type="password" name="password" aria-label="Password" placeholder="Password" autocomplete="current-password" required autofocus>
+<button class="btn primary">Sign in</button>
+<p id="said" role="alert"></p>
+</form>"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -296,6 +326,47 @@ class Handler(BaseHTTPRequestHandler):
         ours = [site(configured_sites()[0]), site(f"{origin.partition('://')[0]}://{self.headers.get('Host', '')}")]
         return site(origin) is not None and site(origin) in ours
 
+    def signed_in(self):
+        """Whether this request shows that its browser gave the password, or there is none to give."""
+        try:
+            found = stored()
+        except Fail:
+            return False
+        if not found:
+            return True
+        cookies = (part.strip().partition("=") for part in self.headers.get("Cookie", "").split(";"))
+        return any(name == COOKIE and valid(found, value) for name, _, value in cookies)
+
+    def may_upload(self):
+        """Whether this request has the key in the command of dev share --curl."""
+        with contextlib.suppress(Fail):
+            found = stored()
+            given = self.headers.get("Authorization", "").encode()
+            return bool(found) and hmac.compare_digest(given, f"Bearer {upload_key(found)}".encode())
+        return False
+
+    def sign_in(self):
+        """POST /login, the password its body: the answer has the cookie every other request shows."""
+        length = self.headers.get("Content-Length", "")
+        if not length.isdecimal() or int(length) > 4096:
+            return self.send(413, b"That is no password.")
+        given = self.rfile.read(int(length)).decode(errors="replace")
+        try:
+            found = stored()
+        except Fail as error:
+            return self.send(409, f"{error}.".encode())
+        if not found:
+            return self.send(200)
+        with self.server.guesses:  # One at a time, so that many at once guess no faster.
+            right = matches(given, found)
+            if not right:
+                time.sleep(0.5)
+        if not right:
+            return self.send(403, b"That is not the password.")
+        # Lax: a link followed from another site, a chat say, arrives signed in.
+        secure = "; Secure" if self.headers.get("Origin", "").startswith("https://") else ""
+        self.send(200, headers=[("Set-Cookie", f"{COOKIE}={ticket(found)}; Max-Age={YEAR}; Path=/; HttpOnly; SameSite=Lax{secure}")])
+
     def target(self):
         """(full, folder, name, rest) for the worktree the path starts with and the path after it, full None when
         its session is closed, and rest [] when the page's slash is missing; or None."""
@@ -319,11 +390,28 @@ class Handler(BaseHTTPRequestHandler):
         """The page, at an address depth folders below its root, which its links are relative to."""
         nonce = secrets.token_urlsafe(16)
         body = page().replace("{{title}}", html.escape(title)).replace("{{root}}", "../" * depth or "./")
+        self.send_html(code, body, nonce)
+
+    def send_html(self, code, body, nonce):
         self.send(code, body.replace("{{nonce}}", nonce).encode(), "text/html; charset=utf-8", [
             ("Content-Security-Policy", PAGE_CSP.format(nonce=nonce)), ("Referrer-Policy", "no-referrer"),
             ("X-Content-Type-Options", "nosniff")])
 
+    def send_message(self, code, title, body, text):
+        """body, HTML, on a page of its own where a person opened the address, else text."""
+        if "text/html" not in self.headers.get("Accept", ""):
+            return self.send(code, text.encode())
+        root = "../" * (urlsplit(self.path).path.count("/") - 1) or "./"
+        self.send_html(code, message().replace("{{title}}", title).replace("{{body}}", body).replace("{{root}}", root),
+                       secrets.token_urlsafe(16))
+
+    def missing(self, what):
+        self.send_message(404, "Not here", f"<h1>Not here</h1><p>{html.escape(what)}</p>"
+                          '<a class="btn" href="{{root}}">All worktrees</a>', what)
+
     def do_GET(self):
+        if not self.signed_in():  # The same whether or not there is something at the address.
+            return self.send_message(401, "Sign in to dev", SIGN_IN, "sign in at dev's page first")
         path = urlsplit(self.path).path
         if path == "/":
             return self.send_page(200, "dev", 0)
@@ -333,7 +421,7 @@ class Handler(BaseHTTPRequestHandler):
         if not found and re.fullmatch(r"/[^/]+(/[^/]+)?/", path):  # A link to a worktree that is gone: the page says so.
             return self.send_page(404, "dev", path.count("/") - 1)
         if not found or found[3] == ["upload"]:
-            return self.send(404, b"not found")
+            return self.missing("There is no worktree or page of dev's at this address.")
         _, folder, name, rest = found
         share = folder / ".dev/share"
         if rest == []:  # The page's links are relative, so it needs its slash.
@@ -373,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_file(self, share, name):
         path = share / name
         if name != safe_name(name) or name == "log.jsonl" or share.is_symlink() or path.is_symlink() or not path.is_file():
-            return self.send(404, b"not found")
+            return self.missing(f"{name} is not among this worktree's shared files.")
         ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
         if ctype.startswith("text/"):
             ctype += "; charset=utf-8"
@@ -408,6 +496,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.from_own_page():
             return self.send(403, b"not taken from another web page")
+        if self.path == "/login":
+            return self.sign_in()
+        if not self.signed_in() and not self.may_upload():
+            return self.send(401, b"sign in at dev's page first; for curl, dev share --curl prints a command with a key")
         found = self.target()
         if not found or found[3] != ["upload"]:
             return self.send(404, b"not found")

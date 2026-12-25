@@ -4,7 +4,7 @@
       Find the branch's worktree, or create it at
       $XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>, then switch to its tmux session,
       "<key> <repo>/<name>": the key is d and the first of 0-9, a-z, A-Z
-      that makes one no other session's name starts with, so tmux -t <key>
+      that makes one no other session's name starts with, so tmux switch -t <key>
       reaches it: d0, d1, ... da, ... dA. <name> is the branch as a C
       identifier: feat/my-fix is feat_my_fix. <repo> is git config dev.name,
       set on first use to the main checkout's folder name, or, when another
@@ -53,6 +53,11 @@
       tmux window.pane, else from you, me in the log; --from and --session say otherwise.
       Without a file, print the page's link. With --curl, print a curl
       command that sends FILE to the page from another machine.
+  dev login [--off]
+      Set the password the pages in the browser ask for, typed twice, or read
+      from standard input when that is no terminal. The same one again changes
+      nothing; another signs every browser out. --off removes it, and the pages
+      open without one, as they do until one is set.
   dev update
       Install dev's latest release, unless one is pinned. What runs goes on:
       the share server moves to the new release once no request is open, and
@@ -69,8 +74,9 @@ dev starts it on opening a session, and it ends once no dev session is open.
 It listens on 0.0.0.0, on the port in $XDG_CONFIG_HOME/dev-cli/share.json,
 8765 by default; <base> is the url there, else http://<address>:<port>,
 the address your terminal reached this machine at. Anyone who can reach
-the port can list the worktrees, read shared files, upload as you and type in
-the terminals of open sessions.
+the port, and has the password dev login set if there is one, can list the
+worktrees, read shared files, upload as you and type in the terminals of open
+sessions.
 
 Outside a repository dev knows the sessions it made that are open, and with
 -a every named repository's worktrees: dev picks one, dev ls lists them,
@@ -82,7 +88,7 @@ Bash completes every argument: dev __complete <words> prints the candidates.
 In a repository, its main checkout or any of its worktrees, dev works on that
 repository. In the main checkout it first runs git worktree repair, which
 reconnects the worktrees after the main checkout moved.
-A branch named ls, rm, name, close, share, init or update needs dev -- <branch>.
+A branch named ls, rm, name, close, share, login, init or update needs dev -- <branch>.
 """
 
 import argparse
@@ -94,8 +100,8 @@ from common.repositories import label, main_checkout, worktrees
 from common.runtime import HERE, LOCK, Fail, git, same, version
 from common.sessions import dev_sessions, managed_sessions
 
-SUBCOMMANDS = ("ls", "rm", "close", "name", "share", "init", "update")
-FLAGS = {"ls": ["-l", "-a"], "rm": ["-D", "--keep-tmp"], "close": ["-f"], "name": [], "init": [], "update": [],
+SUBCOMMANDS = ("ls", "rm", "close", "name", "share", "login", "init", "update")
+FLAGS = {"ls": ["-l", "-a"], "rm": ["-D", "--keep-tmp"], "close": ["-f"], "name": [], "init": [], "update": [], "login": ["--off"],
          "share": ["-m", "--from", "--session", "--curl"], None: ["--from", "--", "-a", "--version"]}
 
 
@@ -124,7 +130,7 @@ def cmd_complete(words):
         return out(FLAGS[sub])
     if sub == "init" and not positional:
         return out(refs(main)) if main else None
-    if sub in ("ls", "name", "share", "init", "update") or positional:  # Bash completes dev share's file itself.
+    if sub in ("ls", "name", "share", "login", "init", "update") or positional:  # Bash completes dev share's file itself.
         return
     if not main:
         return out(n for _, n, _ in (managed_sessions() if sub == "rm" else dev_sessions()))
@@ -186,6 +192,13 @@ def main(argv):
         args = parser.parse_args(argv[1:])
         from cli.share import cmd_share
         return cmd_share(args.file, args.note, args.sender, args.session, args.curl)
+    if argv[:1] == ["login"]:
+        parser = argparse.ArgumentParser(prog="dev login", description="Set the password the pages in the browser "
+                                         "ask for: typed twice, or read from standard input when that is no terminal.")
+        parser.add_argument("--off", action="store_true", help="remove the password")
+        args = parser.parse_args(argv[1:])
+        from cli.login import cmd_login
+        return cmd_login(args.off)
     if argv[:1] == ["ls"]:
         parser = argparse.ArgumentParser(prog="dev ls", description="This repository's worktrees, as a table; "
                                          "outside a repository, the open sessions.")

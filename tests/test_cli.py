@@ -1337,6 +1337,23 @@ class CliTests(DevCase):
         self.assertFalse((self.home / ".local/share/dev-cli/worktrees/proj@other/x").exists())
         self.assertEqual(1, len(self.entries()))
 
+    def test_login_keeps_a_hash_and_the_same_password_changes_nothing(self):
+        self.assertIn("there is no password", self.dev("login", "--off"))
+        self.assertIn("password set", self.login("correct horse\n"))
+        file = self.home / ".config/dev-cli/password"
+        kept = file.read_text()
+        self.assertEqual(0o600, file.stat().st_mode & 0o777)
+        self.assertNotIn("correct", kept)
+        self.assertIn("that is the password already", self.login("correct horse"))
+        self.assertEqual(kept, file.read_text())
+        self.assertIn("at least 8 characters", self.dev("login", ok=False))  # Nothing on standard input.
+        self.assertEqual(kept, file.read_text())
+        self.assertIn("password set", self.login("another one"))
+        self.assertNotEqual(kept, file.read_text())
+        self.assertEqual([file.name], [path.name for path in file.parent.iterdir() if "password" in path.name])
+        self.assertIn("password removed", self.dev("login", "--off"))
+        self.assertFalse(file.exists())
+
     def complete(self, *words, cwd=None):
         return self.dev("__complete", *words, cwd=cwd).split()
 
@@ -1348,9 +1365,9 @@ class CliTests(DevCase):
         self.dev("feat")
         self.dev("main")
         # dev <Tab>: subcommands and local branches; remote-only branches once nothing local matches.
-        self.assertEqual(["close", "feat", "init", "local-only", "ls", "main", "name", "rm", "share", "update"],
+        self.assertEqual(["close", "feat", "init", "local-only", "login", "ls", "main", "name", "rm", "share", "update"],
                          self.complete(""))
-        self.assertEqual(["local-only", "ls"], self.complete("l"))
+        self.assertEqual(["local-only", "login", "ls"], self.complete("l"))
         self.assertEqual(["remote-only"], self.complete("rem"))
         self.assertEqual(["--", "--from", "--version", "-a"], self.complete("-"))
         self.assertEqual([], self.complete("feat", ""))

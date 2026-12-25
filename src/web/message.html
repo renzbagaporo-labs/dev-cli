@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<link rel="icon" href="data:,">
+<style>
+{{style}}
+body { align-items: center; justify-content: center; padding: 20px; }
+main { width: 100%; max-width: 340px; display: grid; gap: 14px; }
+h1 { font-size: 20px; } p { overflow-wrap: anywhere; } .btn { min-height: 44px; } #said { color: var(--err); }
+</style>
+</head>
+<body>
+<main>{{body}}</main>
+<script nonce="{{nonce}}">
+let theme;
+try { theme = localStorage.getItem('theme'); } catch {}
+document.documentElement.dataset.theme = theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+const form = document.querySelector('form'), said = document.getElementById('said');
+form?.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const button = form.querySelector('button');
+  button.disabled = true; said.textContent = '';
+  try {
+    const r = await fetch(new URL('{{root}}login', location.href), { method: 'POST', body: form.elements.password.value });
+    if (r.ok) return location.reload();  // This address again, with the file after its #.
+    said.textContent = await r.text();
+  } catch { said.textContent = 'dev does not answer.'; }
+  button.disabled = false;
+  form.elements.password.select();
+});
+</script>
+</body>
+</html>

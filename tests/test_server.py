@@ -586,6 +586,78 @@ class ServerTests(DevCase):
         self.assertLess(sorted(took)[len(took) // 2], 0.5)
         self.assertLess(max(took), 3)
 
+    def sign_in(self, password, **headers):
+        """(status, the cookie as a browser sends it back, the whole Set-Cookie) of signing in."""
+        status, got, _ = self.request("POST", "/login", headers=headers, body=password.encode())
+        cookie = got.get("Set-Cookie", "")
+        return status, {"Cookie": cookie.partition(";")[0]}, cookie
+
+    @real_server
+    def test_with_a_password_nothing_is_had_without_signing_in(self):
+        self.dev("feat")
+        wt = self.wt("feat")
+        (wt / "a.txt").write_text("a")
+        file = self.dev("share", "a.txt", cwd=wt).strip().rpartition("#")[2]
+        self.assertEqual(200, self.request("GET", "/state")[0])
+        self.login("correct horse")
+        paths = ("/", "/state", "/proj/feat/", "/proj/feat", "/proj/feat/log", f"/proj/feat/files/{file}", "/proj/feat/terminal",
+                 "/proj/gone/", "/nothing/at/all")
+        for headers in ({}, {"Cookie": "dev_login="}, {"Cookie": "dev_login=9999999999."}, {"Cookie": "dev_login=\u00b2.x".encode().decode("latin-1")}):
+            # The same for what is there and what is not.
+            self.assertEqual({(401, b"sign in at dev's page first")}, {self.request("GET", path, headers=headers)[::2] for path in paths})
+        status, _, body = self.request("GET", "/proj/feat/", headers={"Accept": "text/html"})
+        self.assertEqual((401, True), (status, b'type="password"' in body))
+        self.assertEqual(401, self.request("POST", "/proj/feat/upload?name=x", body=b"x")[0])
+        self.assertEqual(403, self.sign_in("wrong horse")[0])
+        self.assertEqual(403, self.sign_in("correct horse", Origin="https://evil.example")[0])
+        status, signed, cookie = self.sign_in("correct horse")
+        self.assertEqual(200, status)
+        self.assertRegex(cookie, r"^dev_login=\d+\.[0-9a-f]{64}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax$")
+        self.assertEqual([200, 200, 200, 200], [self.request("GET", path, headers=signed)[0]
+                                                for path in ("/", "/state", "/proj/feat/", f"/proj/feat/files/{file}")])
+        # What it says of when it ends is under its seal.
+        later = {"Cookie": re.sub(r"=\d+", lambda found: f"={int(found[0][1:]) + 9}", signed["Cookie"])}
+        self.assertEqual(401, self.request("GET", "/", headers=later)[0])
+        self.assertEqual(404, self.request("GET", "/nothing/at/all", headers=signed)[0])
+
+    @real_server
+    def test_another_password_signs_every_browser_out_and_the_same_none(self):
+        self.dev("feat")
+        self.terminal("/proj/feat/terminal")
+        self.wait_for(self.web_sessions, "the terminal")
+        self.login("correct horse")
+        self.wait_for(lambda: not self.web_sessions(), "a terminal opened without a password to end")
+        signed = self.sign_in("correct horse")[1]
+        self.login("correct horse")
+        self.assertEqual(200, self.request("GET", "/", headers=signed)[0])
+        self.login("another one")
+        self.assertEqual(401, self.request("GET", "/", headers=signed)[0])
+        self.assertEqual(403, self.sign_in("correct horse")[0])
+        # A file that cannot be read lets nobody in, and says what puts it right.
+        (self.home / ".config/dev-cli/password").write_text("")
+        self.assertEqual(401, self.request("GET", "/")[0])
+        status, _, body = self.request("POST", "/login", body=b"another one")
+        self.assertEqual((409, True), (status, b"dev login sets the password again" in body))
+        self.dev("login", "--off")
+        self.assertEqual(200, self.request("GET", "/")[0])
+
+    @unittest.skipUnless(shutil.which("curl"), "needs curl")
+    @real_server
+    def test_with_a_password_share_curl_has_a_key_that_only_sends(self):
+        self.configure(f"http://127.0.0.1:{self.port}")
+        self.dev("feat")
+        self.login("correct horse")
+        wt = self.wt("feat")
+        out = self.dev("share", "--curl", cwd=wt)
+        shot = self.root / "shot.png"
+        shot.write_bytes(b"afar")
+        self.sh("sh", "-c", out.replace("@FILE", f"@{shot}").replace("name=FILE", "name=shot.png"))
+        self.assertEqual(["shot.png"], [entry["name"] for entry in self.shared(wt)])
+        key = {"Authorization": re.search("Bearer [0-9a-f]{64}", out)[0]}
+        self.assertEqual([401, 401], [self.request("GET", path, headers=key)[0] for path in ("/", "/proj/feat/terminal")])
+        self.login("another one")
+        self.assertEqual(401, self.request("POST", "/proj/feat/upload?name=x", headers=key, body=b"x")[0])
+
     @unittest.skipUnless(shutil.which("curl"), "needs curl")
     @real_server
     def test_share_curl_prints_a_command_that_sends_a_file_as_me(self):
