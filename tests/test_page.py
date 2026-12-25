@@ -534,7 +534,7 @@ class PageTests(DevCase):
         window.shot("sending_slow_1280_light")
         os.kill(self.server_pid(), signal.SIGKILL)
         window.until("!$('failed').hidden && !sending")
-        window.until("!$('lost').hidden")
+        window.until("!document.querySelector('main .lost').hidden")
         window.shot("offline_retry_1280_light")
         self.assertEqual((["Retry"], 1), (window.text("#send"), len(window.text(".item"))))
         window.click("#send")  # With no one there it stays.
@@ -542,7 +542,7 @@ class PageTests(DevCase):
         self.assertEqual(1, len(window.text(".item")))
         time.sleep(5)
         self.dev("share", cwd=self.wt("feat"))
-        window.until("$('lost').hidden")  # By itself.
+        window.until("document.querySelector('main .lost').hidden")  # By itself.
         window.click("#send")
         window.until("$('tray').hidden")
         [entry] = self.shared(self.wt("feat"))
@@ -880,6 +880,14 @@ x = 1
         other = self.window("%/")
         self.assertIn("Nothing here is called %", other.text("#view")[0])
         self.no_errors()
+
+    @real_server
+    def test_a_phone_says_on_the_list_too_that_the_server_is_gone(self):
+        self.dev("feat")
+        window = self.window(width=390, height=700)
+        self.assertFalse(window.sees("#side .lost"))
+        self.stop_server()
+        window.until("document.querySelector('#side .lost').checkVisibility()")
 
     @real_server
     def test_the_header_stays_low_with_many_agents(self):

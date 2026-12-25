@@ -533,13 +533,14 @@ async function load(name) {
     digest(); logOf = name; logCount = got.length; route();
   } catch { /* The next poll asks again. */ } finally { if (loading === name) loading = ''; }
 }
+const offline = is => document.querySelectorAll('.lost').forEach(e => { e.hidden = !is; });
 let missed = 0;  // Polls in a row without an answer: one alone, as when a laptop wakes, is not worth a word.
 async function poll() {
   try {
     const got = await ask(ROOT + 'state');
     got.repos.forEach(x => x.worktrees.forEach(w => { w.repo = x.name; }));
-    state = got; missed = 0; $('lost').hidden = true;
-  } catch { $('lost').hidden = ++missed < 2 && !!state; return; }
+    state = got; missed = 0; offline(false);
+  } catch { offline(++missed >= 2 || !state); return; }
   const w = current();
   if (w && logOf === w.name && w.files !== logCount) load(w.name);
   route();
