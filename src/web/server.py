@@ -519,7 +519,7 @@ class Handler(BaseHTTPRequestHandler):
         note = query.get("note", [""])[0][:4000]
         upload = query.get("id", [""])[0][:64]  # The page's, the same for a file it sends again.
         try:
-            entry = share_file(folder / ".dev/share", Limited(self.rfile, length), name, note, "me", upload=upload)
+            entry = share_file(folder, Limited(self.rfile, length), name, note, "me", upload=upload)
         except Fail as e:
             return self.send(409, str(e).encode())
         except (ConnectionError, TimeoutError) as e:  # The client is gone; share_file dropped the .part.

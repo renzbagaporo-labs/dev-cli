@@ -12,7 +12,7 @@ import unicodedata
 from pathlib import Path
 
 from cli.share import agent as sender
-from cli.share import session_id, within
+from cli.share import for_agent, here, session_id, within
 from common.agents import AGENTS, HC_SOCKET, LASTING, HcBarred, HcDown, hc_agents, recorded
 from common.names import Titles, claude_session, codex_loaded, codex_log, live_agents, places, program_at
 from common.runtime import Fail, unmarked
@@ -37,24 +37,17 @@ def agents():
     return [{**a, "worktree": name} for name, found in live_agents(Titles(), places()).items() for a in found if a["ref"]]
 
 
-def here():
-    """The open session whose folder dev runs in, by its name, "" outside them."""
-    cwd = Path.cwd().resolve()
-    within = [(path, name) for _, name, path in dev_sessions() if Path(path).resolve() in (cwd, *cwd.parents)]
-    return max(within, key=lambda found: len(found[0]), default=("", ""))[1]
-
-
 def caller(others):
     """Who runs dev: the one of others it runs under, or {kind, worktree} of an agent that is none of them or that
     nothing tells for certain; None for you."""
-    kind, pid, own = sender()
-    if found := next((a for a in others if own and a["id"] == own), None):
+    kind, pid, labels = sender()
+    if found := next((a for a in others if a["id"] and a["id"] == labels.get("dev.id")), None):
         return {**found, "via": pid}
-    if kind == "me":
+    if kind in ("me", "agent"):
         kind = "claude" if os.environ.get("CLAUDECODE") else "codex" if os.environ.get("CODEX_THREAD_ID") else ""
     # What dev mcp runs is an agent's, also when nothing tells of what kind; and a sandbox can hide the processes outside.
     in_hc = os.environ.get("HC_TERMINAL_ID") and os.environ.get("HC_SOCKET") == str(HC_SOCKET)
-    return {"kind": kind, "worktree": here(), "via": pid} if kind or in_hc or os.environ.get("DEV_MCP") else None
+    return {"kind": kind, "worktree": here()[0], "via": pid} if kind or in_hc or for_agent() else None
 
 
 def former():
@@ -291,13 +284,17 @@ def to_codex(agent, who):
 
 def send_files(files, message, me, agent):
     """Put the files in the agent's worktree, as dev share does; their paths there."""
-    folder = next((path for _, name, path in dev_sessions() if name == agent["worktree"]), None)
-    if files and not folder:
+    if not files:
+        return []
+    folder = next((Path(path) for _, name, path in dev_sessions() if name == agent["worktree"]), None)
+    if not folder:
         raise Fail(f"the session {agent['worktree']} is closed, so there is no folder for the files; nothing is sent")
-    pid = (me or {}).get("via", "")
+    me = me or {"kind": "me"}
+    pid = me.get("via", "")
     with contextlib.ExitStack() as opened_files:
+        allowed = within(me["worktree"] if me.get("ref") else "")
         try:
-            sources = [opened_files.enter_context(open_file(file, within())) for file in files]  # All, before the first is sent.
+            sources = [opened_files.enter_context(open_file(file, allowed)) for file in files]  # All, before the first is sent.
         except Fail as error:
             raise Fail(f"{error}; nothing is sent")
         except OSError as error:
@@ -305,12 +302,12 @@ def send_files(files, message, me, agent):
         sent = []
         for file, src in zip(files, sources):
             try:
-                entry = share_file(Path(folder) / ".dev/share", src, file.name, message[:NOTE_MAX],
-                                   me["kind"] or "agent" if me else "me", (me or {}).get("session") or (session_id(pid) if pid else ""),
-                                   agent=(me or {}).get("id", ""), by=(me or {}).get("name", ""), to=agent["id"], to_name=agent["name"])
+                entry = share_file(folder, src, file.name, message[:NOTE_MAX], me["kind"] or "agent",
+                                   me.get("session") or (session_id(pid) if pid else ""), agent=me.get("id", ""), by=me.get("name", ""),
+                                   to=agent["id"], to_name=agent["name"], linked=not for_agent())
             except (OSError, Fail) as error:
                 raise Fail(f"cannot send {file}: {getattr(error, 'strerror', '') or error}; no message is sent{kept(sent)}")
-            sent.append(str(Path(folder) / ".dev/share" / entry["file"]))
+            sent.append(str(folder / ".dev/share" / entry["file"]))
         return sent
 
 
@@ -322,7 +319,7 @@ def cmd_tell(wanted, message, files):
     message = checked(message)
     others = agents()
     me = caller(others)
-    agent = find(others, former(), wanted, me, (me or {}).get("worktree") or here())
+    agent = find(others, former(), wanted, me, (me or {}).get("worktree") or here()[0])
     who = named(agent)
     if me and not me.get("ref") and me["worktree"] in ("", agent["worktree"]) and me["kind"] in ("", agent["kind"]):
         raise Fail(f"dev cannot tell which agent sends this, and it may be {who} itself; nothing is sent")

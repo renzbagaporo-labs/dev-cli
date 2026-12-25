@@ -1,13 +1,15 @@
 """Messages between agents: whom a name reaches, how each program takes one, and what is said of it."""
 
+import io
 import json
 import os
 import re
+import select
+import shlex
 import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -174,6 +176,40 @@ class NameTests(unittest.TestCase):
             self.assertEqual({b"worktree/inside"}, read)
             with mock.patch.object(sharing, "path_of", return_value=None), self.assertRaises(Fail):  # Where nothing tells.
                 sharing.open_file(root / "worktree/id", [root / "worktree"])
+
+    def test_what_is_written_stays_in_the_worktree_however_its_folders_change_meanwhile(self):
+        for swapped in (".dev", ".dev/share"):
+            with self.subTest(swapped), tempfile.TemporaryDirectory() as root:
+                root = Path(root).resolve()
+                (root / "worktree/.dev/share").mkdir(parents=True)
+                (root / "outside/share").mkdir(parents=True)
+                swapping = subprocess.Popen([sys.executable, "-c", """if True:
+                    import os, sys, time
+                    inside, outside = sys.argv[1:]
+                    def put(how, *paths):
+                        try:
+                            how(*paths)
+                        except OSError:  # What is tested has made a folder there.
+                            os.rename(inside, f"{inside}{time.time_ns()}")
+                            put(how, *paths)
+                    while True:
+                        os.rename(inside, inside + "-")
+                        put(os.symlink, outside, inside)
+                        os.unlink(inside)
+                        put(os.rename, inside + "-", inside)
+                    """, str(root / "worktree" / swapped), str(root / "outside")])
+                written, end = 0, time.monotonic() + 3
+                while time.monotonic() < end:
+                    try:
+                        sharing.share_file(root / "worktree", io.BytesIO(b"x"), "a", "", "codex", linked=False)
+                        written += 1
+                    except (Fail, OSError):
+                        pass
+                self.assertIsNone(swapping.poll())
+                swapping.kill()
+                swapping.wait()
+                self.assertEqual([Path("share")], [path.relative_to(root / "outside") for path in (root / "outside").rglob("*")])
+                self.assertTrue(written)
 
     def test_a_sender_is_the_developer_only_without_an_agent(self):
         self.assertIn("developer", letter("x", None, [])[0])
@@ -447,20 +483,31 @@ class TellTests(DevCase):
         for command in (("tell", "claude", "x"), ("ls", "-l")):
             self.assertEqual(1, len(self.dev(*command, ok=False).splitlines()))
 
-    def serve(self, cwd=None):
-        process = subprocess.Popen([sys.executable, str(self.program), "mcp"], cwd=cwd or self.main, env=self.env, text=True,
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        for end in (process.stderr.close, process.stdout.close, process.stdin.close, process.wait, process.kill):  # Last first.
-            self.addCleanup(end)
+    def serve(self, cwd=None, by="", **env):
+        """What asks a dev mcp: one that the agent by has started, else one of no agent."""
+        command = [sys.executable, str(self.program), "mcp"]
+        if by:
+            ways = [self.root / f"{by}.{way}" for way in ("in", "out")]
+            for way in ways:
+                os.mkfifo(way)
+            self.type(by, f"run {shlex.join(command)} < {ways[0]} > {ways[1]}")
+            process = None
+            stdin, stdout = ways[0].open("w"), ways[1].open()
+        else:
+            process = subprocess.Popen(command, cwd=cwd or self.main, env={**self.env, **env}, text=True,
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            stdin, stdout = process.stdin, process.stdout
+            for end in (process.stderr.close, process.wait, process.kill):  # Last first.
+                self.addCleanup(end)
+        self.addCleanup(stdout.close)
+        self.addCleanup(stdin.close)
 
         def ask(line):
             """The answer to a line, or to a request of the method and params given."""
-            process.stdin.write((line if isinstance(line, str) else json.dumps({"jsonrpc": "2.0", "id": 1, **line})) + "\n")
-            process.stdin.flush()
-            timer = threading.Timer(60, process.kill)
-            timer.start()
-            answer = json.loads(process.stdout.readline())
-            timer.cancel()
+            stdin.write((line if isinstance(line, str) else json.dumps({"jsonrpc": "2.0", "id": 1, **line})) + "\n")
+            stdin.flush()
+            self.assertTrue(select.select([stdout], [], [], 60)[0], "no answer")
+            answer = json.loads(stdout.readline())
             self.assertEqual("2.0", answer["jsonrpc"])
             return answer
 
@@ -517,6 +564,7 @@ class TellTests(DevCase):
     def test_mcp_tools_do_what_the_commands_do(self):
         claude, codex = self.started("one", title="Fix the login"), self.started("two", "codex")
         self.dev("main")
+        self.env["TMPDIR"] = str(self.root / "temporary")
         ask = self.serve()
         failed, text = self.use(ask, "agents")
         self.assertFalse(failed)
@@ -524,20 +572,23 @@ class TellTests(DevCase):
                            "kind": "claude", "title": "Fix the login", "state": "idle"},
                           {"name": "proj-codex-look-at-two", "id_name": codex, "worktree": "proj/two", "kind": "codex", "title": "Look at two",
                            "state": "idle"}], sorted(json.loads(text), key=lambda agent: agent["worktree"]))
-        (self.main / "-n.txt").write_text("notes")
-        failed, text = self.use(ask, "tell", agent="codex", message="--look at this", files=["-n.txt"])
+        temporary = self.root / "temporary"
+        temporary.mkdir()
+        for file in ("-n.txt", "first.txt"):
+            (temporary / file).write_text("notes")
+        failed, text = self.use(ask, "tell", agent="codex", message="--look at this", files=[str(temporary / "-n.txt")])
         self.assertFalse(failed, text)
         self.assertIn("queued", text)
         self.assertIn("\n--look at this\n", self.came("two", "codex"))
         # It is no agent dev knows that started this server, and still not the developer.
         self.assertIn("Message from a program in proj:", self.came("two", "codex"))
         self.assertEqual(("proj-codex-look-at-two", "agent"), tuple(self.shared(self.wt("two"))[0][key] for key in ("to_name", "from")))
-        self.assertFalse(self.use(ask, "share", file="first.txt", note=None)[0])
+        self.assertFalse(self.use(ask, "share", file=str(temporary / "first.txt"), note=None)[0])
         self.assertEqual("", self.shared(self.main)[-1]["note"])
         failed, text = self.use(ask, "tell", agent="nobody", message="x")
         self.assertTrue(failed)
         self.assertIn(claude, text)
-        failed, text = self.use(ask, "share", file="-n.txt", note="-the notes")
+        failed, text = self.use(ask, "share", file=str(temporary / "-n.txt"), note="-the notes")
         self.assertFalse(failed, text)
         entry = self.shared(self.main)[-1]
         self.assertTrue(text.endswith(f"/proj/#{entry['file']}"), text)
@@ -545,17 +596,20 @@ class TellTests(DevCase):
         self.assertTrue(self.use(ask, "share", file="nope")[0])
 
     def test_mcp_takes_files_only_from_the_worktree_and_the_folder_for_temporary_ones(self):
-        self.started("one")
-        other = self.started("two")
         temporary, wt = self.root / "temporary", self.wt("one")
         temporary.mkdir()
         self.env["TMPDIR"] = str(temporary)
+        name, other = self.started("one"), self.started("two")
         for file in (self.home / "id", self.main / "id", wt / "id", temporary / "id"):
             file.write_text("x")
         (wt / "link").symlink_to(self.home / "id")
         (wt / "folder").symlink_to(self.home)
         (wt / "inside").symlink_to(wt / "id")
-        ask = self.serve(wt)
+        # What git takes for the worktree is for the agent to say, by a .git of its own.
+        (wt / ".git").unlink()
+        self.sh("git", "init", "-q", str(wt))
+        self.sh("git", "-C", str(wt), "config", "core.worktree", str(self.home))
+        ask = self.serve(by=name)
         for file, taken in (("id", True), ("inside", True), (temporary / "id", True), (self.home / "id", False), (self.main / "id", False),
                             ("link", False), ("folder/id", False), (os.path.relpath(self.home / "id", wt), False), ("/dev/zero", False)):
             for tool, more in (("share", {"file": str(file)}), ("tell", {"agent": other, "message": "x", "files": [str(file)]})):
@@ -563,7 +617,33 @@ class TellTests(DevCase):
                 self.assertEqual(taken, not failed, text)
                 self.assertRegex(text, "http|delivered" if taken else "from there alone|not a regular file")
         self.assertEqual((3, 3), (len(self.shared(wt)), len(self.shared(self.wt("two")))))
-        self.assertEqual(0, self.sh(sys.executable, str(self.program), "share", str(self.home / "id"), cwd=wt).returncode)
+        self.assertFalse((self.home / ".dev").exists())
+        self.assertEqual(0, self.sh(sys.executable, str(self.program), "share", str(self.home / "id"), cwd=self.wt("two")).returncode)
+        # One dev does not know has no worktree dev can tell.
+        ask = self.serve(self.wt("two"), HC_TERMINAL_ID="t1", HC_SOCKET=self.hc_env()["HC_SOCKET"])
+        (self.wt("two") / "id").write_text("x")
+        self.assertTrue(self.use(ask, "share", file="id")[0])
+        self.assertFalse(self.use(ask, "share", file=str(temporary / "id"))[0])
+        last = self.shared(self.wt("two"))[-1]
+        self.assertEqual(("agent", None), (last["from"], last.get("by")))  # Not "me", which is the developer.
+
+    def test_mcp_writes_through_no_link_and_a_shell_through_a_dev_folder_the_developer_put_elsewhere(self):
+        name, other = self.started("one"), self.started("two")
+        for branch in ("one", "two"):
+            (self.root / branch).mkdir()
+            (self.wt(branch) / ".dev").rename(self.root / branch / "kept")
+            (self.wt(branch) / ".dev").symlink_to(self.root / branch / "kept")
+        (self.wt("one") / "a.txt").write_text("a")
+        ask = self.serve(by=name)
+        for tool, more in (("share", {"file": "a.txt"}), ("tell", {"agent": other, "message": "x", "files": ["a.txt"]})):
+            failed, text = self.use(ask, tool, **more)
+            self.assertTrue(failed)
+            self.assertIn("is a link", text)
+        self.assertEqual([], [*self.root.glob("*/kept/share")])
+        self.assertEqual("", self.came("two"))
+        self.dev("tell", other, "x", "--file", "a.txt", cwd=self.wt("one"))
+        self.dev("share", "a.txt", cwd=self.wt("one"))
+        self.assertEqual(["a", "a"], [path.read_text() for path in self.root.glob("*/kept/share/*a.txt")])
 
     def test_mcp_started_by_an_agent_sends_as_that_agent_without_its_environment(self):
         claude, codex = self.started("one"), self.started("two", "codex")

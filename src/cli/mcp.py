@@ -219,7 +219,7 @@ class Server:
 
     def share(self, number, file, note=""):
         me = caller(agents())
-        known = ["--from=agent"] if not me else [f"--session={me['session']}"] if me.get("session") else []
+        known = [f"--session={me['session']}"] if me and me.get("session") else []
         return self.dev(number, me, "share", f"-m={note}", *known, "--", file)
 
 

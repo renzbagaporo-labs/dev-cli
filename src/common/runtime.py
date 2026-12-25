@@ -115,13 +115,17 @@ def finite(number):
 
 
 def read_lines(path):
-    """The objects of a JSON Lines file, without the lines that are none."""
+    """objects_in a file, none of one that is not there."""
     try:
-        lines = path.read_text(errors="replace").splitlines()
+        return objects_in(path.read_text(errors="replace"))
     except FileNotFoundError:
         return []
+
+
+def objects_in(text):
+    """The objects of JSON Lines, without the lines that are none."""
     entries = []
-    for line in lines:
+    for line in text.splitlines():
         with contextlib.suppress(ValueError, RecursionError):
             entries.append(json.loads(line, parse_constant=finite, parse_float=finite))
     return [entry for entry in entries if isinstance(entry, dict)]

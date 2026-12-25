@@ -1,6 +1,7 @@
 """A worktree's shared files and their log, the page's addresses, and starting the server that has it."""
 
 import contextlib
+import errno
 import fcntl
 import functools
 import itertools
@@ -16,7 +17,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from common.runtime import CONFIG, ENTRY, SHARE, Fail, read_lines, tmux, unmarked
+from common.runtime import CONFIG, ENTRY, SHARE, Fail, objects_in, tmux, unmarked
 from common.sessions import pane_session
 
 def terminal_on():
@@ -114,83 +115,128 @@ def open_file(path, within=None):
     return file
 
 
-def share_file(share, src, name, note, sender, session_id="", pane="", upload="", agent="", by="", to="", to_name=""):
-    """Write src, a file object, into the folder share as a new file named for now and name, and log it; its entry.
+@contextlib.contextmanager
+def share_folder(root, linked):
+    """(.dev/share of the folder root, open, its path). Whatever is made, renamed or removed there goes by the open folder,
+    never by its path, as an agent may put a link in the place of a folder on the way. No link is followed below root, but
+    for .dev, which the developer may have put elsewhere, with linked.
+
+    Only share is made, never .dev or the folder above it, unless that folder is a main checkout,
+    whose .dev dev does not make: a worktree's .dev that is gone was taken by dev rm, and an upload
+    then is refused rather than taken and lost, or made a folder that blocks the worktree's return.
+    """
+    with contextlib.ExitStack() as opened:
+        def enter(path, flags, **given):
+            folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY | flags, **given)
+            opened.callback(os.close, folder)
+            return folder
+
+        path, stay = Path(root), os.O_NOFOLLOW
+        try:
+            folder = enter(path, 0)
+            for name, make, flags in ((".dev", (path / ".git").is_dir(), 0 if linked else stay), ("share", True, stay)):
+                path /= name
+                if make:
+                    with contextlib.suppress(FileExistsError):
+                        os.mkdir(name, dir_fd=folder)
+                folder = enter(name, flags, dir_fd=folder)
+        except FileNotFoundError:
+            raise Fail(f"{Path(root) / '.dev'} is gone, as dev rm takes it; nothing is shared")
+        except OSError as error:
+            if error.errno not in (errno.ENOTDIR, errno.ELOOP):
+                raise
+            raise Fail(f"{path} is a link, or no folder, which " + (
+                "dev share does not write through" if linked else "an agent's tools do not write through; the developer can use dev in "
+                "a shell"))
+        yield folder, path
+
+
+def share_file(root, src, name, note, sender, session_id="", pane="", upload="", agent="", by="", to="", to_name="", linked=True):
+    """Write src, a file object, into .dev/share of the folder root as a new file named for now and name, and log it; its
+    entry. linked is as for share_folder.
 
     agent is the id of the agent the file is from, by the name it has now; to and to_name are those of the one agent it is
     for, by dev tell.
 
     upload names one sending of a file: when the log has it, as after an answer that got lost, src is not kept and
     the entry is the one there.
-
-    Only share is made, never .dev or the folder above it, unless that folder is a main checkout,
-    whose .dev dev does not make: a worktree's .dev that is gone was taken by dev rm, and an upload
-    then is refused rather than taken and lost, or made a folder that blocks the worktree's return.
     """
-    if share.is_symlink():
-        raise Fail(f"{share} is a link, which dev share does not write through")
-    try:
-        share.mkdir(parents=(share.parent.parent / ".git").is_dir(), exist_ok=True)
-    except FileNotFoundError:
-        raise Fail(f"{share.parent} is gone, as dev rm takes it; nothing is shared")
-    try:
-        return write_share(share, src, name, note, sender, session_id, pane, upload, agent, by, to, to_name)
-    except FileNotFoundError:
-        raise Fail(f"{share} went while the file was written, as dev rm takes it; nothing is shared")
-
-
-def write_share(share, src, name, note, sender, session_id, pane, upload, agent, by, to, to_name):
-    if (share / "log.jsonl").is_symlink():
-        raise Fail(f"{share / 'log.jsonl'} is a link, which dev share does not write through")
-    # A file being written has a leading dot, which safe_name gives none, so none that was shared is taken for one.
-    for part in share.glob(".*.part"):  # Left by a server that was killed: whoever writes one holds its lock.
-        with contextlib.suppress(OSError), part.open("rb") as left:
-            if time.time() - part.stat().st_mtime > 5:
-                fcntl.flock(left, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                part.unlink()
-    stem = Path(time.strftime("%Y%m%d-%H%M%S-") + safe_name(name[-100:]))
-    for n in itertools.count():
-        target = share / (f"{stem.stem}-{n}{stem.suffix}" if n else stem.name)
-        part = target.with_name(f".{target.name}.part")
-        try:
-            out = part.open("xb")  # "x" claims the name; only its holder renames onto target.
-        except FileExistsError:
-            continue
-        if not target.exists():  # Checked after the claim, as the last holder may have just renamed.
-            break
-        out.close()
-        part.unlink()
-    entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "from": sender, "file": target.name,
-             "name": safe_name(name[-100:]), "size": 0, "note": note,
-             **({"session": session_id} if session_id else {}),
+    entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "from": sender, "file": "", "name": safe_name(name[-100:]), "size": 0,
+             "note": note, **({"session": session_id} if session_id else {}),
              **({"pane": pane} if pane else {}), **({"upload": upload} if upload else {}),
              **({"agent": agent, "by": by} if agent else {}), **({"to": to, "to_name": to_name} if to_name else {})}
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+    with share_folder(root, linked) as (share, path):
+        try:
+            return write_share(share, path, src, entry)
+        except FileNotFoundError:
+            raise Fail(f"{path} went while the file was written, as dev rm takes it; nothing is shared")
+
+
+def write_share(share, path, src, entry):
+    """share_file's work in the open folder share, which is the one at path."""
+    # A log that is a pipe does not hold it up.
+    at = lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666, dir_fd=share)
+    # A file being written has a leading dot, which safe_name gives none, so none that was shared is taken for one.
+    for part in os.listdir(share):  # Left by a server that was killed: whoever writes one holds its lock.
+        if re.fullmatch(r"\..*\.part", part):
+            with contextlib.suppress(OSError), open(part, "rb", opener=at) as left:
+                if time.time() - os.fstat(left.fileno()).st_mtime > 5:
+                    fcntl.flock(left, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    os.unlink(part, dir_fd=share)
+    stem = Path(time.strftime("%Y%m%d-%H%M%S-") + entry["name"])
+    for n in itertools.count():
+        target = f"{stem.stem}-{n}{stem.suffix}" if n else stem.name
+        part = f".{target}.part"
+        try:
+            out = open(part, "xb", opener=at)  # "x" claims the name; only its holder renames onto target.
+        except FileExistsError:
+            continue
+        if target not in os.listdir(share):  # Looked at after the claim, as the last holder may have just renamed.
+            break
+        out.close()
+        os.unlink(part, dir_fd=share)
+    entry["file"] = target
     try:
         with out:
             fcntl.flock(out, fcntl.LOCK_EX)
             shutil.copyfileobj(src, out, 1 << 20)
             out.flush()
-            entry["size"] = part.stat().st_size
-            with os.fdopen(os.open(share / "log.jsonl", flags, 0o644), "a") as log:
+            entry["size"] = os.fstat(out.fileno()).st_size
+            try:
+                log = open("log.jsonl", "a+", errors="replace", opener=at)
+            except OSError as error:
+                if error.errno != errno.ELOOP:
+                    raise
+                raise Fail(f"{path / 'log.jsonl'} is a link, which dev share does not write through")
+            with log:
                 fcntl.flock(log, fcntl.LOCK_EX)  # The server's threads and dev share append alike.
-                if upload and (sent := next((e for e in read_log(share) if e.get("upload") == upload), None)):
-                    part.unlink()
+                log.seek(0)
+                before = logged(log.read()) if entry.get("upload") else []
+                if sent := next((e for e in before if e.get("upload") == entry["upload"]), None):
+                    os.unlink(part, dir_fd=share)
                     return sent
-                part.rename(target)
+                if not os.path.samestat(os.stat(path), os.fstat(share)):
+                    raise FileNotFoundError  # Another folder is there now, where nobody would find the file.
+                os.rename(part, target, src_dir_fd=share, dst_dir_fd=share)
                 log.write(json.dumps(entry) + "\n")
         return entry
     except BaseException:  # Only on failure: once renamed, the .part name may be another upload's.
-        part.unlink(missing_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(part, dir_fd=share)
         raise
 
 
+def logged(text):
+    """The entries in the text of a log: those with a file and a time, as anything can append to it."""
+    return [entry for entry in objects_in(text) if isinstance(entry.get("file"), str) and isinstance(entry.get("time"), str)]
+
+
 def read_log(share):
-    """The entries of the log in the folder share: those with a file and a time, as anything can append to it."""
-    if share.is_symlink() or (share / "log.jsonl").is_symlink():
-        return []
-    return [entry for entry in read_lines(share / "log.jsonl")
-            if isinstance(entry.get("file"), str) and isinstance(entry.get("time"), str)]
+    """logged of the log in the folder share."""
+    log = share / "log.jsonl"
+    with contextlib.suppress(FileNotFoundError):
+        return [] if share.is_symlink() or log.is_symlink() else logged(log.read_text(errors="replace"))
+    return []
 
 
 def server_running():
