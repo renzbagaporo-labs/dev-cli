@@ -253,6 +253,8 @@ class NameTests(DevCase):
         with (folder / "ours.lock").open() as file:  # As the system has it.
             fcntl.flock(file, fcntl.LOCK_EX)
             self.assertIn(f"{at['ours']} ", Path("/proc/locks").read_text())
+        with mock.patch.object(Path, "read_text", return_value="pos:\t0\n"):  # Where the system does not tell the mount.
+            self.assertEqual("", lock_device(folder))
         locks = "".join(f"{n}: FLOCK  ADVISORY  {way} {pid} {where} 0 EOF\n" for n, (way, pid, where) in enumerate((
             ("WRITE", 7, at["ours"]), ("READ", 7, at["both"]), ("READ", 8, at["both"]), ("WRITE", 8, at["anothers"]),
             ("WRITE", 7, "ff:ff:" + at["elsewhere"].rpartition(":")[2]))))

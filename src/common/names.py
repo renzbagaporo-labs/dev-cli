@@ -132,11 +132,11 @@ def opened(pid, pattern):
 
 def lock_device(folder):
     """The device of the file system the folder is on, as /proc/locks has it, "00:2f" say; "" where nothing tells. On Btrfs
-    stat gives another."""
+    and some overlays stat gives another."""
     with contextlib.suppress(OSError):
         at = os.open(folder, os.O_RDONLY)
         try:
-            mount = re.search(r"^mnt_id:\s*(\d+)", Path(f"/proc/self/fdinfo/{at}").read_text(), re.M)[1]
+            mount = re.search(r"^mnt_id:\s*(\d+)|\Z", Path(f"/proc/self/fdinfo/{at}").read_text(), re.M)[1]
         finally:
             os.close(at)
         for line in Path("/proc/self/mountinfo").read_text().splitlines():
@@ -181,7 +181,7 @@ def codex_meta(log):
     meta = meta if isinstance(meta, dict) else {}
     # An older Codex wrote no thread_source, and a session it began has none when a newer one goes on with it: then source
     # tells, which is an object for a session that is not one of yours.
-    source = meta.get("thread_source") or ("user" if meta.get("source") in ("cli", "vscode", "exec", "mcp") else "")
+    source = meta.get("thread_source", "user" if meta.get("source") in ("cli", "vscode", "exec", "mcp") else "")
     return {**meta, "kind": {"user": "user", "tui_side_chat": "side", "subagent": "hidden", "guardian_review": "hidden",
                              "memory_consolidation": "hidden"}.get(source if isinstance(source, str) else "", "")}
 
@@ -297,7 +297,7 @@ class Titles:
         beside = {Path(folder).name for name, folder in folders.items() if name != session}
         if called(beside | {Path(str(meta.get("cwd", ""))).name for meta in others.values()} - {""}, shown):
             return "", "", "folder"
-        if len(fits) > 1:
+        if sum(called(names.get(one, []), shown) for one in ours) > 1:  # The title may still have a name one had.
             return "", shown, "two"
         if ours[fits[0]]["kind"] == "side":
             return "", shown, "side"

@@ -337,7 +337,7 @@ class TellTests(DevCase):
     def test_nothing_is_sent_to_an_agent_that_cannot_take_it_or_whose_session_is_not_certain(self):
         (self.root / "a.txt").write_text("a")
         for branch, kind, marks, why in (("agy", "agy", (), "Antigravity"), ("early", "claude", ("none",), "no session yet"),
-                                         ("forked", "codex", ("fork",), "two sessions of one name"), ("first", "codex", ("first",), "first prompt"),
+                                         ("forked", "codex", ("fork",), "have or had one name"), ("first", "codex", ("first",), "first prompt"),
                                          ("elsewhere", "codex", ("none",), "open in another Codex")):
             name = self.started(branch, kind, marks=marks)
             said = self.dev("tell", name, "hello", "--file", str(self.root / "a.txt"), ok=False)
@@ -393,9 +393,10 @@ class TellTests(DevCase):
         name = self.started("one", "codex", marks=("new",))
         logs = sorted((self.home / ".codex/sessions/2026/12/26").iterdir())
         lines = [log.read_text() for log in logs]
-        kinds = lambda **given: json.dumps({"payload": {**json.loads(lines[1])["payload"], **given}}) + "\n"
+        bare = {key: value for key, value in json.loads(lines[1])["payload"].items() if key != "thread_source"}
+        kinds = lambda **given: json.dumps({"payload": {**bare, **given}}) + "\n"
         # An older Codex wrote no thread_source.
-        for line, why in ((kinds(thread_source=None), ""), (kinds(thread_source=None, source={"subagent": "review"}), "kind"), ("{", "kind"),
+        for line, why in ((kinds(), ""), (kinds(source={"subagent": "review"}), "kind"), ("{", "kind"), (kinds(thread_source=False), "kind"),
                           (kinds(thread_source="of_tomorrow"), "kind"), (kinds(thread_source=["user"]), "kind"), (kinds(thread_source="guardian_review"), "")):
             logs[1].write_text(line)
             self.assertIn(why or "queued", self.dev("tell", name, "hello", ok=not why), line)
@@ -404,6 +405,9 @@ class TellTests(DevCase):
         self.write(".codex/session_index.jsonl", {"id": logs[0].stem[-36:], "thread_name": "Look at the wiring of the whole board"},
                    {"id": logs[1].stem[-36:], "thread_name": "Look at the wiring of..."})
         self.titled(name, "Look at the wiring of... | one")
+        self.assertIn("two sessions", self.dev("tell", name, "hello", ok=False))
+        with (self.home / ".codex/session_index.jsonl").open("a") as file:  # The screen may still have the name before.
+            file.write(json.dumps({"id": logs[0].stem[-36:], "thread_name": "Another name"}) + "\n")
         self.assertIn("two sessions", self.dev("tell", name, "hello", ok=False))
 
     def titled(self, name, title):

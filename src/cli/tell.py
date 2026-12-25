@@ -276,7 +276,7 @@ def to_codex(agent, who):
                      "press R in this one",
         "folder": "shows a session with the name of another worktree's folder, so its terminal title does not tell which of the two "
                   "it means. The developer can give the session another name with /rename",
-        "two": "has two sessions of one name loaded, and nothing tells which it shows. The developer can give the one it shows a name "
+        "two": "has two sessions loaded that have or had one name, and nothing tells which it shows. The developer can give the one it shows a name "
                "of its own with /rename; one left with /new, /clear or /resume is closed when it has been idle for a minute",
         "side": "shows a side chat (/side), and a message is for the session it belongs to, to which only the developer can go back",
         "namesake": "shows a session with a name that one open in another Codex has or had, and nothing tells which of them it is. "
