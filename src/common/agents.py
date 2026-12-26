@@ -216,11 +216,17 @@ def cmd_blocked():
             print(f"{blocked} blocked", flush=True)
 
 
-def move_agents(old, new):
-    """Have the agents of the session old belong to new, as it is called from now on."""
+def move_agents(new_session):
+    """Have each agent, by its terminal, belong to the session new_session(terminal) names, where it names one. Those that
+    live and could not be moved, by their names; one that ended meanwhile is none."""
+    left = []
     for terminal in hc_agents():
-        if terminal["labels"]["dev.session"] == old:
-            hc_call("terminal.label", terminal=terminal["name"], labels={"dev.session": new})
+        if session := new_session(terminal):
+            try:
+                hc_call("terminal.label", terminal=terminal["name"], labels={"dev.session": session})
+            except (Fail, HcDown):
+                left.append(terminal["name"])
+    return [terminal["name"] for terminal in hc_agents() if terminal["name"] in left] if left else []
 
 
 def agent_word(terminal):
@@ -327,6 +333,7 @@ def cmd_agent(kind, args):
     with contextlib.ExitStack() as locked:
         with contextlib.suppress(OSError):  # Better an agent without the lock than none.
             locked.enter_context(held("agents", "another agent to start"))  # Until it runs, so that no other takes its names.
+        full = client_session() or full  # dev name can have renamed it while this waited.
         name, first = names_for(kind, full[3:], hc_terminals())
         # The id tells it from any other for good, also should NAMED get lost and its number be given again.
         own = secrets.token_hex(8)

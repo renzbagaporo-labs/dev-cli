@@ -1,5 +1,6 @@
 """dev <branch>, dev and dev name: opening a worktree, picking one, and the repository's name."""
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -10,10 +11,10 @@ from cli.branches import add, full
 from common.agents import hc_agents, move_agents
 from common.names import refuse_running, unseen
 from common.repositories import (
-    claimed, configured_name, dev_worktrees, everywhere, foreign, label, main_checkout, named, owner, record, repo, repo_lock,
+    claimed, configured_name, dev_worktrees, everywhere, foreign, label, main_checkout, named, names_of, owner, record, repo, repo_lock,
     require_repo, valid_name, worktree_lock, worktrees,
 )
-from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, ident, refuse, run, same, slug, tmux
+from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, held, ident, refuse, run, slug, tmux
 from common.sessions import (
     client_session, clients_of, dev_sessions, keyed, kill_session, made_session, message, one_name, pick, session,
     session_for,
@@ -177,6 +178,9 @@ def rename(main, name):
     # Not repo(main), which refuses a clashing or invalid name: this is how it is fixed.
     current = configured_name(main)
     if name == current:
+        if [old for old in names_of(main) if old != name]:
+            hc_agents()
+            move_names(main, name)
         return
     valid_name(name, "the name given is")
     if holder := claimed(main, name, unless_gone=True):
@@ -186,31 +190,70 @@ def rename(main, name):
     refuse("\n".join(made), "this checkout has worktrees dev made, whose folders and sessions carry the "
            "current name; dev rm each first:")
     hc_agents()  # Fails before anything is changed when herdr-core, which has the agents' session, gives no answer.
+    with contextlib.suppress(Fail):
+        valid_name(current, "")  # Else it is no name, as an absolute path is none, and nothing under it is moved.
+        holder = owner(current)
+        # A copy of a main checkout carries the original's name: the original keeps its archive and hook.
+        if holder is None or not os.path.isdir(holder):
+            record(main, current)  # It stays recorded until all is moved from it.
     git(main, "config", "--local", "dev.name", name)
     record(main, name)
     repo.cache_clear()
-    try:
-        valid_name(current, "")
-    except Fail:
-        current = ""  # No name, as an absolute path is none: no file under it is moved or removed.
-    holder = owner(current) if current else None
-    # A copy of a main checkout carries the original's name: the original keeps its archive and hook.
-    ours = current and (holder is None or same(holder, main) or not os.path.isdir(holder))
-    if ours:
-        if holder is not None:
-            (NAMES / current).unlink()
-        old_session = keyed(slug(current), main)
-        if old_session:
-            tmux("rename-session", "-t", f"={old_session}", f"{old_session[:3]}{slug(name)}", check=False)
-        if old_session or not keyed(slug(current)):  # Else the session is another repository's.
-            move_agents(slug(current), slug(name))
-        # The archive, which dev <branch> restores from, and the hook go with the name.
-        for old, new in ((ARCHIVE / current, ARCHIVE / name), (HOOKS / current, HOOKS / name)):
-            if os.path.lexists(old):
-                if os.path.lexists(new):
-                    print(f"dev: {new} is there already, so {old} stays; move what you need from it by hand",
-                          file=sys.stderr)
-                else:
-                    new.parent.mkdir(parents=True, exist_ok=True)
-                    old.rename(new)
+    move_names(main, name)
+
+
+def move_names(main, name):
+    """Have all that goes by another name recorded for the checkout main go by name, and forget that one."""
+    for old in names_of(main):
+        if old == name:
+            continue
+        if left := move_name(main, old, name):
+            raise Fail(f"{main} is now {name}, but not all went with it from {old}: {'; '.join(left)}. "
+                       f"dev name {name} again moves the rest")
+        (NAMES / old).unlink()
     print(f"dev: {main} is now {name}; worktrees go under {WORKTREES / name}, sessions are {slug(name)}/<name>")
+
+
+def move_name(main, old, name):
+    """Move the sessions and agents, the archive and the hook that go by old to name; what could not be, each in words."""
+    left, before, after = [], slug(old), slug(name)
+    if before != after:
+        renamed = lambda own: own == before or own.startswith(f"{before}/")
+        other = claimed(main, old, unless_gone=True)  # Whose sessions have the same names, as those of my.app and my-app.
+        ours, stay = [], []
+        with held("agents", "another agent to start"):  # Which would start under the old name.
+            for full, own, at in dev_sessions():
+                if renamed(own) and not foreign(main, at):
+                    if tmux("rename-session", "-t", f"={full}", f"{full[:3]}{after}{own[len(before):]}", check=False).returncode \
+                            and keyed(own, main):
+                        left.append(f"tmux session {full} could not be renamed")
+                    else:
+                        ours.append(own)
+
+            def new_session(terminal):
+                own, folder = terminal["labels"]["dev.session"], Path(os.path.realpath(terminal.get("cwd") or "/"))
+                if not renamed(own):
+                    return None
+                if other and own not in ours and not folder.is_relative_to(os.path.realpath(main)):
+                    stay.append(terminal["name"])
+                    return None
+                return after + own[len(before):]
+
+            try:
+                left += [f"the agent {agent} could not be moved" for agent in move_agents(new_session)]
+            except Fail as error:
+                left.append(str(error))
+        if stay:
+            print(f"dev: left with {before}, as {other} gives its sessions the same names: {', '.join(stay)}", file=sys.stderr)
+    # The archive, which dev <branch> restores from, and the hook go with the name.
+    for had, new in ((ARCHIVE / old, ARCHIVE / name), (HOOKS / old, HOOKS / name)):
+        if os.path.lexists(had):
+            if os.path.lexists(new):
+                print(f"dev: {new} is there already, so {had} stays; move what you need from it by hand", file=sys.stderr)
+                continue
+            try:
+                new.parent.mkdir(parents=True, exist_ok=True)
+                had.rename(new)
+            except OSError as error:
+                left.append(f"{had} could not be moved: {error.strerror or error}")
+    return left

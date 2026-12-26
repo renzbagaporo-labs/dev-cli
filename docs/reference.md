@@ -137,7 +137,7 @@ dev name my-repo
 - Worktrees, archives, and hooks use `<repo>` directly; tmux session names and browser URLs replace characters outside `[A-Za-z0-9_@+-]` (such as `.`) with `-`.
 - Where two repositories have such names all the same, given by hand say, only one of them can have a session of a name open: `dev <branch>` in the other refuses, and `dev ls`, `dev close`, and `dev rm` there leave that session alone.
 - `dev name` prints the current name; `dev name <name>` sets a new name or fixes an invalid or colliding name.
-- `dev name <name>` renames the main checkout's open tmux session and moves the repository's archive and hook folders (leaving the old folder with a warning if the target already exists).
+- `dev name <name>` renames the main checkout's open tmux session and moves the repository's archive and hook folders (leaving the old folder with a warning if the target already exists). The agents go with it, also those of worktrees that are gone. When something could not be moved, `dev` says what, keeps the old name for this checkout, and `dev name <name>` again moves the rest.
 - `dev name <name>` is refused if the checkout has worktrees managed by `dev`, or if another existing checkout holds `<name>` or one with the same session names (a name whose recorded folder no longer exists can be taken over).
 
 Moved and copied checkouts, and unsupported folders:

@@ -103,6 +103,12 @@ def record(main, name):
     (NAMES / name).write_text(os.path.realpath(main) + "\n")
 
 
+def names_of(main):
+    """The names recorded for the checkout main: one, and those dev name has not moved everything from yet."""
+    return [file.name for file in (sorted(NAMES.iterdir()) if NAMES.is_dir() else [])
+            if (holder := owner(file.name)) and same(holder, main)]
+
+
 def claimed(main, name, unless_gone=False):
     """The other main checkout that holds name, or one its sessions would share their names with, as those of my.app and
     my-app; "" without one. A holder whose folder is gone keeps the name, since it may have moved and not yet run dev;

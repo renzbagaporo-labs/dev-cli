@@ -370,6 +370,47 @@ class NameTests(DevCase):
         self.sh("tmux", "kill-session", "-t", f"={self.full('other')}")
         self.assertEqual("no session claude: idle", self.ls()["other"]["state"].replace("changed ", ""))
 
+    def test_a_name_that_could_not_be_set_everywhere_is_said_and_set_the_next_time(self):
+        self.dev("main")
+        (self.main / ".dev").mkdir(exist_ok=True)
+        self.start_agent(self.pane_of("proj"))
+        gone, ends = self.start("gone"), self.start("ends")
+        for branch in ("gone", "ends"):  # Outside dev, so that the agents run on without session and worktree.
+            self.sh("tmux", "kill-session", "-t", f"={self.full(f'proj/{branch}')}")
+            self.git("worktree", "remove", "-f", "-f", str(self.wt(branch)))
+        archive = self.home / ".local/share/dev-cli/archive"
+        (archive / "proj/feat").mkdir(parents=True)
+        # As herdr-core ends an agent, or gives another error, when it is to be given its new session.
+        code = f"""if True:
+            import subprocess, sys
+            from common import agents
+            real = agents.hc_call
+            def call(method, *more, **given):
+                if method == "terminal.label" and given["terminal"] == {ends!r}:
+                    real("terminal.kill", terminal={ends!r})
+                if method == "terminal.label" and given["terminal"] == {gone!r}:
+                    raise agents.HcDown()
+                return real(method, *more, **given)
+            agents.hc_call = call
+            from cli.main import start
+            sys.argv = ["dev", "name", "other"]
+            start()
+            """
+        said = self.sh(sys.executable, "-c", code, cwd=self.main, env={"PYTHONPATH": str(DEV.parent)}, check=False)
+        self.assertEqual(1, said.returncode, said.stderr)
+        self.assertNotIn("Traceback", said.stderr)
+        self.assertIn(f"the agent {gone} could not be moved", said.stderr)
+        self.assertNotIn(ends, said.stderr)
+        self.assertEqual({"other", "proj/gone"}, {t["labels"]["dev.session"] for t in self.hc_live()})
+        self.assertEqual((True, False, True), (self.has_session("other"), (archive / "proj").exists(), (archive / "other/feat").exists()))
+        # Until it is done, no other checkout gets the name.
+        self.sh("git", "clone", "-q", "origin.git", "second/proj")
+        self.assertIn("proj is the name of another checkout", self.dev("name", "proj", cwd=self.root / "second/proj", ok=False))
+        self.dev("name", "other")
+        self.assertEqual({"other", "other/gone"}, {t["labels"]["dev.session"] for t in self.hc_live()})
+        self.assertEqual("", self.dev("name", "other"))
+        self.assertIn("is now proj", self.dev("name", "proj", cwd=self.root / "second/proj"))
+
     def test_the_last_title_of_an_agent_is_kept_but_not_each_of_many(self):
         self.start("one")
         log = self.home / ".local/share/dev-cli/agents.jsonl"
