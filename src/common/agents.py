@@ -196,10 +196,10 @@ def hc_terminals(**given):
             for t in hc_call("terminal.list", **given).get("terminals", [])]
 
 
-def hc_agents():
+def hc_agents(timeout=5):
     """The live agents dev started, of every session, as hc lists them; none while hc does not run."""
     try:
-        return [t for t in hc_terminals(timeout=5) if t.get("state") == "live" and t["labels"].get("dev.session")]
+        return [t for t in hc_terminals(timeout=timeout) if t.get("state") == "live" and t["labels"].get("dev.session")]
     except HcDown:
         return []
 

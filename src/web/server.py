@@ -28,8 +28,8 @@ from common.login import YEAR, matches, stored, ticket, upload_key, valid
 from common.runtime import CONFIG, ENTRY, HERE, LINK, RELEASES, SHARE, WEB, Fail, tmux
 from common.sessions import clients_of, dev_sessions, plain
 from common.sharing import configured_sites, safe_name, share_config, share_file, site, terminal_on
+from common.tree import Tree
 from web.terminal import Terminal
-from web.tree import Tree
 
 # dev in the browser: the worktrees with their agents, and the files that pass between them and you.
 

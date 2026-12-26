@@ -479,18 +479,19 @@ def unseen(name):
                      "in a shell shows it")
 
 
-def live_agents(titles):
+def live_agents(titles, timeout=5):
     """{session name: its agents}, those in the panes of the open sessions first, in the order of the panes, then those in
     herdr-core that none shows, whose session may be closed. An agent is one you open to work with: neither what an agent
     itself runs nor a headless run is one.
 
-    Each is {kind, title, state, session, pane, name, short, ref, id, first, pid, under, folder, worktree, terminal}. title is what
-    its session is about, session its id and pane the tmux window.pane, each "" when nothing tells it for certain. state is
-    as agent_word has it. name is the one shown, by shown_names, short that by short_name, ref the one in herdr-core, id what tells it from any other
-    for good and first its name until it has a title; all are "" for an agent outside herdr-core. pid is its process's,
-    under has those of the panes that show it, worktree is the session's name, folder where that works, terminal what
-    herdr-core has of the agent, {} outside."""
-    hc = {t["name"]: t for t in hc_agents()}
+    Each is {kind, title, state, session, pane, at, name, short, ref, id, first, pid, under, folder, worktree, terminal}. title is
+    what its session is about, session its id and pane the tmux window.pane, each "" when nothing tells it for certain. at is
+    that window and pane by their tmux ids, which stay theirs, and state as agent_word has it. name is the one shown, by
+    shown_names, short that by short_name, ref the one in herdr-core, id what tells it from any other for good and first its
+    name until it has a title; all are "" for an agent outside herdr-core. pid is its process's, under has those of the
+    panes that show it, worktree is the session's name, folder where that works, terminal what herdr-core has of the agent,
+    {} outside."""
+    hc = {t["name"]: t for t in hc_agents(timeout)}
     children, commands = {}, {}
     for pid, (parent, words) in processes().items():
         commands[pid] = words
@@ -512,16 +513,16 @@ def live_agents(titles):
             return [] if headless(kind, words[program_at(words) + 1:]) else [(kind, pid, pid)]
         return [(kind, own, child) for child in children.get(pid, []) for kind, own, _ in agents_in(child)]
 
-    def add(name, kind, pid, title, pane_at, under):
+    def add(name, kind, pid, title, pane_at, at, under):
         terminal = kind if isinstance(kind, dict) else {}
         ref, own, first = "", "", ""
         if terminal:
             ref, labels = terminal["name"], terminal["labels"]
             if labels["dev.session"] != name and labels["dev.session"] in folders:  # Its own, wherever it is shown.
-                name, pane_at, under = labels["dev.session"], "", ""
+                name, pane_at, at, under = labels["dev.session"], "", "", ""
             if shown := next((agent for agent in found.get(name, []) if agent["ref"] == ref), None):
                 shown["under"] |= {under} - {""}
-                shown["pane"] = shown["pane"] or pane_at
+                shown["pane"], shown["at"] = shown["pane"] or pane_at, shown["at"] or at
                 return
             title, own = terminal.get("title"), labels.get("dev.id", "")
             kind, first = labels.get("dev.kind") or "agent", labels.get("dev.first") or ref
@@ -534,21 +535,21 @@ def live_agents(titles):
             session, recorded = titles.of_process(kind, pid) if pid else ("", "")
         found.setdefault(name, []).append({
             "kind": kind, "title": recorded or task_in(title or "", places_of(name, folder)), "session": session, "pane": pane_at,
-            "state": agent_word(terminal), "name": ref, "short": "", "ref": ref, "id": own,
+            "at": at, "state": agent_word(terminal), "name": ref, "short": "", "ref": ref, "id": own,
             "first": first, "pid": pid, "under": {under} - {""}, "folder": folder, "worktree": name, "terminal": terminal})
 
     found, host = {}, socket.gethostname()
     # The title last, as it may hold anything; tmux's own is the host's name.
-    panes = tmux("list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}\t#{window_index}.#{pane_index}\t#{pane_title}",
-                 check=False)
+    panes = tmux("list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}\t#{window_index}.#{pane_index}\t"
+                 "#{window_id}.#{pane_id}\t#{pane_title}", check=False)
     for line in panes.stdout.splitlines():
-        full, pid, pane_at, title = [*line.split("\t", 3), "", "", ""][:4]
+        full, pid, pane_at, at, title = [*line.split("\t", 4), "", "", "", ""][:5]
         if is_dev_session(full):
             for kind, agent_pid, under in agents_in(pid):
-                add(full[3:], kind, agent_pid, "" if title in (host, host.partition(".")[0]) else title, pane_at, under)
+                add(full[3:], kind, agent_pid, "" if title in (host, host.partition(".")[0]) else title, pane_at, at, under)
     placed = {agent["ref"] for agents in found.values() for agent in agents}
     for ref in [ref for ref in hc if ref not in placed]:  # Those no pane shows.
-        add(hc[ref]["labels"]["dev.session"], hc[ref], "", "", "", "")
+        add(hc[ref]["labels"]["dev.session"], hc[ref], "", "", "", "", "")
     ours = [agent for agents in found.values() for agent in agents if agent["ref"]]
     names = shown_names([(agent["worktree"], agent, agent["first"]) for agent in ours])
     known = titles.read(NAMED, lambda path: named(), {})

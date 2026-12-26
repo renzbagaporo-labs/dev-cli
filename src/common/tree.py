@@ -1,4 +1,4 @@
-"""What the page's sidebar shows: every named repository's worktrees, with their agents."""
+"""Every named repository's worktrees with their agents, for the page's sidebar and dev -a."""
 
 import contextlib
 import os
@@ -15,19 +15,21 @@ from common.sharing import read_log, terminal_on
 
 
 class Tree:
-    """What the page's sidebar shows. However many pages are open, tmux and herdr-core are asked at most every LIVE
+    """What the page's sidebar and dev -a show. However many pages are open, tmux and herdr-core are asked at most every LIVE
     seconds. git is asked for the worktrees by a thread of its own, every GIT seconds while a page asks or when a
     session opens that is not among them, so a slow one keeps no answer waiting: the last list stands meanwhile."""
     LIVE, GIT, PATIENCE = 1.5, 10, 10
     SHOWN = "kind", "title", "state", "session", "pane", "name", "short", "ref", "id"  # What the page has of an agent.
 
-    def __init__(self):
+    def __init__(self, patience=5):
+        """patience: how many seconds herdr-core may take to answer."""
+        self.patience = patience
         self.lock = threading.Lock()
         self.repos = {}  # Each named repository to [(name, label, folder, is main)], replaced as a whole.
         self.listed = threading.Condition()
         self.listing, self.lists, self.last = False, 0, 0
         self.state, self.looked, self.live = None, 0, set()
-        self.titles, self.agents = Titles(), {}
+        self.titles, self.agents, self.shown = Titles(), {}, {}  # shown is what rows gave last.
 
     def refresh(self, older, wait=0):
         """List the worktrees again when the last list is more than older seconds old; wait at most wait seconds."""
@@ -100,10 +102,10 @@ class Tree:
             # The first page waits for the first list, any other shows the last.
             self.refresh(0 if set(live) - known - self.live else self.GIT, wait=0 if self.lists else 3)
             self.live = set(live)
-            repos = self.rows(live)
+            repos = self.shown = self.rows(live)
             unsure = ""
             try:
-                self.agents = live_agents(self.titles)
+                self.agents = live_agents(self.titles, self.patience)
             except Fail as error:
                 unsure = str(error)
             self.state = {"terminal": terminal_on(), "unsure": unsure, "repos": [{"name": repo_name, "worktrees": [
