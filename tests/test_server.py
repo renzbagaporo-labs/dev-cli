@@ -558,7 +558,7 @@ class ServerTests(DevCase):
                     '{"file": "d.txt", "time": "x", "size": -Infinity}', '{"time": "x"}', good, '{"a":' * 100000)
         self.wait_for(lambda: self.tree()["proj/feat"]["files"] == 1, "the one entry to be counted")
         self.assertEqual(1, strict(self.request("GET", "/state")[2])["repos"][0]["worktrees"][1]["files"])
-        self.assertEqual([good], strict(self.request("GET", "/proj/feat/log")[2]))
+        self.assertEqual([{**good, "gone": True}], strict(self.request("GET", "/proj/feat/log")[2]))
         # The agents' own files can be as odd.
         self.write(".codex/session_index.jsonl", {"id": ["x"], "thread_name": "a"}, {"id": "aaaaaaaa-1", "thread_name": 5})
         self.log_of(self.wt("feat"), {**good, "from": "codex", "session": "aaaaaaaa-1"})

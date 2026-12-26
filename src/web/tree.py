@@ -1,5 +1,6 @@
 """What the page's sidebar shows: every named repository's worktrees, with their agents and files."""
 
+import contextlib
 import os
 import threading
 import time
@@ -127,11 +128,16 @@ class Tree:
 
     def entries(self, folder):
         """The folder's log, an agent's entries with the title of the session they came from, where it has one, and by
-        the name the agent has now, or had last."""
-        entries = read_log(Path(folder) / ".dev/share")
+        the name the agent has now, or had last; "gone": true with one whose file is there no more."""
+        share, there = Path(folder) / ".dev/share", set()
+        entries = read_log(share)
+        with contextlib.suppress(OSError):
+            there = {*os.listdir(share)}
         with self.lock:
             names = self.titles.read(NAMED, lambda path: named(), {})
             for entry in entries:
+                if entry.get("file") not in there:
+                    entry["gone"] = True
                 for who, name in (("agent", "by"), ("to", "to_name")):
                     if isinstance(entry.get(who), str) and entry[who] in names:
                         entry[name] = names[entry[who]]

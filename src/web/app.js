@@ -415,9 +415,10 @@ function dropThumbs() { inView.disconnect(); due.clear(); for (const img of fetc
 
 function card(e) {
   const f = e.file, name = here(), same = copiesOf(e), newest = same.at(-1) === e, thumb = el('span', { className: 'thumb' });
-  if (IMG.test(f) && e.size <= THUMB_MAX) { const img = mark(el('img', { alt: '', decoding: 'async' }), { 'data-src': fileUrl(name, f) }); inView.observe(img); thumb.append(img); }
+  if (IMG.test(f) && e.size <= THUMB_MAX && !e.gone) { const img = mark(el('img', { alt: '', decoding: 'async' }), { 'data-src': fileUrl(name, f) }); inView.observe(img); thumb.append(img); }
   else thumb.append(el('b', { textContent: extOf(nameOf(e)) }));
-  if (same.length > 1) thumb.append(el('span', { className: 'pill' + (newest ? ' plain' : ''), textContent: newest ? 'latest of ' + same.length : 'newer exists' }));
+  if (e.gone) thumb.append(el('span', { className: 'pill', textContent: 'deleted' }));
+  else if (same.length > 1) thumb.append(el('span', { className: 'pill' + (newest ? ' plain' : ''), textContent: newest ? 'latest of ' + same.length : 'newer exists' }));
   return mark(el('a', { className: 'card' + (f === lit ? ' lit' : ''), href: urlOf(name) + '#' + encodeURIComponent(f) }, thumb,
     el('span', { className: 'cap' }, el('span', { className: 'top' }, el('strong', { className: 'grow cut', textContent: nameOf(e), title: f }), el('span', { className: 'mut', textContent: size(e.size) })),
       ...(e.note ? [el('span', { className: 'note', textContent: e.note })] : []))), { 'data-file': f });
@@ -439,13 +440,14 @@ function reader(e) {
   const labelled = (e, label) => mark(e, { 'aria-label': label, title: label });
   const button = (label, ic, fn, cls = '') => { const b = labelled(el('button', { type: 'button', className: 'btn square ' + cls, onclick: fn }, icon(ic)), label); acts.append(b); return b; };
   tools.append(labelled(el('button', { type: 'button', id: 'close-file', className: 'btn quiet square', onclick: closeReader }, icon('x')), 'Close'), el('strong', { className: 'cut', textContent: called, title: f }), acts);
-  button('Copy path', 'copy', () => copyText('.dev/share/' + f, 'Path copied'), 'primary');
+  if (!e.gone) button('Copy path', 'copy', () => copyText('.dev/share/' + f, 'Path copied'), 'primary');
   const doc = (...kids) => el('div', { className: 'doc' }, ...kids), show = node => stage.replaceChildren(node);
   // A page's script runs in an origin of its own: no cookie, no page, no network but the CDNs the server's CSP allows.
   const frame = () => el('iframe', HTML.test(f) ? { sandbox: 'allow-scripts', src: url, title: called } : { src: url, title: called });
   let text = null, other = null;  // The button from what a file shows to its source; there from the start, so that none moves.
   const flip = (a, b) => { let first = true; other.onclick = () => { first = !first; show(first ? a : b()); labelled(other, first ? 'Source' : 'Rendered'); mark(other, { 'aria-pressed': String(!first) }); }; other.disabled = false; show(a); };
-  if (IMG.test(f)) {
+  if (e.gone) show(empty('Deleted', `${called} is no longer in .dev/share.`));
+  else if (IMG.test(f)) {
     const img = el('img', { src: url, alt: called, title: 'Actual size', onclick: () => { img.title = img.classList.toggle('actual') ? 'Fit' : 'Actual size'; } });
     if (SVG.test(f)) img.classList.add('svg');
     show(img);
@@ -455,7 +457,7 @@ function reader(e) {
   else if (PDF.test(f) || HTML.test(f)) show(frame());
   else if (TEXT.test(f) && e.size < TEXT_MAX) show(empty('Loading', called));
   else show(empty(extOf(called) + ', ' + size(e.size), TEXT.test(f) ? 'Too large to show here. Download it, or copy its path.' : 'No preview for this type. Download it, or copy its path.'));
-  if (TEXT.test(f) && !SVG.test(f) && e.size < TEXT_MAX) {
+  if (TEXT.test(f) && !SVG.test(f) && e.size < TEXT_MAX && !e.gone) {
     const copy = button('Copy text', 'text', () => copyText(text, 'Text copied'));  // Loaded up front, so a copy runs within the click.
     copy.disabled = true;
     if (HTML.test(f) || MD.test(f)) { other = button('Source', 'code'); other.disabled = true; }
@@ -481,7 +483,7 @@ function reader(e) {
       } else show(source());
     }).catch(err => { if (!HTML.test(f)) show(empty('Could not load it', err.message)); });
   }
-  acts.append(labelled(el('a', { className: 'btn square', href: url, download: f }, icon('download')), 'Download'),
+  if (!e.gone) acts.append(labelled(el('a', { className: 'btn square', href: url, download: f }, icon('download')), 'Download'),
     labelled(el('a', { className: 'btn square', href: url, target: '_blank', rel: 'noopener' }, icon('tab')), 'Open in a new tab'));
   const step = (label, ic, x) => labelled(el('a', { className: 'btn square', href: link(x) }, icon(ic)), label);
   const about = el('div', { className: 'about' }, el('div', { className: 'note' }, ...(e.note ? [e.note, '\n'] : []), el('span', { className: 'mut by' }, from(e), el('span', { textContent: `${when(e)}, ${size(e.size)}` }))),
@@ -531,7 +533,7 @@ function renderView(name, w) {
   const lacking = !!w && !!file && logOf === name && !e, gone = lacking && looked === file;
   if (lacking && !gone) load(name);
   // An open file is drawn again only when a copy of it arrives, so neither its scroll nor a page's state is lost.
-  const key = JSON.stringify(!name ? ['none'] : !w ? ['missing', name] : logOf !== name ? ['loading', name] : e ? ['file', name, file, copiesOf(e).length] : ['feed', name, log.length, w.open, gone]);
+  const key = JSON.stringify(!name ? ['none'] : !w ? ['missing', name] : logOf !== name ? ['loading', name] : e ? ['file', name, file, copiesOf(e).length, !!e.gone] : ['feed', name, log.length, w.open, gone, log.filter(e => e.gone).length]);
   if (logOf === name) paintSenders();
   if (key === shown) return;
   const was = shown && JSON.parse(shown), same = was && was[0] === 'feed' && key.startsWith('["feed"') && was[1] === name && was[4] === gone;
@@ -712,17 +714,14 @@ function openTerminal(name, pane) {
     async share(files) {
       for (const [i, file] of files.entries()) {
         toast('Sending ' + file.name);
-        const id = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
         try {
-          const r = await fetch(urlOf(name) + 'upload?' + new URLSearchParams({ name: file.name, id }), { method: 'POST', body: file });
-          if (!r.ok) throw new Error(await r.text());
-          const sent = await r.json();
+          const sent = await upload(name, file);
           if (closed || !live()) { toast('Sent ' + file.name); continue; }
           term.paste('.dev/share/' + sent.file + ' '); toast('Sent, path typed');
-        } catch (err) {  // In the tray it can be sent again, under the same id in case it did arrive.
+        } catch (err) {  // In the tray it can be sent again.
           if (here() !== name || (pending.length && dest !== name) || !openTray()) { toast('Not sent: ' + file.name); return; }
-          ids.set(file, id); addFiles(files.slice(i));
-          $('failed').textContent = 'Not sent: ' + (err instanceof TypeError ? 'connection lost' : err.message); $('failed').hidden = false; renderPending();
+          addFiles(files.slice(i));
+          $('failed').textContent = 'Not sent: ' + err.message; $('failed').hidden = false; renderPending();
           return;
         }
       }
@@ -809,25 +808,35 @@ function progress() {
   row.querySelector('.meter').hidden = false; row.querySelector('.meter i').style.width = pct + '%';
   row.querySelector('.amount').textContent = pct < 100 ? `${pct}% of ${size(file.size)}` : 'Finishing';
 }
-// XMLHttpRequest, as fetch reports no upload progress. Resolves to whether the file was sent: false when it was removed meanwhile.
-async function upload(file, note) {
+// Sends a file to the worktree to: its entry in the log, or null when began's request was aborted. began gets {file, xhr,
+// sent} as the sending goes on.
+async function upload(to, file, note = '', began = () => {}) {
+  const arrived = async () => (await ask(urlOf(to) + 'log')).find(e => e.upload === ids.get(file));
   if (!ids.has(file)) ids.set(file, [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join(''));
-  else {  // Sent before: it may be there, the answer alone lost.
-    const log = await ask(urlOf(dest) + 'log').catch(() => { throw new Error('no connection to the server'); });
-    if (log.some(e => e.upload === ids.get(file))) return true;
+  else {  // Sent before: it may be there by now.
+    const there = await arrived().catch(() => { throw new Error('no connection to the server'); });
+    if (there) return there;
   }
+  try { return await post(to, file, note, began); }
+  catch (err) {  // The answer alone may have been lost.
+    const there = err.refused ? null : await arrived().catch(() => null);
+    if (there) return there;
+    throw err;
+  }
+}
+// XMLHttpRequest, as fetch reports no upload progress.
+function post(to, file, note, began) {
   let stall, lost = 'connection lost';
   return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    uploading = { file, xhr, sent: 0 };
-    const alive = () => { clearTimeout(stall); stall = setTimeout(() => { xhr.onabort = xhr.onerror; lost = 'the server stopped answering'; xhr.abort(); }, uploading?.sent < file.size ? STALL : ANSWER); };
-    xhr.upload.onprogress = ev => { if (uploading) uploading.sent = ev.loaded; alive(); progress(); };
-    xhr.onload = () => xhr.status === 200 ? resolve(true) : reject(new Error(xhr.responseText || xhr.status));
+    const xhr = new XMLHttpRequest(), at = { file, xhr, sent: 0 };
+    const alive = () => { clearTimeout(stall); stall = setTimeout(() => { xhr.onabort = xhr.onerror; lost = 'the server stopped answering'; xhr.abort(); }, at.sent < file.size ? STALL : ANSWER); };
+    xhr.upload.onprogress = ev => { at.sent = ev.loaded; alive(); began(at); };
+    xhr.onload = () => xhr.status === 200 ? resolve(JSON.parse(xhr.responseText)) : reject(Object.assign(new Error(xhr.responseText || xhr.status), { refused: true }));
     xhr.onerror = () => reject(new Error(lost));
-    xhr.onabort = () => resolve(false);
-    xhr.open('POST', urlOf(dest) + 'upload?' + new URLSearchParams({ name: file.name, note, id: ids.get(file) }));
-    xhr.send(file); alive(); progress();
-  }).finally(() => { clearTimeout(stall); uploading = null; });
+    xhr.onabort = () => resolve(null);
+    xhr.open('POST', urlOf(to) + 'upload?' + new URLSearchParams({ name: file.name, note, id: ids.get(file) }));
+    xhr.send(file); alive(); began(at);
+  }).finally(() => clearTimeout(stall));
 }
 async function send() {
   if (sending || !pending.length) return;
@@ -835,10 +844,14 @@ async function send() {
   let sent = 0;
   try {
     // Each file leaves the tray once it is there, so a retry sends only the rest.
-    while (pending.length) { const f = pending[0]; if (await upload(f, $('note').value)) { sent++; drop(f); } }
+    while (pending.length) { 
+      const f = pending[0], there = await upload(dest, f, $('note').value, at => { uploading = at; progress(); });
+      uploading = null;
+      if (there) { sent++; drop(f); }
+    }
     if (sent) { $('note').value = ''; $('tray').hidden = true; toast(sent > 1 ? sent + ' files sent' : 'Sent'); }
   } catch (err) { $('failed').textContent = 'Not sent: ' + err.message; $('failed').hidden = false; }
-  sending = false; renderPending();
+  sending = false; uploading = null; renderPending();
   if (here() === dest) load(dest);
 }
 $('open-tray').onclick = () => { if ($('tray').hidden) openTray(); else $('tray').hidden = true; };

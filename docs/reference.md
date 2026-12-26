@@ -423,11 +423,11 @@ curl --data-binary @FILE \
 
 Sending files to a worktree:
 
-- Files uploaded from the page or `curl` are saved in `.dev/share/` as `YYYYmmdd-HHMMSS-<name>` (sanitized to `[A-Za-z0-9._-]`, no leading `.`, up to 1 GiB) with a JSON line appended to `.dev/share/log.jsonl` recording `name`, `file`, `size`, `time`, `from`, and `note` (up to 4000 characters on HTTP upload).
+- Files uploaded from the page or `curl` are saved in `.dev/share/` as `YYYYmmdd-HHMMSS-<name>` (sanitized to `[A-Za-z0-9._-]`, no leading `.`, up to 1 GiB) with a JSON line appended to `.dev/share/log.jsonl` recording `name`, `file`, `size`, `time`, `from`, and `note` (up to 4000 characters, also with `dev share -m`).
 - Each upload notifies attached tmux clients on that session: `dev share: you sent .dev/share/<file>`.
 - Text pasted or dropped on the page (including a selection dragged from the page itself) becomes a snippet file: tab-separated lines as `.tsv`, valid JSON as `.json`, anything else as `.md`; click a snippet in the tray to edit its text or filename (whose extension sets the type), or click `Text snippet` to start an empty one.
 - While files for one worktree wait in the tray, files pasted or dropped on another open worktree's page are refused; send or remove the waiting ones first.
-- Failed or interrupted uploads remain in the tray to retry and are stored only once even if the file arrived and only the response was lost. So does one from the terminal, unless you have left the worktree, its session has closed, or the tray holds files for another worktree; then the page only says that it was not sent.
+- When an upload fails or hears nothing for 30 seconds (120 once all of it is sent), the page looks whether the file arrived all the same before it says `Not sent`. What did not remains in the tray to retry, and is stored only once. So does one from the terminal, unless you have left the worktree, its session has closed, or the tray holds files for another worktree; then the page only says that it was not sent.
 - Symlinks in `.dev/share/` and a symlinked `.dev/share` or `log.jsonl` are neither served nor written through.
 - Uploads create `.dev/share/` when missing, but never `.dev/` itself except in a main checkout; uploading to a worktree whose `.dev/` is gone (such as during `dev rm`) returns HTTP 409.
 - `.dev/share/` is listed in `.dev/.gitignore` and archived with `.dev/` on `dev rm`, so recreating the worktree restores it.
@@ -445,6 +445,7 @@ Previews, copying, and sandboxing:
 
 - The page previews images, video, audio, CSV and TSV tables, Markdown (with fenced Mermaid diagrams), code and text (under 5 MB), HTML, and PDFs.
 - One-click buttons copy the `.dev/share/<file>` path, text (under 5 MB), or an image; copying an image requires HTTPS (or localhost), while plain HTTP copies text only and says so if the browser refuses.
+- A file deleted from `.dev/share/` keeps its card, marked `deleted`, with its name, note, and sender.
 - Files from one sender shared within three minutes on the same calendar day are grouped into a set; files with the same original name link to one another, and an older one shows a banner linking to the newest.
 - Markdown renders with `marked`, `DOMPurify`, and `highlight.js` from cdnjs (all with `integrity` hashes); Mermaid blocks lazy-load Mermaid from cdnjs (with its `integrity` hash) in sandbox mode, while the `Source` view keeps the original Markdown and stays readable without CDN access.
 - External image URLs in Markdown render as plain links so opening a file makes no request to external sites.

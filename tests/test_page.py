@@ -563,6 +563,25 @@ class PageTests(DevCase):
         self.assertEqual(base64.b64decode(image), (self.wt("feat") / ".dev/share" / sent).read_bytes())
         self.no_errors()
 
+    LOSE_ANSWER = """{ const send = XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.send = function (body) {
+        this.onload = () => this.onerror(); XMLHttpRequest.prototype.send = send; send.call(this, body); }; }"""
+
+    @real_server
+    def test_a_file_that_was_deleted_says_so(self):
+        self.dev("feat")
+        for name in ("kept.txt", "plan.txt"):
+            self.share(self.wt("feat"), name, b"x")
+        window = self.window("proj/feat/")
+        window.until("document.querySelectorAll('.card').length === 2")
+        gone = self.shared(self.wt("feat"))[1]["file"]
+        (self.wt("feat") / ".dev/share" / gone).unlink()
+        window.until("document.querySelectorAll('.card .pill').length === 1")
+        self.assertEqual(["deleted"], window.text(".card .pill"))
+        window.click(f'[data-file="{gone}"]')
+        window.until("document.querySelector('#stage .void')?.innerText.includes('Deleted')")
+        self.assertEqual([], window.text("#reader .tools a"))
+        self.no_errors()
+
     @real_server
     def test_on_a_slow_link_a_sending_cut_off_is_sent_again_once(self):
         self.dev("feat")
@@ -590,16 +609,22 @@ class PageTests(DevCase):
         [entry] = self.shared(self.wt("feat"))
         self.assertEqual({"log.jsonl", entry["file"]}, {f.name for f in share.iterdir()})
         self.assertEqual(b"A" * 700000, (share / entry["file"]).read_bytes())
-        # One whose answer alone was lost is there already.
-        window.js("""{ const send = XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.send = function (body) {
-            this.onload = () => this.onerror(); XMLHttpRequest.prototype.send = send; send.call(this, body); }; }""")
+        # One whose answer alone was lost is there already: the page looks before it says otherwise.
+        window.js(self.LOSE_ANSWER)
         window.js("addFiles([new File(['once'], 'once.txt')])")
         window.click("#send")
-        window.until("!$('failed').hidden && !sending")
+        window.until("$('tray').hidden && !sending")
         self.assertEqual(2, len(self.shared(self.wt("feat"))))
+        # Where it cannot look either, it says so, and sends it no second time.
+        window.js(self.LOSE_ANSWER)
+        window.js("real = ask; ask = async () => { throw new Error('cut'); }")
+        window.js("addFiles([new File(['twice'], 'twice.txt')])")
+        window.click("#send")
+        window.until("!$('failed').hidden && !sending")
+        window.js("ask = real")
         window.click("#send")
         window.until("$('tray').hidden")
-        self.assertEqual(2, len(self.shared(self.wt("feat"))))
+        self.assertEqual(3, len(self.shared(self.wt("feat"))))
 
     @real_server
     def test_on_a_slow_link_only_what_is_in_view_is_fetched_and_polls_are_small(self):
@@ -718,6 +743,7 @@ class PageTests(DevCase):
                 log.write(json.dumps({"time": f"2026-01-01T{clock}+0000", "from": who, "name": name, "size": 1, "note": "",
                                       "file": f"20260101-{clock.replace(':', '')}-{name}",
                                       **({"session": session} if session else {}), **more}) + "\n")
+                (share / f"20260101-{clock.replace(':', '')}-{name}").write_text("x")
 
     def press(self, window, selector):
         """A real click in the middle of what selector finds."""
@@ -1235,13 +1261,17 @@ x = 1
         window.js(paste % ("[['cells.png', 'x', 'image/png']]", "true", "'a b'"))  # A spreadsheet's, with their picture.
         window.until(f"{self.ROWS}.includes('a b')")
         self.assertEqual(["image.png"], [e["file"][16:] for e in self.shared(self.wt("one"))])
-        # One that arrived, its answer lost, waits in the tray with the reason, and is not stored again.
-        window.js("""{ const real = fetch; window.fetch = (...of) => !of[0].includes('upload') ? real(...of) : real(...of).then(() => { window.fetch = real; throw new TypeError('cut'); }); }""")
+        # One that arrived, its answer lost, is there all the same.
+        window.js(self.LOSE_ANSWER)
         window.js(paste % ("[['lost.png', 'x', 'image/png']]", "false", "''"))
+        window.until(f"{self.ROWS}.replace(/\\n/g, '').includes('-lost.png')")
+        # One that did not waits in the tray with the reason.
+        window.js("{ const send = XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.send = function () { XMLHttpRequest.prototype.send = send; this.onerror(); }; }")
+        window.js(paste % ("[['late.png', 'x', 'image/png']]", "false", "''"))
         window.until("!$('failed').hidden && !$('tray').hidden")
         window.click("#send")
         window.until("$('tray').hidden")
-        self.assertEqual(["image.png", "lost.png"], [e["file"][16:] for e in self.shared(self.wt("one"))])
+        self.assertEqual(["image.png", "lost.png", "late.png"], [e["file"][16:] for e in self.shared(self.wt("one"))])
         self.no_errors()
 
     @real_server

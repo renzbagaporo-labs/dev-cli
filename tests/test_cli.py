@@ -1762,6 +1762,12 @@ class CliTests(DevCase):
         self.assertEqual("feat", self.dev("__complete", "rm", "").strip())
         self.assertEqual("not managed by dev", self.ls()["proj/own"]["state"])
 
+    def test_what_the_system_refuses_is_said_in_a_line(self):
+        (self.home / ".local/share/dev-cli/locks").write_text("no folder")
+        said = self.dev("feat", ok=False)
+        self.assertEqual(1, len(said.splitlines()), said)
+        self.assertIn("dev-cli/locks", said)
+
     def test_close_goes_by_the_folder_as_rm_does(self):
         self.dev("feat/x")
         self.sh("git", "-C", str(self.wt("feat_x")), "switch", "-q", "-c", "other")

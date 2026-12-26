@@ -54,7 +54,7 @@ def unmarked():
 
 def run(*command, check=True, timeout=None, env=None):
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=env)
+        result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
     except FileNotFoundError:
         raise Fail(f"{command[0]} is not installed")
     except subprocess.TimeoutExpired:

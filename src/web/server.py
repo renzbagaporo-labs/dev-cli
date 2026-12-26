@@ -527,7 +527,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(413, f"larger than {MAX_UPLOAD} bytes".encode())
         query = parse_qs(urlsplit(self.path).query)
         name = query.get("name", ["file"])[0]
-        note = query.get("note", [""])[0][:4000]
+        note = query.get("note", [""])[0]
         upload = query.get("id", [""])[0][:64]  # The page's, the same for a file it sends again.
         try:
             entry = share_file(folder, Limited(self.rfile, length), name, note, "me", upload=upload,
@@ -536,6 +536,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(409, str(e).encode())
         except (ConnectionError, TimeoutError) as e:  # The client is gone; share_file dropped the .part.
             return self.log_error("upload of %r interrupted: %s", name, e)
+        except OSError as e:  # A full disk, say.
+            return self.send(500, f"not stored: {e.strerror or e}".encode())
         # To each client on the session: without -c, tmux picks a client, maybe one on another session.
         for client in clients_of(full):
             tmux("display-message", "-c", client, plain(f"dev share: you sent .dev/share/{entry['file']}"),

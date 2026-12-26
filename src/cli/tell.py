@@ -19,7 +19,6 @@ from common.sessions import dev_sessions
 from common.sharing import open_file, share_file
 
 MESSAGE_MAX = 20000  # Characters; more is for a file.
-NOTE_MAX = 4000  # Of the message, as the note its files are shown with.
 SEEN = 6  # Seconds Claude Code has to take a message in.
 KINDS = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
 
@@ -307,7 +306,7 @@ def send_files(files, message, me, agent):
         sent = []
         for file, src in zip(files, sources):
             try:
-                entry = share_file(folder, src, file.name, message[:NOTE_MAX], **shared_by(me), to=agent["id"], to_name=agent["name"],
+                entry = share_file(folder, src, file.name, message, **shared_by(me), to=agent["id"], to_name=agent["name"],
                                    linked=not for_agent())
             except (OSError, Fail) as error:
                 raise Fail(f"cannot send {file}: {getattr(error, 'strerror', '') or error}; no message is sent{kept(sent)}")

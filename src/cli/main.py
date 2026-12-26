@@ -307,5 +307,10 @@ def start():
         main(sys.argv[1:])
     except Fail as error:
         sys.exit(f"dev: {error}")
+    except BrokenPipeError:  # What read dev's output has enough, as head.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(1)
+    except OSError as error:
+        sys.exit(f"dev: {error.filename or 'failed'}: {error.strerror or error}")
     except KeyboardInterrupt:
         sys.exit(130)
