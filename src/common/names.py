@@ -14,7 +14,7 @@ from pathlib import Path
 from common.agents import (
     AGENTS, LASTING, NAMED, agent_word, attach, hc_agents, headless, named, options_of, record,
 )
-from common.runtime import Fail, commandline, processes, read_lines, slug, tmux
+from common.runtime import Fail, commandline, processes, read_lines, refuse, slug, tmux
 from common.sessions import ancestors, busy_lines, dev_sessions, is_dev_session
 
 # An agent's names, and what else its terminal title says besides the task, when a part of the title is only that.
@@ -427,6 +427,24 @@ def still_running(name, full):
     """(the agents of the session name, what_runs in it), without the agent that runs dev in a pane of its own."""
     agents = [agent for agent in live_agents(Titles()).get(name, []) if agent["ref"] or agent["pid"] not in ancestors()]
     return agents, what_runs(full, agents)
+
+
+def refuse_running(name, wanted, full, message=""):
+    """Fail while something runs in the session name, the open one full or None, that you called wanted; message is for an
+    open one."""
+    lines = still_running(name, full)[1]
+    refuse("\n".join(lines), message if full else
+           f"{name} has no open session, but these agents run on there; dev __attach <the agent's name> puts this terminal on "
+           f"one, and dev close -f {wanted} ends them:")
+
+
+def unseen(name):
+    """What to say of the agents that run in the session name with no pane that shows them, "" without one."""
+    lost = []
+    with contextlib.suppress(Fail):
+        lost = [agent["name"] for agent in live_agents(Titles()).get(name, []) if not agent["pane"]]
+    return lost and (f"dev: running here without a pane: {', '.join(lost)}; dev __attach {lost[0] if len(lost) == 1 else '<name>'} "
+                     "in a shell shows it")
 
 
 def live_agents(titles):

@@ -7,14 +7,14 @@ from pathlib import Path
 
 from cli.archive import set_up_dev
 from cli.branches import add, full
+from common.names import refuse_running, unseen
 from common.repositories import (
     claimed, configured_name, everywhere, foreign, label, main_checkout, named, owner, record, repo, repo_lock,
     require_repo, valid_name, worktree_lock, worktrees,
 )
 from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, ident, refuse, run, same, slug, tmux
 from common.sessions import (
-    busy_lines, client_session, clients_of, dev_sessions, keyed, kill_session, leftover, made_session, pick,
-    session,
+    client_session, clients_of, dev_sessions, keyed, kill_session, made_session, message, pick, session, session_for,
 )
 from common.sharing import start_server
 
@@ -27,18 +27,22 @@ def enter(full, path):
     """Switch the clients of the session dev runs in to the session full, or attach from outside tmux;
     start the share server first. From a session no client is on, as an agent's, no one's is moved."""
     start_server()
+    said = unseen(full[3:])
     if os.environ.get("TMUX") and os.environ.get("TMUX_PANE"):
         clients = clients_of(client_session() or "")
         for client in clients:
             tmux("switch-client", "-c", client, "-t", f"={full}", check=False)
-        if not clients:
-            print(f"{path}: tmux attach -t '={full}'")
+            if said:
+                command, *rest = message(said)
+                tmux(command, "-c", client, *rest, check=False)
+        if clients:
+            return
     elif os.environ.get("TMUX"):
-        tmux("switch-client", "-t", f"={full}")
+        tmux("switch-client", "-t", f"={full}", *([";", *message(said)] if said else []))
+        return
     elif sys.stdin.isatty() and sys.stdout.isatty():
-        os.execvp("tmux", ["tmux", "attach-session", "-t", f"={full}"])
-    else:
-        print(f"{path}: tmux attach -t '={full}'")
+        os.execvp("tmux", ["tmux", "attach-session", "-t", f"={full}", *([";", *message(said)] if said else [])])
+    print(f"{path}: tmux attach -t '={full}'" + (f"\n{said}" if said else ""))
 
 
 def exclude_dev(main):
@@ -105,11 +109,12 @@ def open_worktree(main, branch, base):
         # A session left from a worktree of this name that is gone opens its
         # shells elsewhere. An idle one is replaced; while one is busy, nothing
         # is made, rather than switch into it.
-        stale = leftover(main, branch)
+        name = session_for(main, None, branch)
+        stale = keyed(name)
+        refuse_running(name, branch, stale,
+                       f"tmux session {stale}, whose worktree is gone, is still running, window.pane and command; finish these "
+                       f"first, then dev {branch} replaces the session, or dev close -f {branch} ends it:")
         if stale:
-            refuse("\n".join(busy_lines(stale)),
-                   f"tmux session {stale}, whose worktree is gone, is still running, window.pane and command; "
-                   f"finish these first, then dev {branch} replaces the session, or dev rm {branch} ends it:")
             kill_session(stale)
         add(main, branch, path, base)
         run_hook(main, path)

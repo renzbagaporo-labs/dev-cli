@@ -68,6 +68,12 @@ def clients_of(full):
     return tmux("list-clients", "-t", f"={full}", "-F", "#{client_name}", check=False).stdout.split()
 
 
+def message(text):
+    """The tmux command that shows a client text, for ten seconds where tmux can set that."""
+    lasts = not tmux("display-message", "-d", "1", "-p", "", check=False).returncode
+    return "display-message", *(("-d", "10000") if lasts else ()), plain(text)
+
+
 def plain(text):
     """text for a tmux message, where # starts a format and #(...) runs a command: a branch may have one."""
     return text.replace("#", "##")
@@ -78,13 +84,9 @@ def keyed(name):
     return next((s for s in sessions() if is_dev_session(s) and s[3:] == name), None)
 
 
-def leftover(main, name):
-    """A session dev made for name, whose worktree is gone.
-
-    A worktree removed outside dev, by git worktree remove or by hand, leaves
-    its session behind.
-    """
-    return keyed(f"{slug(repo(main))}/{slug(ident(name))}")
+def session_for(main, entry, name):
+    """What the session of the worktree entry is called; without one, of what a worktree for name that is gone left."""
+    return session(main, entry["worktree"] if entry else ident(name))
 
 
 def free_key():

@@ -113,7 +113,7 @@ Outside a repository, these commands work on open dev sessions; `dev -a`, `dev l
 
 ## In the browser
 
-When `dev` opens a session, it starts one background HTTP server per machine; the server exits a few seconds after the last dev session closes.
+When `dev` opens a session, it starts one background HTTP server per machine; the server exits a few seconds after the last dev session closes and no agent runs on.
 
 - `/` shows a sidebar of all named repositories, their worktrees, and live agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`).
 - `/<repo>/` (main checkout) and `/<repo>/<name>/` (worktree) show shared files in `.dev/share/` and a browser terminal (`#/terminal`, a tmux client over WebSocket).

@@ -49,7 +49,7 @@ New worktrees are created at `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>` (d
 - Existing worktrees are found through `git worktree list`, matching first by checked-out branch and then by folder basename equal to `<name>`, so a managed worktree located outside `worktrees/` is still found.
 - If a worktree managed by `dev` was deleted from disk outside `dev`, `dev <branch>` removes the stale git entry and creates the worktree again.
 - `dev <branch>` refuses if an existing worktree is not managed by `dev`, is broken, belongs to another checkout in a copy, has a different branch checked out in that folder, or already exists when `--from` is passed.
-- If an idle leftover tmux session exists for `<branch>` without a worktree, `dev <branch>` replaces it; if that session is busy, `dev <branch>` refuses and lists what runs there.
+- If an idle leftover tmux session exists for `<branch>` without a worktree, `dev <branch>` replaces it; if that session is busy or an agent of it runs on, `dev <branch>` refuses and lists what runs there.
 - Only one `dev` command creates or removes a given worktree at a time (including picker, fetches, hook, and archiving); a second command for the same worktree waits and re-checks state, while commands for other worktrees proceed.
 
 How `dev <branch>` resolves `<branch>` when no worktree exists yet and `--from` is not passed:
@@ -173,6 +173,7 @@ dev ls -la
 | `broken` | `git status` failed in the worktree |
 | `not managed by dev` | Non-main worktree not locked by `dev` |
 | `no worktree` | Open session of the repository whose worktree is gone (or any session named like `d<k> <repo>/<x>`) |
+| `no session` | Agents run on in a worktree whose session is closed, which `KEY` leaves empty |
 | `not registered` | With `-a`, an open dev session whose repository is not recorded in `names/` |
 
 ## Which agents there are
@@ -203,7 +204,10 @@ dev ls -la
 - `dev` starts Codex with `--no-daemon`, where Codex has it. By default all your Codex share one background server, which has their sessions and runs their commands and MCP servers with the environment of the Codex that started it. With `--no-daemon` each Codex does that itself, so `dev` can tell which session, command and file is whose; a session then is not among those of the shared server, as for its remote control. Pass `--no-daemon` or `--remote` yourself and `dev` adds nothing.
 - When neither the agent's files nor its terminal title tell which session it shows, `dev` uses its first name rather than another session's title.
 - `dev close` and `dev rm` list the agents they refuse for by the shown name.
-- An agent whose pane was closed runs on. `dev __attach <name>`, with either of its names, as `dev ls -l` lists it, puts the terminal you are in on it.
+- An agent whose pane was closed runs on, also when that was the last pane and its session went with it, or when the worktree is removed outside `dev`. `dev ls` lists it (`no session`, `no worktree`), and `dev <branch>` says so when it opens the session.
+  - `dev __attach <name>`, with either of its names, as `dev ls -l` lists it, puts the terminal you are in on it.
+  - `dev close -f <branch>` ends it.
+  - `dev close` and `dev rm` without `-f` refuse and say both. `dev <branch>` makes no new worktree where one is gone while an agent of it runs. The page's server and `herdr-core` run as long as an agent does.
 - `$XDG_DATA_HOME/dev-cli/agents.jsonl` has every name an agent was shown by, with an id that is never given twice. Without that file, numbers start again after the highest of the running agents. An agent starts without it too: when the number is taken, `dev-<kind>-<16 letters and digits>` is its name in `herdr-core`.
 
 ## Messages to agents (`dev tell`)
@@ -338,7 +342,7 @@ dev rm
 - Before deleting the branch, `dev rm` fetches the branch's base if the base is a remote-tracking branch (being offline is not an error).
 - The branch is deleted when its base contains it; a branch without `branch.<branch>.devBase` is checked against the default base, and a branch whose base is a raw commit ID (not a branch or tag) is deleted only if another branch, tag, or remote branch also contains its commits.
 - `-D` deletes the branch even if it is not merged; a branch with no commits yet has nothing to delete.
-- For a leftover session whose worktree is gone (`no worktree`, including a session you manually named `d<k> <repo>/<x>`), `dev rm <branch>` ends the session unless it is busy.
+- For a leftover session whose worktree is gone (`no worktree`, including a session you manually named `d<k> <repo>/<x>`), `dev rm <branch>` ends the session unless it is busy or an agent runs in it.
 
 Reasons `dev rm` refuses:
 
@@ -348,7 +352,7 @@ Reasons `dev rm` refuses:
 | Nested worktrees | Another git worktree existing inside the worktree (such as under `.dev/tmp/<task>/`) |
 | Unpushed submodule commits | Recursive submodule commits not reachable from any remote branch or tag |
 | Unreachable `HEAD` commits | Commits on `HEAD` not reachable from any branch, remote branch, or tag |
-| Busy session | Any pane running more than an idle shell (commands, scripts, background jobs; in `dev rm`'s own pane, anything besides `dev` and its ancestors) or any [agent](#which-agents-there-are); each is listed by `window.pane` and command line, or name and state |
+| Busy session | Any pane running more than an idle shell (commands, scripts, background jobs; in `dev rm`'s own pane, anything besides `dev` and its ancestors) or any [agent](#which-agents-there-are), also while the session is closed; each is listed by `window.pane` and command line, or name and state |
 | Not managed by `dev` | Main checkout or a worktree not locked with `dev`'s lock reason |
 | Foreign worktree | In a copy of a main checkout, a worktree whose `.git` points to the original repository |
 | Branch mismatch | Worktree matched by folder name has a different branch checked out (unless addressed by folder name that is not a local branch) |
@@ -460,7 +464,7 @@ Every open worktree has a Terminal view at `<base>/<repo>[/<name>]/#/terminal` (
 
 ## Share server, access, and `share.json`
 
-One background HTTP server per machine serves all worktrees. `dev` starts it detached outside tmux whenever a session opens (or `dev share` runs while a session is open) and no server is running, and the server exits a few seconds after the last dev session closes.
+One background HTTP server per machine serves all worktrees. `dev` starts it detached outside tmux whenever a session opens (or `dev share` runs while a session is open) and no server is running, and the server exits a few seconds after the last dev session closes and no agent runs on without one.
 
 The server listens on `0.0.0.0` (every IPv4 interface), on port `8765` unless `share.json` names another. Anyone who can reach that port, and has the password if you [set one](#a-password-for-the-pages-dev-login), can:
 
@@ -624,7 +628,7 @@ Behavior of running services across updates:
 
 - Within a few seconds of `~/.local/bin/dev` changing, the share server hands over in place to the new release once no HTTP request or upload is active (keeping its process, port, and lock while new connections wait); silent connections time out after two minutes, and open browser terminals close and reconnect automatically to the new server.
 - If the new release's share server fails its startup check, the current server logs the error to `server.log`, continues serving, and retries every minute.
-- The `herdr-core` server and its running agents continue uninterrupted; `dev` talks to it with the new release's `herdr-core` binary, and the server itself starts from the new release after the last dev session closes and another opens.
+- The `herdr-core` server and its running agents continue uninterrupted; `dev` talks to it with the new release's `herdr-core` binary, and the server itself starts from the new release after the last dev session closes, no agent runs on, and another opens.
 - `dev` and a share server started from a source checkout stay on that checkout.
 
 Building release files locally without publishing:

@@ -108,12 +108,17 @@ def table(header, rows, details):
 
 
 def busy_state(full, agents, long, details):
-    """The busy word and those of agents, its own, for the state column, and with long the detail lines, of an open session."""
+    """The busy word and those of agents, its own, for the state column, and with long the detail lines, of the open session
+    full, or None: then what runs on without it."""
     names = list(dict.fromkeys(busy(full, besides=shown_by(agents)))) if full else []
     if long and full:
         # The share link on a line of its own, as a long one wraps badly in a column.
         details.append((full, [page_url(full[3:]), *what_runs(full, agents)]))
+    elif long and agents:
+        details.append((f"{agents[0]['worktree']}, closed", what_runs(None, agents)))
     words = [(f"{a['kind']}: {a['state']}", "yellow" if a["state"] == "blocked" else "cyan") for a in agents]
+    if agents and not full:
+        words.insert(0, ("no session", "red"))
     if not names:
         return words
     more = f" +{len(names) - 2}" if len(names) > 2 else ""
@@ -150,19 +155,26 @@ def ls_rows(main, live, agents, long, details):
         sizes = [(size, None) for size in disk_usage(path)] if long and status else [("", None)] * long * 2
         rows.append([(full[:2] if full else "", "bold"), (name, None), (label(entry), None),
                      (age(main, entry), "dim"), *sizes, [(word, style) for word, style in state if word]])
-    # Sessions of this repo left without a worktree, which went outside dev.
-    for name, full in sorted(live.items()):
+    # Sessions and agents of this repo left without a worktree, which went outside dev.
+    for name in sorted({*live, *agents}):
         if name.startswith(f"{slug(repo(main))}/") and name not in listed:
             listed.add(name)
-            rows.append([(full[:2], "bold"), (name, None), ("", None), ("", None), *[("", None)] * long * 2,
-                         [("no worktree", "red")]])
+            rows.append([((live.get(name) or "")[:2], "bold"), (name, None), ("", None), ("", None), *[("", None)] * long * 2,
+                         [("no worktree", "red"), *busy_state(live.get(name), agents.get(name, []), long, details)]])
     return rows, listed
 
 
+def every_session(agents):
+    """[(full, name, folder)] by name of the open sessions and, full "", of those that agents run on without."""
+    opened = dev_sessions()
+    return sorted([*opened, *(("", name, own[0]["folder"]) for name, own in agents.items()
+                              if name not in [one[1] for one in opened])], key=lambda one: one[1])
+
+
 def session_rows(listed, agents, long, details):
-    """A row per open session not listed yet, of a repository dev has not named."""
+    """A row per session not listed yet, of a repository dev has not named."""
     rows = []
-    for full, name, path in sorted(dev_sessions(), key=lambda s: s[1]):
+    for full, name, path in every_session(agents):
         if name in listed:
             continue
         state = [("no worktree", "red")] if not os.path.isdir(path) else [("not registered", "dim")]
@@ -190,8 +202,8 @@ def cmd_ls(long=False, everything=False):
     elif main:
         rows, _ = ls_rows(main, live, agents, long, details)
     else:
-        # Open sessions only, with the folder each started in.
-        for full, name, path in sorted(dev_sessions(), key=lambda s: s[1]):
+        # Sessions only, with the folder each started in.
+        for full, name, path in every_session(agents):
             state = [("missing", "red")] if not os.path.isdir(path) else []
             rows.append([(full[:2], "bold"), (name, None), (path, "dim"), state + busy_state(full, agents.get(name, []), long, details)])
         table(["KEY", "SESSION", "PATH", "STATE"], rows, details)

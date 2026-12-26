@@ -8,12 +8,12 @@ from pathlib import Path
 from cli.archive import archive_sessions, latest_archive, new_archive
 from cli.branches import born, remove_branch
 from common.agents import kill_agents
-from common.names import still_running
+from common.names import refuse_running, still_running
 from common.repositories import find, foreign, label, main_checkout, named, repo, repo_lock, worktree_lock, worktrees
 from common.runtime import ARCHIVE, LOCK, Fail, git, ident, refuse, slug, tmux
 from common.sessions import (
-    client_session, clients_of, dev_sessions, is_dev_session, keyed, kill_session, leftover,
-    made_session, managed_sessions, pick, plain, session,
+    client_session, clients_of, dev_sessions, is_dev_session, keyed, kill_session, made_session,
+    managed_sessions, pick, plain, session, session_for,
 )
 
 def rm_outside(name):
@@ -53,10 +53,13 @@ def cmd_rm(name, delete_branch, keep_tmp):
     else:
         entry = named(entries, name)
         if not entry:
-            stale = leftover(main, name)
+            gone = session_for(main, None, name)
+            stale = keyed(gone)
+            refuse_running(gone, name, stale, f"tmux session {stale} is still running, window.pane and command; dev close -f "
+                                              f"{name} ends it anyway:")
             if not stale:
                 raise Fail(f"no worktree for {name}")
-            return remove_session(main, stale)
+            return end_session([], stale, main, f"ended session {stale}, whose worktree is gone")
         # Several names share one C identifier; as for dev <branch>, the worktree
         # found by folder must have this branch checked out, unless the name is
         # the folder itself and no branch of its own, which is how a worktree
@@ -77,9 +80,9 @@ def cmd_rm(name, delete_branch, keep_tmp):
     remove(main, entry, delete_branch, keep_tmp)
 
 
-def refusals(path, present, full):
-    """Refuse to remove the worktree at path while it holds work that would be lost, or its tmux
-    session full runs something."""
+def refusals(path, present, name, full):
+    """Refuse to remove the worktree at path while it holds work that would be lost, or something runs in its session
+    name, the open one full or None."""
     if present:
         refuse(git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none").stdout,
                f"{path} has uncommitted changes:")
@@ -101,8 +104,7 @@ def refusals(path, present, full):
         refuse(lost,
                "these commits are on no branch and no tag, and would be lost; "
                "git checkout -b <name> in the worktree keeps them:")
-    if full:
-        refuse("\n".join(still_running(full[3:], full)[1]), f"tmux session {full} is still running, window.pane and command:")
+    refuse_running(name, name.partition("/")[2], full, f"tmux session {full} is still running, window.pane and command:")
 
 
 def remove(main, entry, delete_branch, keep_tmp):
@@ -122,7 +124,7 @@ def locked_remove(main, entry, delete_branch, keep_tmp):
     # Every refusal first; nothing has changed yet when one fires.
     present = path.is_dir()
     full = keyed(name)
-    refusals(path, present, full)
+    refusals(path, present, name, full)
 
     target = new_archive(ARCHIVE / repo(main) / path.name)
     dev = path / ".dev"
@@ -165,7 +167,7 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
     if real_dev and not (has_dev and dev.is_dir() and not dev.is_symlink()):
         real_dev = False
     linked = has_dev and dev.is_symlink()
-    refusals(path, present, full)
+    refusals(path, present, name, full)
 
     # Killing the session a client is on would end the client: every client on it goes to the main
     # checkout's session first.
@@ -213,19 +215,9 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
         kill_session(full)
 
 
-def remove_session(main, full):
-    """End a session whose worktree is gone, as dev rm ends one with its worktree."""
-    end_session(full, main, f"ended session {full}, whose worktree is gone")
-
-
-def end_session(full, main, message, force=False):
-    """Kill the session full, first moving a client that is in it to the main checkout's session, or
-    to its last session outside a repository. Refused while something runs there, unless force."""
-    agents, lines = still_running(full[3:], full)
-    if not force:
-        refuse("\n".join(lines),
-               f"tmux session {full} is still running, window.pane and command; dev close -f ends it anyway:")
-    # An agent outlives its pane in hc: ended with the session, not left running in the background.
+def end_session(agents, full, main, message):
+    """End agents, then the session full, first moving a client that is in it to the main
+    checkout's session, or to its last session outside a repository."""
     kill_agents(agents)
     # Every client on it, not only one dev runs in: killing a session ends the clients on it.
     clients = clients_of(full)
@@ -256,16 +248,25 @@ def cmd_close(name, force):
     elif main:
         entries = worktrees(main)
         if entries[0].get("branch") == f"refs/heads/{name}":
-            full = keyed(session(main, main))
+            open_name = session(main, main)
         else:
             entry = named(entries, name)
             if entry and "branch" in entry and entry["branch"] != f"refs/heads/{name}":
                 raise Fail(f"{entry['worktree']} has {label(entry)} checked out, not {name}")
-            full = keyed(session(main, entry["worktree"])) if entry else leftover(main, name)
-        if not full:
-            raise Fail(f"no open session for {name}")
+            open_name = session_for(main, entry, name)
+        full = keyed(open_name)
     else:
-        full = next((full for full, session_name, _ in dev_sessions() if session_name == name), None)
-        if not full:
-            raise Fail(f"no open session {name}; dev ls lists the open ones")
-    end_session(full, main, f"closed session {full}; the worktree stays, dev opens it again", force)
+        open_name, full = name, keyed(name)
+    if name is None:
+        name = open_name = full[3:]
+    if not force:
+        refuse_running(open_name, name, full, f"tmux session {full} is still running, window.pane and command; dev close -f "
+                                              "ends it anyway:")
+    # An agent outlives its pane in hc: ended with the session, not left running in the background.
+    agents = still_running(open_name, full)[0] if force else []
+    if full:
+        return end_session(agents, full, main, f"closed session {full}; the worktree stays, dev opens it again")
+    if not agents:
+        raise Fail(f"no open session for {name}; dev ls lists the open ones")
+    kill_agents(agents)
+    print(f"dev: ended {', '.join(agent['name'] for agent in agents)}, which ran on without a session")

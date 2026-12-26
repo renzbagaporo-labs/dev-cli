@@ -1110,7 +1110,7 @@ class CliTests(DevCase):
         shell = self.type_in_new_window("proj/feat", "sleep 300")
         refused = self.dev("feat", ok=False)
         self.assertIn("tmux session d4 proj/feat, whose worktree is gone, is still running", refused)
-        self.assertIn("dev rm feat", refused)
+        self.assertIn("dev close -f feat", refused)
         self.assertRegex(refused, r"\d+\.\d+  sleep 300")
         self.assertFalse(self.wt("feat").exists())
         self.assertEqual(1, len(self.entries()))
@@ -1302,7 +1302,7 @@ class CliTests(DevCase):
         self.assertFalse(self.has_session("proj/feat"))
         # Outside the repository, by session name.
         self.dev("feat")
-        self.assertIn("no open session proj/nope", self.dev("close", "proj/nope", cwd=self.root, ok=False))
+        self.assertIn("no open session for proj/nope", self.dev("close", "proj/nope", cwd=self.root, ok=False))
         self.dev("close", "proj/feat", cwd=self.root)
         self.assertFalse(self.has_session("proj/feat"))
         self.assertIn("not in a session dev made", self.dev("close", ok=False))
@@ -1677,6 +1677,48 @@ class CliTests(DevCase):
         self.assertIn("no pane  proj-claude-feat1-1", out)
         self.dev("close", "-f", "feat1")
         self.wait_for(lambda: not self.hc_live(), "dev close -f to end the agent")
+
+    @real_server
+    def test_an_agent_that_runs_on_without_its_session_is_said_everywhere_and_can_be_shown_or_ended(self):
+        self.agent_setup()
+        self.dev("feat")
+        self.start_agent(self.pane_of("proj/feat"))
+        self.sh("tmux", "kill-pane", "-t", self.pane_of("proj/feat"))
+        self.wait_for(lambda: not self.has_session("proj/feat"), "the session to go with its last pane")
+        time.sleep(6)  # The share server looks every few seconds whether it is needed, and ends herdr-core with itself.
+        self.assertEqual(1, len(self.hc_live()))
+        self.assertEqual("no session claude: idle", self.ls()["proj/feat"]["state"])
+        self.assertIn("no pane  proj-claude-feat-1  idle", self.dev("ls", "-l"))
+        self.assertRegex(self.dev("ls", cwd=self.root), r"proj/feat .*no session claude: idle")
+        for command in ("close", "rm"):
+            said = self.dev(command, "feat", ok=False)
+            for part in ("no pane  proj-claude-feat-1  idle", "dev __attach", "dev close -f feat"):
+                self.assertIn(part, said)
+        self.assertIn("dev __attach proj-claude-feat-1", self.dev("feat"))
+        self.assertIn("no pane", self.dev("close", "feat", ok=False))
+        # Its worktree gone too: nothing new is made under it.
+        self.sh("tmux", "kill-session", "-t", f"={self.full('proj/feat')}")
+        self.git("worktree", "remove", "-f", "-f", str(self.wt("feat")))
+        self.assertIn("no worktree no session claude: idle", self.ls()["proj/feat"]["state"])
+        for command in (["feat"], ["rm", "feat"]):
+            self.assertIn("dev close -f feat", self.dev(*command, ok=False))
+        self.assertFalse(self.wt("feat").exists())
+        self.assertIn("ended proj-claude-feat-1", self.dev("close", "-f", "feat"))
+        self.wait_for(lambda: not self.hc_live(), "the agent to end")
+        self.assertIn("no open session", self.dev("close", "-f", "feat", ok=False))
+        self.wait_for(lambda: self.server_pid() is None, "the server to end")
+
+    def test_a_client_is_told_of_an_agent_without_a_pane_in_the_session_it_comes_to(self):
+        self.agent_setup()
+        self.dev("feat")
+        window = self.sh("tmux", "new-window", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/feat')}").stdout.strip()
+        self.start_agent(window, prefix=f"cd {self.wt('feat')}; ")
+        self.sh("tmux", "kill-pane", "-t", window)
+        self.dev("main")
+        self.attach("proj")
+        self.dev("feat", env=self.inside_tmux())
+        self.wait_for(lambda: "dev __attach proj-claude-feat-1" in self.sh("tmux", "show-messages").stdout, "the message")
+        self.assertEqual("proj/feat", self.client_session())
 
     def test_an_agent_runs_as_it_is_off_a_terminal_and_starts_no_hc(self):
         self.agent_setup()

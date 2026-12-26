@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from common.agents import hc_stop
+from common.agents import HcBarred, hc_agents, hc_stop
 from common.login import YEAR, matches, stored, ticket, upload_key, valid
 from common.runtime import CONFIG, ENTRY, HERE, LINK, RELEASES, SHARE, WEB, Fail, tmux
 from common.sessions import clients_of, dev_sessions, plain
@@ -95,7 +95,7 @@ class ShareServer(ThreadingHTTPServer):
 
 
 def serve(args):
-    """dev __serve: bind, go to the background, serve until no dev session is open.
+    """dev __serve: bind, go to the background, serve while in_use.
 
     dev __serve <lock> <socket> serves on from another release's server, in its process, with the
     descriptors of the lock and the listening socket it held. dev __serve --check, which that server runs
@@ -113,7 +113,7 @@ def serve(args):
     server.start()
     known = password_state()
     again = 0  # When to look for another release, later after one that could not take over.
-    while dev_sessions():
+    while in_use():
         try:
             if time.monotonic() >= again and (dev := other_release()) and server.wait_idle(POLL):
                 hand_over(server, lock, dev)
@@ -130,11 +130,21 @@ def serve(args):
     server.server_close()
     end_terminals(server)
     with contextlib.suppress(Exception):
-        if not dev_sessions():
+        if not in_use():
             hc_stop()
     lock.close()
-    if dev_sessions():
+    if in_use():
         os.execv(sys.executable, [sys.executable, str(ENTRY), "__serve"])
+
+
+def in_use():
+    """Whether a dev session is open or an agent runs on without one, or may, as herdr-core does not say."""
+    try:
+        return bool(dev_sessions() or hc_agents())
+    except HcBarred:
+        return False
+    except Fail:
+        return True
 
 
 def password_state():
