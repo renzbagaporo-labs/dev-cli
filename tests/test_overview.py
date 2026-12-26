@@ -65,6 +65,13 @@ class Choice(unittest.TestCase):
         # What was typed before there was a list counts once it is there.
         self.assertEqual("three", self.choose((None, "h"), (None, "\r"), (three, None)))
 
+    def test_the_last_agent_may_go_while_the_list_is_drawn(self):
+        self.there("one", agents=["dev-claude-1"])
+        self.list.arrange()
+        self.there("one")
+        self.list.draw()
+        self.assertTrue(any("claude" in str(call) for call in self.window.addstr.call_args_list))
+
 
 class Overview(DevCase):
     def setUp(self):

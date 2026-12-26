@@ -162,7 +162,7 @@ class List:
         import curses
         self.curses, self.window, self.feed, self.here, self.ours = curses, window, feed, here, ours
         self.typed, self.chosen, self.at, self.top, self.rows = "", None, 0, 0, []
-        self.drawn = None  # The choice shown, as [key], once there is a list.
+        self.worktrees, self.drawn = None, None  # Those the rows are of, and the choice shown, as [key], once they are.
         self.styles = {"": 0, "bold": curses.A_BOLD, "dim": curses.A_DIM, "chosen": curses.A_REVERSE}
         colours = {"yellow": curses.COLOR_YELLOW, "cyan": curses.COLOR_CYAN, "red": curses.COLOR_RED}
         coloured = curses.has_colors() and not os.environ.get("NO_COLOR")
@@ -234,7 +234,8 @@ class List:
     def arrange(self):
         """The rows by what there is now, the choice where it was: on the same row, in the same line of the screen."""
         words = self.typed.lower().split()
-        self.rows = rows_of(self.feed.worktrees, words, self.chosen)
+        self.worktrees = self.feed.worktrees
+        self.rows = rows_of(self.worktrees, words, self.chosen)
         fresh = not self.chosen
         self.chosen = self.chosen or first_choice(self.rows, self.here, words)
         at = place(self.rows, self.chosen, self.at)
@@ -285,7 +286,7 @@ class List:
         height, width, preview, side, foot = self.shape()
         lines, columns = self.window.getmaxyx()
         self.window.erase()
-        worktrees = self.feed.worktrees
+        worktrees = self.worktrees
         self.drawn = None if worktrees is None else [self.chosen]
         for line, row in enumerate(self.rows[self.top:self.top + height], 1):
             self.draw_row(line, width, row, line - 1 + self.top == self.at)
@@ -324,7 +325,7 @@ class List:
         if row.get("heading"):
             return self.put(line, 0, one["repo"] + (", closed" if one["rank"] == 2 else ""), "bold", width)
         if agent:
-            kinds = max(len(other["kind"]) for wt in self.feed.worktrees for other in wt["agents"])
+            kinds = max(len(other["kind"]) for wt in self.worktrees for other in wt["agents"])
             left = f"    {agent['kind']:<{kinds}} {agent['short'] or agent['title']}"
             lost = one["open"] and not agent["pane"]
             right = agent["state"] + (", no window" if lost else ""), "red" if lost else STATES.get(agent["state"], "dim")
