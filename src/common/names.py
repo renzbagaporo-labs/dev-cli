@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import sqlite3
+import time
 import unicodedata
 from pathlib import Path
 
@@ -147,11 +148,19 @@ def lock_device(folder):
     return ""
 
 
+def codex_home():
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def claude_home():
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
 def codex_loaded(pid):
     """(Codex's folder, the ids of the sessions the process has loaded, those of the sessions other processes have), by the
     locks held on them; those of a Codex on the server several share are the server's."""
     folder = next(iter(opened(pid, r"^(.*)/thread-writer-locks/[^/]*$")), None)  # Newer ones show it, older ones do not.
-    folder = Path(folder or os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    folder = Path(folder or codex_home())
     held = {}
     with contextlib.suppress(OSError):  # There is none on macOS.
         for line in Path("/proc/locks").read_text().splitlines():
@@ -175,16 +184,19 @@ def codex_log(folder, session):
 def codex_meta(log):
     """What the first line of a Codex session's log says of it, forked_from_id and cwd say, with "kind" added: "user" for an
     ordinary one, "side" for a side chat, "hidden" for one Codex has for itself or for a subagent, which is never on the
-    screen, and "" for any other and where the line cannot be read."""
+    screen, and "" for any other and where the line cannot be read; and "sub", whether another session or Codex began it."""
     meta = {}
-    with contextlib.suppress(OSError, ValueError, AttributeError, RecursionError), log.open() as file:
+    with contextlib.suppress(OSError, ValueError, AttributeError, RecursionError), log.open(errors="replace") as file:
         meta = json.loads(file.readline()).get("payload")
     meta = meta if isinstance(meta, dict) else {}
     # An older Codex wrote no thread_source, and a session it began has none when a newer one goes on with it: then source
     # tells, which is an object for a session that is not one of yours.
-    source = meta.get("thread_source", "user" if meta.get("source") in ("cli", "vscode", "exec", "mcp") else "")
-    return {**meta, "kind": {"user": "user", "tui_side_chat": "side", "subagent": "hidden", "guardian_review": "hidden",
-                             "memory_consolidation": "hidden"}.get(source if isinstance(source, str) else "", "")}
+    began = meta.get("source")
+    sub = isinstance(began, dict) and "subagent" in began or meta.get("parent_thread_id") not in (None, "", meta.get("id"))
+    source = meta.get("thread_source", "user" if began in ("cli", "vscode", "exec", "mcp") else "")
+    kind = {"user": "user", "tui_side_chat": "side", "subagent": "hidden", "guardian_review": "hidden",
+            "memory_consolidation": "hidden"}.get(source if isinstance(source, str) else "", "")
+    return {**meta, "kind": kind, "sub": sub or kind == "hidden"}
 
 
 def called(names, shown):
@@ -198,7 +210,7 @@ def claude_record(pid):
         own = json.loads(path.read_text())
         return own if isinstance(own, dict) and str(own.get("pid")) == str(pid) and isinstance(own.get("sessionId"), str) else {}
 
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "sessions" / f"{pid}.json", parse
+    return claude_home() / "sessions" / f"{pid}.json", parse
 
 
 def claude_session(pid):
@@ -211,7 +223,7 @@ class Titles:
     AGY = Path.home() / ".gemini/antigravity-cli"
 
     def __init__(self):
-        self.files, self.logs, self.metas = {}, {}, {}
+        self.files, self.logs, self.metas, self.found = {}, {}, {}, {}
 
     def read(self, path, parse, default):
         try:
@@ -223,16 +235,27 @@ class Titles:
         except (OSError, ValueError, TypeError, RecursionError, sqlite3.Error):
             return default
 
-    def of_session(self, kind, session, folder):
-        """The name of the session with this id, that ran in folder; "" without one."""
+    def claude_log(self, session, again=0):
+        """The transcript of the Claude Code session with this id, None before its first prompt. By the id alone: its folder is
+        named for the one Claude Code ran in, in more ways than one. What was not there is looked for again after so many
+        seconds."""
+        log, when = self.found.get(session, (None, 0))
+        if not (log.exists() if log else when and time.monotonic() - when < again):
+            log = None
+            with contextlib.suppress(OSError):  # One went meanwhile.
+                log = max(claude_home().glob(f"projects/*/{session}.jsonl"), key=lambda log: log.stat().st_mtime, default=None)
+            self.found[session] = log, time.monotonic()
+        return log
+
+    def of_session(self, kind, session):
+        """The name of the session with this id; "" without one."""
         if not re.fullmatch(r"[\w-]{8,64}", str(session)):
             return ""
         if kind == "codex":
             return self.codex_names().get(session, [""])[-1]
         if kind == "claude":
-            home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-            log = home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(folder)) / f"{session}.jsonl"
-            return clean(self.transcript(log))
+            log = self.claude_log(session, again=5)
+            return clean(self.transcript(log)) if log else ""
         if kind == "agy":
             return clean(self.read(self.AGY / "conversation_summaries.db", agy_titles, {}).get(session, ""))
         return ""
@@ -255,7 +278,7 @@ class Titles:
 
     def codex_names(self, folder=None):
         """codex_titles, as they are now, of Codex's folder."""
-        folder = folder or Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        folder = folder or codex_home()
         return self.read(folder / "session_index.jsonl", codex_titles, {})
 
     def codex_metas(self, folder, ids):
@@ -308,20 +331,20 @@ class Titles:
             return "", shown, "namesake"
         return fits[0], names[fits[0]][-1], ""
 
-    def of_process(self, kind, pid, folder):
+    def of_process(self, kind, pid):
         """(session id, its name) of the agent that is the process pid, by what the agent itself records of it; both ""
         when that leaves a doubt which session is on its screen."""
         if kind == "claude" and (own := self.read(*claude_record(pid), {})):
             # One it made itself stays there after /clear, when it is the last session's.
             name = clean(own.get("name") or "") if own.get("nameSource") == "user" else ""
-            return own["sessionId"], name or self.of_session(kind, own["sessionId"], own.get("cwd") or folder)
+            return own["sessionId"], name or self.of_session(kind, own["sessionId"])
         if kind == "agy":
             session = opened(pid, rf"^{re.escape(str(self.AGY))}/conversations/([\w-]+)\.db$") \
                 & self.read(self.AGY / "conversation_summaries.db", agy_titles, {}).keys()
         else:
             session = ()
         if len(session) == 1:
-            return (only := next(iter(session))), self.of_session(kind, only, folder)
+            return (only := next(iter(session))), self.of_session(kind, only)
         return "", ""
 
 
@@ -501,7 +524,7 @@ def live_agents(titles):
             session, recorded, _ = titles.of_codex(pid, title, name, {**folders, name: folder})
             title = ""
         else:
-            session, recorded = titles.of_process(kind, pid, folder) if pid else ("", "")
+            session, recorded = titles.of_process(kind, pid) if pid else ("", "")
         found.setdefault(name, []).append({
             "kind": kind, "title": recorded or task_in(title or "", places_of(name, folder)), "session": session, "pane": pane_at,
             "state": agent_word(terminal), "name": ref, "ref": ref, "id": own,

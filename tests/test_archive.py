@@ -142,11 +142,12 @@ class ArchiveTests(DevCase):
         (claude / "c1/subagents/agent-a.jsonl").write_text("{}\n")
         day = self.home / ".codex/sessions/2026/11/14"
         day.mkdir(parents=True)
-        for name, cwd, parent in (("x1", wt / "sub", None), ("x2", self.main, None), ("x3", wt, "x1")):
+        for name, cwd, parent in (("x1", wt / "sub", None), ("x2", self.main, None), ("x3", wt, "x1"), ("x4", wt, None)):
             source = {"subagent": {"thread_spawn": {"parent_thread_id": parent}}} if parent else "cli"
             (day / f"rollout-2026-11-14T10-00-00-{name}.jsonl").write_text(json.dumps(
                 {"type": "session_meta", "payload": {"id": name, "cwd": str(cwd), "parent_thread_id": parent,
-                                                     "source": source}}) + "\n")
+                                                     "source": source, **({"thread_source": "memory_consolidation"} if name == "x4" else {})}})
+                + "\n")
         for folder, sid in ((wt, "g1"), (wt / "sub", "g2"), (self.main, "g3"), (f"{wt}x", "g4")):
             grok = self.home / ".grok/sessions" / quote(str(folder), safe="") / sid
             (grok / "subagents/g9").mkdir(parents=True)
@@ -210,12 +211,13 @@ class ArchiveTests(DevCase):
                         "agy --conversation a1", "opencode -s ses_o1"):
             self.assertIn(command, out)
             self.assertIn(command, index)
-        for other in ("x2", "x3", "g3", "g4", "g9", "a2", "a3", "ses_o2", "ses_o3", "ses_o4"):
+        for other in ("x2", "x3", "x4", "g3", "g4", "g9", "a2", "a3", "ses_o2", "ses_o3", "ses_o4"):
             # As a whole id: the test's temporary folder name may hold the letters.
             self.assertNotRegex(index, rf"\b{other}\b")
         self.assertTrue((sessions / "claude/c1.jsonl").exists())
         self.assertTrue((sessions / "claude/c1/subagents/agent-a.jsonl").exists())
-        self.assertEqual(["rollout-2026-11-14T10-00-00-x1.jsonl", "rollout-2026-11-14T10-00-00-x3.jsonl"],
+        self.assertEqual(["rollout-2026-11-14T10-00-00-x1.jsonl", "rollout-2026-11-14T10-00-00-x3.jsonl",
+                          "rollout-2026-11-14T10-00-00-x4.jsonl"],
                          sorted(p.name for p in (sessions / "codex").iterdir()))
         # Beside a database is its -wal when the store has one, as macOS's SQLite leaves it.
         self.assertEqual(["a1", "a1.db", "a1.pbtxt", "a3.db"],

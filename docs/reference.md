@@ -375,7 +375,7 @@ During `dev rm`, `dev` copies coding-agent sessions that ran in the worktree (or
 | Antigravity (`agy`) | `~/.gemini/antigravity-cli/` (matched via `conversation_summaries.db`) | `conversations/<id>.db`, `annotations/<id>.pbtxt`, `brain/<id>/` | `agy --conversation <id>` |
 | OpenCode | `$XDG_DATA_HOME/opencode/opencode.db` (default `~/.local/share`) | `<id>.json` from `opencode export --pure <id>` | `opencode -s <id>` |
 
-- `sessions/index.txt` lists top-level sessions oldest first and is also printed by `dev rm`; subagent sessions are copied but not listed.
+- `sessions/index.txt` lists top-level sessions oldest first and is also printed by `dev rm`; subagent sessions, and those Codex has for itself, are copied but not listed.
 - Because the worktree path depends only on `<repo>` and `<branch>`, `dev <branch>` recreates the worktree at the same path so the resume commands work there.
 - Each CLI resumes from its own store, which `dev rm` leaves untouched; the archive preserves sessions the CLI later deletes.
 - To restore a deleted session from the archive, copy Claude Code, Codex, or Grok files back into their store, or run `opencode import opencode/<id>.json` for OpenCode; an Antigravity conversation copied back also requires its row in `conversation_summaries.db`, which the archive does not store.

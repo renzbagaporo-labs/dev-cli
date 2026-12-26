@@ -127,8 +127,8 @@ class NameTests(DevCase):
         name("Of the last session", "auto")
         self.say("dev-claude-1", "title Claude Code")
         self.shows("proj-claude-one-1")
-        folder = re.sub("[^A-Za-z0-9]", "-", str(self.wt("one")))
-        self.write(f".claude/projects/{folder}/11111111-aaaa.jsonl", {"type": "ai-title", "aiTitle": "Of this session"})
+        # Whatever Claude Code calls the folder: it cuts a long name and ends it with a hash.
+        self.write(".claude/projects/-a-long-name-1x2y3z/11111111-aaaa.jsonl", {"type": "ai-title", "aiTitle": "Of this session"})
         self.shows("proj-claude-of-this-session")
 
     @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc")

@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from common.names import claude_home, codex_home, codex_meta
 from common.repositories import repo
 from common.runtime import ARCHIVE, DATA
 
@@ -145,7 +146,7 @@ def claude_sessions(paths):
     # Several paths make one name, feat.1 and feat-1 alike, and a folder in the worktree makes the
     # name and more, so the cwd the transcript records decides; a transcript recording none counts
     # only in the folder named for the worktree itself.
-    projects = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+    projects = claude_home() / "projects"
     names = {re.sub(r"[^A-Za-z0-9]", "-", str(p)) for p in paths}
     # A name longer than 200 characters Claude Code cuts there and ends with a hash of the path.
     starts = {f"{n}-" for n in names} | {n[:200] for n in names if len(n) > 200}
@@ -164,23 +165,18 @@ def claude_sessions(paths):
 
 
 def codex_sessions(paths):
-    # Codex files sessions by date; the first line of each names the folder it ran in and, for a
-    # subagent's, the session that started it.
-    codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    # Codex files sessions by date; the first line of each names the folder it ran in and whether it is one of yours.
+    codex = codex_home()
     for log in sorted(itertools.chain((codex / "sessions").glob("*/*/*/rollout-*.jsonl"),
                                       (codex / "archived_sessions").glob("rollout-*.jsonl"))):
+        meta = codex_meta(log)
         try:
-            with log.open(errors="replace") as file:
-                meta = json.loads(file.readline()).get("payload")
             when = log.stat().st_mtime
-        except (OSError, ValueError, AttributeError):
+        except OSError:
             continue
-        if not isinstance(meta, dict) or not under(meta.get("cwd"), paths) or not isinstance(meta.get("id"), str):
-            continue
-        source = meta.get("source")
-        sub = (isinstance(source, dict) and "subagent" in source) or meta.get("parent_thread_id") not in (None, "", meta["id"])
-        yield {"cli": "codex", "copy": [log], "resume": None if sub else f"codex resume {meta['id']}",
-               "when": when}
+        if under(meta.get("cwd"), paths) and isinstance(meta.get("id"), str):
+            yield {"cli": "codex", "copy": [log], "resume": None if meta["sub"] else f"codex resume {meta['id']}",
+                   "when": when}
 
 
 def grok_sessions(paths):

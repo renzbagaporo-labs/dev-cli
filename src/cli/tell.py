@@ -167,14 +167,12 @@ def to_claude(agent, who):
 
     own = session()["sessionId"]
 
-    def log():
-        home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-        return next((home / "projects").glob(f"*/{own}.jsonl"), None)
+    titles = Titles()
 
     def came(name, text, before):
         """What the transcript says of the text, from before on; "" for nothing."""
         with contextlib.suppress(OSError):
-            if not (file := log()):
+            if not (file := titles.claude_log(own)):
                 return ""
             with file.open("rb") as lines:
                 lines.seek(before)
@@ -197,7 +195,7 @@ def to_claude(agent, who):
         text = f"<cross-session-message from-name=\"{html.escape(name)}\">\n{text}\n</cross-session-message>"
         before = 0
         with contextlib.suppress(OSError):
-            before = file.stat().st_size if (file := log()) else 0
+            before = file.stat().st_size if (file := titles.claude_log(own)) else 0
         with socket.socket(socket.AF_UNIX) as conn:
             conn.settimeout(10)
             try:

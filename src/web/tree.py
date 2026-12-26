@@ -135,6 +135,6 @@ class Tree:
                 for who, name in (("agent", "by"), ("to", "to_name")):
                     if isinstance(entry.get(who), str) and entry[who] in names:
                         entry[name] = names[entry[who]]
-                if title := self.titles.of_session(entry.get("from"), entry.get("session"), folder):
+                if title := self.titles.of_session(entry.get("from"), entry.get("session")):
                     entry["title"] = title
         return entries

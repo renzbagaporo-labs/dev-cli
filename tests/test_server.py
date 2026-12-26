@@ -430,7 +430,7 @@ class ServerTests(DevCase):
         folder = re.sub(r"[^A-Za-z0-9]", "-", str(wt))
         self.write(f".claude/projects/{folder}/bbbbbbbb-2.jsonl", {"type": "custom-title", "customTitle": "given"},
                    {"type": "user"}, {"type": "ai-title", "aiTitle": "made"})
-        self.assertEqual(["new name", "given", None, None], titles())
+        self.wait_for(lambda: titles() == ["new name", "given", None, None], "the titles")
         self.assertNotIn("title", self.shared(wt)[0])
 
     @real_server
