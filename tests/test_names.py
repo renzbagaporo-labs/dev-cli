@@ -338,12 +338,16 @@ class NameTests(DevCase):
         (self.root / "attach.sh").write_text(f"PATH={self.root / 'bin'}:$PATH; export PATH; {sys.executable} {DEV} __attach {name}; true\n")
         return f"sh {self.root}/attach.sh"
 
+    def run_with(self, line):
+        """How many processes run a program of this test's bin whose command line there is line."""
+        return len(self.sh("pgrep", "-f", f"{self.root}/bin/{line}", check=False).stdout.split())
+
     def test_an_agent_shown_in_another_session_is_its_own_sessions_also_once_that_is_closed(self):
         agent = self.start("one")
         self.dev("two")
         self.sh("tmux", "kill-session", "-t", f"={self.full('proj/one')}")
         self.type_in_new_window("proj/two", self.attaching(agent))
-        self.wait_for(lambda: "herdr-core attach" in self.sh("pgrep", "-af", f"attach {agent}").stdout, "the attachment")
+        self.wait_for(lambda: self.run_with(f"herdr-core attach {agent}") == 1, "the attachment")
         rows = self.ls()
         self.assertEqual("no session claude: idle", rows["proj/one"]["state"])
         self.assertNotIn("claude: idle", rows["proj/two"]["state"])
@@ -505,9 +509,10 @@ class NameTests(DevCase):
         (self.root / "bin/claude").write_text("import time\ntime.sleep(300)\n")
         for command in (self.attaching("dev-claude-1"), f"{self.root}/codex-linux 300", f"sh {self.root}/council.sh", "sleep 300"):
             self.type_in_new_window("proj/one", command)
-        self.wait_for(lambda: "herdr-core attach" in self.sh("pgrep", "-af", "attach dev-claude-1").stdout, "the second attachment")
-        self.wait_for(lambda: self.sh("pgrep", "-f", "look at it", check=False).stdout, "the headless run")
-        self.wait_for(lambda: self.ls()["proj/one"]["state"] == "busy: sh, sleep claude: idle codex: running", "each once")
+        self.wait_for(lambda: self.run_with("herdr-core attach dev-claude-1") == 2, "the second attachment")
+        self.wait_for(lambda: self.run_with("claude -p look at it"), "the headless run")
+        # On macOS sh becomes the shell it stands for, bash say.
+        self.wait_for(lambda: re.fullmatch(r"busy: \w*sh, sleep claude: idle codex: running", self.ls()["proj/one"]["state"]), "each once")
         said = self.dev("close", "one", ok=False)
         for line in ("1.0  proj-claude-one-1  idle", "3.0  codex  running", f"4.0  sh {self.root}/council.sh", "5.0  sleep 300"):
             self.assertEqual(1, said.splitlines().count(line), said)

@@ -392,26 +392,30 @@ class DevCase(unittest.TestCase):
         return {"HC_SOCKET": str(state / "core.sock"), "HC_SESSION": "dev-cli", "XDG_RUNTIME_DIR": str(state / "run")}
 
     def hc_live(self):
-        """dev's hc server's live terminals, [] while none runs; asked over its socket, which starts none."""
+        """dev's hc server's live terminals, [] while none runs."""
+        return [t for t in self.hc_said("terminal.list").get("terminals", []) if t["state"] == "live"]
+
+    def hc_said(self, method):
+        """What dev's hc server answers to method, {} while none runs; asked over its socket, which starts none."""
         try:
             with socket.socket(socket.AF_UNIX) as conn:
                 conn.settimeout(5)
                 conn.connect(self.hc_env()["HC_SOCKET"])
-                conn.sendall(b'{"jsonrpc":"2.0","id":1,"method":"terminal.list","params":{}}\n')
+                conn.sendall(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}).encode() + b"\n")
                 with conn.makefile() as stream:
                     for line in stream:
                         message = json.loads(line)
                         if message.get("id") == 1:
-                            return [t for t in message["result"]["terminals"] if t["state"] == "live"]
+                            return message["result"]
         except OSError:
-            return []
-        return []
+            pass
+        return {}
 
     def silence_hc(self):
         """Have dev's hc server run and give no answer, until the test ends."""
-        serves = [pid for pid in self.sh("pgrep", "-f", f"herdr-core hold --socket {self.home}|herdr-core serve").stdout.split()
-                  if str(self.home) in self.sh("ps", "eww", "-o", "command=", "-p", pid, check=False).stdout]
-        self.assertTrue(serves)
+        # The server and what holds its terminals, as it has them: its command line does not tell whose it is.
+        status = self.hc_said("server.status")
+        serves = [str(one["pid"]) for one in (status, *status["holders"])]
         self.sh("kill", "-STOP", *serves)
         self.addCleanup(self.sh, "kill", "-CONT", *serves, check=False)  # Before it is told to stop.
 

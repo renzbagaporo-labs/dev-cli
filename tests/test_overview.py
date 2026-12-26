@@ -1,5 +1,6 @@
 """dev -a, the list of worktrees and agents, on a terminal of its own, and dev __blocked."""
 
+import re
 import shlex
 import shutil
 import subprocess
@@ -102,7 +103,7 @@ class Overview(DevCase):
     def chosen(self):
         """The line that is reversed."""
         line = next((line for line in self.terminal("capture-pane", "-p", "-e").splitlines() if "\x1b[7m" in line), "")
-        return " ".join(self.sh("sed", r"s/\x1b\[[0-9;]*m//g", given=line).stdout.split("│")[0].split())
+        return " ".join(re.sub(r"\x1b\[[0-9;]*m", "", line).split("│")[0].split())
 
     def agent(self, name, *lines, kind="claude"):
         """An agent in the open session name, given lines; its name in herdr-core."""
