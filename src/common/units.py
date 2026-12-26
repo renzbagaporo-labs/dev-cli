@@ -8,11 +8,12 @@ import shutil
 from pathlib import Path
 
 
-def in_unit(name, command, memory=0):
+def in_unit(name, command, memory=0, refused=None):
     """command, given as its words, so that it runs in dev-cli-<name>.scope of your systemd user manager with all it starts:
     the same process, on the same terminal, with the same environment. The scope goes when the last of them ends. Of what is in
     it the kernel kills one process alone when memory runs out, or when they have more than memory bytes, if given. Where no
-    user manager answers, or takes the scope, command runs as it is."""
+    user manager answers, or takes the scope, command runs as it is; but where there is one, not without the limit: then what
+    systemd said is written to the file refused, and the process ends."""
     bus, busctl = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "bus", shutil.which("busctl")
     if not (busctl and os.path.exists(bus) and lasts()):
         return command
@@ -27,8 +28,12 @@ def in_unit(name, command, memory=0):
         return " ".join(word if word == "$$" else shlex.quote(word) for word in words)
 
     # A systemd before 253 has no OOMPolicy for a scope, and ends none for memory. The process is moved after the answer.
-    script = (f"{{ {{ {scope('OOMPolicy', 's', 'continue')} || {scope()}; }} && n=0 && until grep -qF {unit} /proc/$$/cgroup || "
-              '[ $((n += 1)) -gt 50 ]; do sleep 0.02; done; } </dev/null >/dev/null 2>&1; exec "$@"')
+    within = f"grep -qF {unit} /proc/$$/cgroup"
+    joined = (f"({{ {scope('OOMPolicy', 's', 'continue')} || {scope()}; }} && n=0 && until {within} || "
+              f"[ $((n += 1)) -gt 50 ]; do sleep 0.02; done && {within}) </dev/null")
+    script = f'{joined} >/dev/null 2>&1; exec "$@"'
+    if memory:
+        script = f'dev_cli_said=$( {joined} 2>&1 >/dev/null) && exec "$@"; echo "$dev_cli_said" > {shlex.quote(str(refused))}; exit 1'
     return ["/bin/sh", "-c", script, "dev", *command]
 
 

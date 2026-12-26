@@ -328,7 +328,8 @@ def cmd_agent(kind, args):
         name, first = names_for(kind, full[3:], hc_terminals())
         # The id tells it from any other for good, also should NAMED get lost and its number be given again.
         own = secrets.token_hex(8)
-        start = lambda name: hc_call("terminal.run", argv=in_unit(f"agent-{own}", [real, *args], memory), cwd=os.getcwd(), name=name, env=env, no_parent=True,
+        refused = HC_HOME / f"refused-{own}"
+        start = lambda name: hc_call("terminal.run", argv=in_unit(f"agent-{own}", [real, *args], memory, refused), cwd=os.getcwd(), name=name, env=env, no_parent=True,
                                      no_notify=True, rm=True, labels={
                                          "dev.session": full[3:], "dev.kind": kind, "dev.pane": os.environ.get("TMUX_PANE", ""),
                                          "dev.id": own, "dev.first": first})
@@ -339,6 +340,11 @@ def cmd_agent(kind, args):
             start(name)
         record([{"id": own, "name": first, "ref": name, "kind": kind, "worktree": full[3:]}])
     attach(name, kind)
+    if refused.exists():
+        said = "; ".join(dict.fromkeys(filter(None, refused.read_text(errors="replace").splitlines())))
+        refused.unlink()
+        raise Fail(f"{kind} was not started, as systemd did not put it under the limit that git config dev.agentMemory sets: "
+                   f"{said or 'its unit was made, but it was not moved there'}")
 
 
 def attach(name, kind=None):
