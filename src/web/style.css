@@ -36,7 +36,7 @@ a { color: var(--acc); }
 .btn.primary { border-color: var(--acc); background: var(--acc); color: var(--accfg); }
 .btn.quiet { border-color: transparent; background: none; }
 .btn.square { padding: 0; width: 36px; flex: none; }
-.btn[aria-pressed=true] { background: var(--inset); border-color: var(--mut); }
+.btn:is([aria-pressed=true], [aria-expanded=true]) { background: var(--inset); border-color: var(--mut); }
 .pill { padding: 1px 7px; border-radius: 4px; background: var(--warnbg); color: var(--fg); font-size: 12px; font-weight: 600; white-space: nowrap; }
 
 #side { flex: 0 0 260px; min-width: 0; display: flex; flex-direction: column; background: var(--side); border-right: 1px solid var(--line); }
@@ -89,6 +89,9 @@ body.alone #show-side { display: inline-flex; }
 body.at-tree #hide-side, body.at-tree #head { display: none; }
 body.at-tree .void { height: 100%; display: grid; place-content: center; }
 body.at-tree .void h2 { color: inherit; font-weight: 500; }
+#sift { display: flex; align-items: center; gap: 12px; padding: 8px var(--pad); background: var(--panel); border-bottom: 1px solid var(--line); }
+#sought { flex: 0 1 420px; min-width: 0; padding: 5px 10px; } #sought::-webkit-search-cancel-button { display: none; }
+#matches { flex: none; margin-left: auto; font-size: 13px; white-space: nowrap; }
 .band { padding: 8px var(--pad); background: var(--warnbg); }
 .band.plain { padding-block: 4px; background: var(--inset); font-size: 13px; }
 #view { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -207,6 +210,9 @@ body.drag #drop { display: grid; }
   body.at-tree main, body:not(.at-tree) #side { display: none; }
   #back { display: inline-flex; }
   #hide-side, body.alone #show-side { display: none; }
+  /* The search takes the place of the view one is in, so that the title keeps its room. */
+  body.listing #to-files { display: none; } body.listing #to-term { border-radius: var(--r); }
+  #sift { gap: 8px; padding-right: 6px; } #sought { flex: 1; }
   .tools strong { flex-basis: auto; max-width: calc(100% - 52px); }  /* A long name keeps the first row, beside the close button. */
   .tools .btn { padding: 0 9px; }
   #about.many .who { flex: 0 1 auto; min-width: 0; } #about.many .word { display: none; } #about.many .is .cut { display: none; } #about.many .num { margin: 0; } #about.many .num::before { content: none; }

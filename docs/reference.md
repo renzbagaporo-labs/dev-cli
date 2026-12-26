@@ -465,6 +465,11 @@ Previews, copying, and sandboxing:
 
 - The page previews images, video, audio, CSV and TSV tables, Markdown (with fenced Mermaid diagrams), code and text (under 5 MB), HTML, and PDFs.
 - One-click buttons copy the `.dev/share/<file>` path, text (under 5 MB), or an image; copying an image requires HTTPS (or localhost), while plain HTTP copies text only and says so if the browser refuses.
+- The search icon in the header of a worktree's files opens a field that shows only the files that match, as you type, and how many of all they are. Enter opens the first; Escape or the clear button ends the search.
+  - A file matches by its name, its note, who sent it, and whom it is for: an agent's kind, its name as shown and in whole, and its session's title. The text in files is not searched. With several words all must match, in any order; case does not matter.
+  - `latest of 2` and `newer exists` go by all files with that name, also those the search leaves out. A link to a file opens it whatever the search is.
+  - Files that arrive meanwhile show when they match. Going to another worktree ends the search.
+  - On narrow screens the icon stands in place of the one for the files, in whose view you are.
 - A file deleted from `.dev/share/` keeps its card, marked `deleted`, with its name, note, and sender.
 - Files from one sender shared within three minutes on the same calendar day are grouped into a set; files with the same original name link to one another, and an older one shows a banner linking to the newest.
 - Markdown renders with `marked`, `DOMPurify`, and `highlight.js` from cdnjs (all with `integrity` hashes); Mermaid blocks lazy-load Mermaid from cdnjs (with its `integrity` hash) in sandbox mode, while the `Source` view keeps the original Markdown and stays readable without CDN access.

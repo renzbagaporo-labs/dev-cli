@@ -31,6 +31,7 @@ const ICONS = {
   home: '<path d="M4 11l8-7 8 7M6 9.5V20h12V9.5"/>',
   files: '<path d="M4 20V5a1 1 0 0 1 1-1h5l2 3h7a1 1 0 0 1 1 1v12z"/>',
   fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
   blank: '',
   terminal: '<path d="m5 7 5 5-5 5M13 17h6"/>',
 };
@@ -269,6 +270,11 @@ document.addEventListener('keydown', ev => {
   if (ev.key !== '/' || ev.metaKey || ev.ctrlKey || ev.altKey || $('snippet').open || ev.target.closest?.('input, textarea') || !$('search').checkVisibility()) return;
   ev.preventDefault(); $('search').select();
 });
+// Whether a text has every word of the one sought, in any order and case; null when no word is sought.
+function search(sought) {
+  const words = sought.toLowerCase().split(/\s+/).filter(Boolean);
+  return words.length ? text => { const low = text.toLowerCase(); return words.every(word => low.includes(word)); } : null;
+}
 let revealed = '';
 function reveal(at) {
   const r = state.repos.find(r => r.worktrees.some(w => w.name === at)), shut = r && !isLive(r.worktrees.find(w => w.name === at));
@@ -282,10 +288,10 @@ function renderTree() {
   treeKey = key;
   const focus = $('tree').contains(document.activeElement) && document.activeElement.dataset.key;
   const live = state.repos.filter(r => r.worktrees.some(isLive)), rest = state.repos.filter(r => !live.includes(r));
-  const words = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length) {
+  const fits = search($('search').value);
+  if (fits) {
     // What matches, closed or folded away as it may be: every word is in the repository's name or the worktree's.
-    const found = state.repos.map(r => [r, r.worktrees.filter(w => words.every(x => `${r.name} ${w.label} ${w.name}`.toLowerCase().includes(x)))]).filter(([, rows]) => rows.length);
+    const found = state.repos.map(r => [r, r.worktrees.filter(w => fits(`${r.name} ${w.label} ${w.name}`))]).filter(([, rows]) => rows.length);
     $('tree').replaceChildren(...(found.length ? found.map(([r, rows]) => el('div', {}, el('div', { className: 'repo' }, el('span', { className: 'cut', textContent: r.name, title: r.name })), ...rows.map(row)))
       : [mark(el('p', { className: 'none mut', textContent: 'No worktree matches' }), { role: 'status' })]));
   } else $('tree').replaceChildren(...live.map(r => repo(r, r.worktrees.filter(isLive), r.worktrees.filter(w => !isLive(w)))),
@@ -352,8 +358,8 @@ function digest() {
 }
 const copiesOf = e => copies.get(nameOf(e)) || [e];
 
-// Who sent it: {kind, name, as agentNames has it, tip}, the title in the tip being that of the session it came from. An agent dev started by the name it has now, or had last. Any
-// other by its session's title when it has one, or, for an entry that tells no session, by the agent now in its pane.
+// Who sent it: {kind, name, as agentNames has it, tip, also}, the title in the tip being that of the session it came from,
+// and also what else the search finds it by. An agent dev started by the name it has now, or had last. Any other by its session's title when it has one, or, for an entry that tells no session, by the agent now in its pane.
 // Else the agent's kind, and a letter when several unnamed sessions of the kind have sent files: which of the agents
 // running here it was, if any, is not known, and the numbers in the sidebar would say it is.
 function sender(e) {
@@ -361,9 +367,9 @@ function sender(e) {
   const w = current(), kind = e.from, names = w ? agentNames(w) : [];
   const by = test => w ? w.agents.findIndex(a => a.kind === kind && test(a)) : -1;
   const now = e.agent && w?.agents.find(a => a.id === e.agent);
-  if (now?.name || e.agent && e.by) return { kind, name: parted(now?.short || e.by_short), tip: tipOf(e.title || now?.title, now?.name || e.by) };
+  if (now?.name || e.agent && e.by) return called(kind, now?.short || e.by_short, e.title || now?.title, now?.name || e.by);
   const own = by(a => a.session && a.session === e.session);
-  const running = i => ({ kind, name: names[i], tip: agentTip(w.agents[i], names[i]) });
+  const running = i => ({ kind, name: names[i], tip: agentTip(w.agents[i], names[i]), also: [w.agents[i].title, w.agents[i].name] });
   if (own >= 0) return running(own);
   if (e.title) return { kind, name: plain(e.title), tip: e.title };
   const at = e.pane && !e.session ? by(a => a.pane === e.pane) : -1, of = sessions.get(kind) || [], n = of.indexOf(e.session || e.pane || '');
@@ -371,13 +377,15 @@ function sender(e) {
   const name = kindName(kind) + (of.length > 1 ? ', session ' + (n < 26 ? String.fromCharCode(65 + n) : n + 1) : '');
   return { kind, name: plain(name), tip: tipOf(name, e.session && 'session ' + e.session, e.pane && 'tmux pane ' + e.pane) };
 }
-// The one agent a file is for, sent with dev tell, by the name it has now or had last.
-function sentTo(e) {
-  const to = e.to && current()?.agents.find(a => a.id === e.to), kind = to?.kind || e.to_kind, name = to?.name || e.to_name;
-  return name ? [el('span', { className: 'mut', textContent: 'for' }), ...(kind ? [logo(kind)] : []), named(parted(to?.short || e.to_short), tipOf(to?.title, name))] : [];
+const called = (kind, short, title, name) => ({ kind, name: parted(short), tip: tipOf(title, name), also: [title, name] });
+// The one agent a file is for, sent with dev tell, by the name it has now or had last, as sender has it; null for most.
+function receiver(e) {
+  const to = e.to && current()?.agents.find(a => a.id === e.to), name = to?.name || e.to_name;
+  return name ? called(to?.kind || e.to_kind, to?.short || e.to_short, to?.title, name) : null;
 }
 // The logo and name; the name alone for you.
-const from = e => { const s = sender(e); return mark(el('span', { className: 'from' }, ...(s.kind ? [logo(s.kind)] : []), named(s.name, s.tip || whole(s.name)), ...sentTo(e)), { 'data-from': e.file }); };
+const who = s => [...(s.kind ? [logo(s.kind)] : []), named(s.name, s.tip || whole(s.name))];
+const from = e => { const to = receiver(e); return mark(el('span', { className: 'from' }, ...who(sender(e)), ...(to ? [el('span', { className: 'mut', textContent: 'for' }), ...who(to)] : [])), { 'data-from': e.file }); };
 // The senders on the page by what they are called now, with nothing around them drawn again.
 let painted = [];
 function paintSenders() {
@@ -431,9 +439,57 @@ function empty(title, text, ...rest) { return el('div', { className: 'void' }, e
 function feed(open) {
   if (!log.length) return open ? empty('Nothing shared yet', 'Files from you and the agents appear here. To send one, use the upload arrow at the top, or paste or drop it.') : empty('Nothing shared', '');
   return el('div', { id: 'feed' }, ...groups.map(set => el('section', { className: 'set' },
-    el('h2', {}, el('span', { textContent: when(set[0]) }), el('span', { className: 'mut', textContent: `${set.length} file${set.length > 1 ? 's' : ''} from` }), from(set[0])),
+    el('h2', {}, el('span', { textContent: when(set[0]) }), el('span', { className: 'mut count' }), from(set[0])),
     el('div', { className: 'grid' }, ...set.map(card)))));
 }
+// The search in the files of one worktree, which going to another ends. A file fits by its name, its note, who sent it and
+// whom it is for, each agent by its kind, its short and whole name and its session's title. What a card says of files with the same name
+// holds of all of them, also of those that do not fit.
+let siftOf = '', sifting = false, texts = [];
+const fitting = () => {
+  const fits = search($('sought').value);
+  if (!fits) return log;
+  if (texts[0] !== state || texts[1] !== log) texts = [state, log, log.map(e => [nameOf(e), e.note, ...[sender(e), receiver(e)].flatMap(s => s ? [whole(s.name), s.kind && kindName(s.kind), ...(s.also || [])] : [])].join('\n'))];
+  return log.filter((e, i) => fits(texts[2][i]));
+};
+// Shows of the cards there are those that fit: nothing is drawn or fetched again for a letter typed.
+function sift() {
+  const feed = $('feed'), listing = !!feed, open = listing && sifting;
+  document.body.classList.toggle('listing', listing);
+  $('open-sift').hidden = !listing; mark($('open-sift'), { 'aria-expanded': String(open) }); $('sift').hidden = !open;
+  if (!feed) return;
+  const found = fitting().map(e => e.file), key = JSON.stringify([open, log.length, found]);
+  if (feed.sifted === key) return;
+  feed.sifted = key;
+  const shows = new Set(found);
+  for (const set of feed.querySelectorAll('.set')) {
+    const cards = [...set.querySelectorAll('.card')], all = cards.length;
+    for (const card of cards) card.hidden = !shows.has(card.dataset.file);
+    const some = cards.filter(card => !card.hidden).length;
+    set.hidden = !some;
+    set.querySelector('.count').textContent = `${some < all ? some + ' of ' : ''}${all} file${all > 1 ? 's' : ''} from`;
+  }
+  $('matches').textContent = search($('sought').value) ? `${found.length} of ${log.length}` : '';
+  feed.querySelector('.none')?.remove();
+  if (!found.length) feed.append(el('p', { className: 'none mut', textContent: 'No file matches' }));
+}
+function openSift(open) {
+  const inside = $('sift').contains(document.activeElement), had = $('sought').value.trim();
+  sifting = open; siftOf = here();
+  if (!open) $('sought').value = '';
+  if (had) $('view').scrollTop = 0;
+  route();
+  if (open) $('sought').focus(); else if (inside) $('open-sift').focus();
+}
+$('open-sift').onclick = () => openSift($('sift').hidden);
+$('shut-sift').onclick = () => openSift(false);
+$('sought').oninput = () => { $('view').scrollTop = 0; route(); };
+$('sought').onkeydown = ev => {
+  if (ev.isComposing) return;
+  const first = ev.key === 'Enter' && $('sought').value.trim() && $('feed')?.querySelector('.card:not([hidden])');
+  if (first) { first.focus(); first.click(); }
+  else if (ev.key === 'Escape') { ev.stopPropagation(); openSift(false); }
+};
 
 // Straight to the list, not a step back: the steps may be an HTML file's own, made by the links in it.
 function closeReader() { history.replaceState({}, '', urlOf(here())); route(); }
@@ -501,8 +557,9 @@ function route() {
   if (!state) return;
   const name = here(), w = current();
   if (name && w && logOf !== name) { load(name); }
+  if (name && name !== siftOf) { siftOf = name; $('sought').value = ''; sifting = false; }
   document.body.classList.toggle('at-tree', !name); paintSide();
-  renderTree(); renderHead(name, w); renderView(name, w);
+  renderTree(); renderHead(name, w); renderView(name, w); sift();
 }
 const narrow = matchMedia('(max-width: 700px)');
 function renderHead(name, w) {
@@ -540,7 +597,10 @@ function renderView(name, w) {
   if (logOf === name) paintSenders();
   if (key === shown) return;
   const was = shown && JSON.parse(shown), same = was && was[0] === 'feed' && key.startsWith('["feed"') && was[1] === name && was[4] === gone;
-  if (same && view.scrollTop > 40) {
+  // Further down a search shows new files at once, with what is in sight held where it is.
+  const top = $('view').getBoundingClientRect().top, held = same && view.scrollTop > 40 && search($('sought').value)
+    && [...view.querySelectorAll('.card')].find(card => card.getBoundingClientRect().bottom > top), at = held && held.getBoundingClientRect().top;
+  if (same && view.scrollTop > 40 && !held) {
     if (log.length > was[2] && !$('fresh')) $('feed').prepend(el('button', { id: 'fresh', type: 'button', className: 'btn primary', textContent: 'Show new files', onclick: () => { view.scrollTop = 0; route(); } }));
     return;
   }
@@ -554,8 +614,10 @@ function renderView(name, w) {
     : logOf !== name ? empty('Loading', '') : e ? reader(e) : feed(w.open));
   if (gone) view.prepend(mark(el('div', { className: 'band', textContent: 'File not found.' }), { role: 'status' }));
   if (!same) view.scrollTop = 0;
+  sift();
+  if (held) view.scrollTop += (view.querySelector(`[data-file="${CSS.escape(held.dataset.file)}"]`)?.getBoundingClientRect().top ?? at) - at;
   if (on) (view.querySelector(`[data-file="${CSS.escape(on)}"]`) || $('close-file') || view).focus({ preventScroll: true });
-  if (lit) view.querySelector(`[data-file="${CSS.escape(lit)}"]`)?.scrollIntoView({ block: 'center' });
+  if (lit && !held) view.querySelector(`[data-file="${CSS.escape(lit)}"]`)?.scrollIntoView({ block: 'center' });
 }
 
 // The JSON at url. Unchanged since the last time, dev answers with a few headers alone; the page keeps the tag for that

@@ -118,6 +118,7 @@ When `dev` opens a session, it starts one background HTTP server per machine; th
 - `/` shows a sidebar of all named repositories, their worktrees, and live agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`).
 - `/<repo>/` (main checkout) and `/<repo>/<name>/` (worktree) show shared files in `.dev/share/` and a browser terminal (`#/terminal`, a tmux client over WebSocket).
 - Pasting, dropping, or uploading files saves them in `.dev/share/`, logs them in `.dev/share/log.jsonl`, and notifies attached tmux clients. The page previews images, video, audio, CSV and TSV tables, Markdown (with Mermaid diagrams), code, sandboxed HTML, and PDFs.
+- A search in a worktree's files finds them by name, note, sender, and receiver.
 
 The server listens on every IPv4 interface, on port 8765 unless `~/.config/dev-cli/share.json` names another. Anyone who can reach that port can:
 

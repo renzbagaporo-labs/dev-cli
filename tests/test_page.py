@@ -390,6 +390,124 @@ class PageTests(DevCase):
         self.no_errors()
 
     @real_server
+    def test_the_files_of_a_worktree_are_searched_by_name_note_and_agent(self):
+        self.agent_setup()
+        self.dev("feat")
+        self.dev("other")
+        wt = self.wt("feat")
+        agent = self.start_agent(self.pane_of("proj/feat"))
+        self.sh("herdr-core", "send", agent, "title Move the gauge connector to the left side", env=self.hc_env())
+        self.wait_for(lambda: "move-the-gauge" in self.dev("ls", "-l"), "the name")
+        own = self.hc_live()[0]["labels"]["dev.id"]
+        self.write(".codex/session_index.jsonl", {"id": "aaaaaaaa-1", "thread_name": "Thermal survey"})
+        self.log_of(wt, ("01:00:00", "plot.png", "claude", "", {"agent": own, "by": "x", "note": "First try"}),
+                    ("01:00:10", "layout.txt", "claude", "", {"agent": own, "by": "x", "note": "Board, both sides"}),
+                    ("02:00:00", "survey.csv", "codex", "aaaaaaaa-1", {}), ("03:00:00", "photo.png", "me", "", {"to": own, "to_name": "x"}),
+                    ("04:00:00", "plot.png", "me", "", {"note": "from the phone"}))
+        self.log_of(self.wt("other"), ("01:00:00", "plot.png", "me", "", {}))
+        shown = """[...document.querySelectorAll('.set')].filter(e => e.checkVisibility()).map(e => [e.querySelector('.count').innerText,
+                   ...[...e.querySelectorAll('.card')].filter(c => c.checkVisibility()).map(c => c.querySelector('strong').innerText)])"""
+        whole = [["1 file from", "plot.png"], ["1 file from", "photo.png"], ["1 file from", "survey.csv"], ["2 files from", "plot.png", "layout.txt"]]
+        label = "document.activeElement.getAttribute('aria-label')"
+        for width in (1280, 390):
+            window = self.window("proj/feat/", width=width)
+            window.until("document.querySelectorAll('.card').length === 5 && !!document.querySelector('.who')")
+            window.until("[...document.querySelectorAll('.from')].some(e => e.innerText.includes('move-the-gauge'))")
+            window.shot(f"files_closed_{width}")
+            head = "$('head').getBoundingClientRect().height"
+            before = window.js(head)
+            window.click("#open-sift")
+            self.assertEqual(["Search files by name, note or agent", "true", before],
+                             window.js(f"[{label}, $('open-sift').getAttribute('aria-expanded'), {head}]"))
+            self.assertEqual(whole, window.js(shown))
+            window.shot(f"files_open_{width}")
+
+            def sought(text):
+                window.js(f"$('sought').value = {json.dumps(text)}; $('sought').dispatchEvent(new Event('input'))")
+                return window.js(shown)
+
+            window.js("window.first = document.querySelector('.card')")
+            self.assertEqual([whole[0], ["1 of 2 files from", "plot.png"]], sought("PLOT"))
+            self.assertEqual(["2 of 5"], window.text("#matches"))
+            self.assertEqual(["latest of 2", "newer exists"], window.text(".card .pill"))
+            for text, found in (("first plot", [["1 of 2 files from", "plot.png"]]), ("both  board", [["1 of 2 files from", "layout.txt"]]),
+                                ("connector-to", [whole[1], whole[3]]), ("proj-claude-move", [whole[1], whole[3]]),  # Also whom it is for.
+                                ("left side", [whole[1], whole[3]]), ("thermal", [whole[2]]), ("codex", [whole[2]]), ("you photo", [whole[1]]),
+                                ("2026", []), ("  ", whole)):
+                self.assertEqual(found, sought(text), text)
+            self.assertTrue(window.js("first.isConnected"))  # Nothing was drawn again.
+            sought("gauge png")
+            window.shot(f"files_found_{width}")
+            self.assertEqual([], sought("nothing like it"))
+            self.assertEqual((["No file matches"], ["0 of 5"]), (window.text("#feed .none"), window.text("#matches")))
+            self.assertEqual([], window.fits())
+            window.shot(f"files_none_{width}")
+            if width == 390:
+                self.assertGreaterEqual(window.js("Math.min(...['open-sift', 'shut-sift', 'sought'].map(id => $(id).getBoundingClientRect().height))"), 44)
+            # Enter opens the first; back from it the search is as it was. A link leads to a file it hides.
+            sought("thermal")
+            window.key("Enter")
+            window.until("!!$('reader')")
+            self.assertEqual([False, "Close"], window.js(f"[$('sift').checkVisibility(), {label}]"))
+            window.js("location.hash = '20260101-030000-photo.png'")
+            window.until("document.querySelector('.tools strong')?.innerText === 'photo.png'")
+            window.click("#close-file")
+            window.until("!!$('feed')")
+            self.assertEqual([whole[2]], window.js(shown))
+            window.js("$('sought').focus()")
+            window.key("Escape")
+            self.assertEqual([False, "Search files"], window.js(f"[$('sift').checkVisibility(), {label}]"))
+            self.assertEqual(whole, window.js(shown))
+            window.click("#open-sift")
+            sought("photo")
+            window.click("#shut-sift")
+            self.assertEqual((whole, "Search files"), (window.js(shown), window.js(label)))
+            # Another worktree has a search of its own.
+            window.click("#open-sift")
+            sought("photo")
+            window.js("go(urlOf('proj/other'))")
+            window.until("document.querySelectorAll('.card').length === 1")
+            self.assertEqual([False, ""], window.js("[$('sift').checkVisibility(), $('sought').value]"))
+            self.assertEqual([["1 file from", "plot.png"]], window.js(shown))
+        self.no_errors()
+
+    @real_server
+    def test_a_search_goes_on_as_files_arrive_and_is_quick(self):
+        self.dev("feat")
+        wt = self.wt("feat")
+        clock = lambda n: f"{n // 60:02}:{n % 60:02}:00"
+        self.log_of(wt, *((clock(n * 4), f"{'plot' if n % 2 else 'table'}-{n:03}.txt", "claude", f"aaaaaaaa-{n % 5}", {"note": f"run {n}"}) for n in range(300)))
+        window = self.window("proj/feat/")
+        window.until("document.querySelectorAll('.card').length === 300")
+        window.click("#open-sift")
+        window.call("Performance.enable", timeDomain="threadTicks")  # Of the processor, which other tests leave alone.
+        spent = lambda: next(m["value"] for m in window.call("Performance.getMetrics")["metrics"] if m["name"] == "TaskDuration")
+        before = spent()
+        window.js("""['p', 'pl', 'plo', 'plot', 'plot 1', 'plot', ''].forEach(text => { $('sought').value = text;
+            $('sought').dispatchEvent(new Event('input')); document.body.offsetHeight; })""")
+        self.assertLess(spent() - before, 1)  # For the seven of them.
+        window.js("$('sought').value = 'plot'; $('sought').dispatchEvent(new Event('input')); $('sought').setSelectionRange(1, 3); $('view').scrollTop = 3000")
+        window.until("$('matches').innerText === '150 of 300'")
+        first = """(top => { const c = [...document.querySelectorAll('.card')].find(c => c.getBoundingClientRect().bottom > top); return [c.dataset.file, Math.round(c.getBoundingClientRect().top)]; })($('view').getBoundingClientRect().top)"""
+        was = window.js(first)
+        self.log_of(wt, ("23:00:00", "plot-new.txt", "me", "", {}), ("23:10:00", "table-new.txt", "me", "", {}))
+        window.until("$('matches').innerText === '151 of 302'")
+        self.assertEqual(was, window.js(first))
+        self.assertEqual(["sought", 1, 3], window.js("[document.activeElement.id, $('sought').selectionStart, $('sought').selectionEnd]"))
+        self.assertEqual("plot-new.txt", window.js("[...document.querySelectorAll('.card')].find(c => !c.hidden && !c.parentElement.parentElement.hidden).querySelector('strong').innerText"))
+        # One that came while there was no search, waiting behind its button, is found too.
+        window.click("#shut-sift")
+        window.js("$('view').scrollTop = 3000")
+        self.log_of(wt, ("23:20:00", "late.txt", "me", "", {}))
+        window.until("!!$('fresh')")
+        was = window.js("$('view').scrollTop")
+        window.click("#open-sift")
+        self.assertEqual(was, window.js("$('view').scrollTop"))
+        window.js("$('sought').value = 'late'; $('sought').dispatchEvent(new Event('input'))")
+        self.assertEqual(["late.txt"], window.text(".card strong"))
+        self.no_errors()
+
+    @real_server
     def test_each_window_keeps_its_own_worktree_and_sidebar(self):
         for name in ("one", "two", "three"):
             self.dev(name)
