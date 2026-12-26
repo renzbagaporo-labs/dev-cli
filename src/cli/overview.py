@@ -12,7 +12,7 @@ import unicodedata
 from cli.worktrees import enter, exclude_dev, open_worktree
 from common.agents import HcDown, hc_call
 from common.names import cmd_attach
-from common.repositories import main_checkout, owner, repo, worktree_lock
+from common.repositories import configured_name, main_checkout, owner, repo, worktree_lock
 from common.runtime import ENTRY, Fail, ident, slug, tmux
 from common.sessions import client_session, is_dev_session, keyed, made_session
 from common.tree import Tree
@@ -397,8 +397,10 @@ def opened(one):
 
 
 def cmd_overview():
-    main = main_checkout()
-    ours = repo(main) if main else ""  # Which names it, so that it is listed.
+    ours = ""
+    with contextlib.suppress(Fail, OSError):  # The list opens anywhere, also where dev <branch> would refuse.
+        if (main := main_checkout()) and configured_name(main):  # Looking gives a repository no name.
+            ours = repo(main)
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise Fail("dev -a needs a terminal; dev ls -a lists the same, and dev <repo>/<name> outside a repository opens one")
     here = client_session() or ""

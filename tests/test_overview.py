@@ -302,6 +302,23 @@ class Overview(DevCase):
         self.see("another, closed", "  x")
         self.assertNotIn("not listed", self.screen())
 
+    def test_it_opens_anywhere_and_names_no_repository(self):
+        self.dev("feat")
+        self.sh("git", "clone", "-q", "origin.git", "fresh")
+        self.sh("git", "clone", "-q", "origin.git", "no name")
+        self.sh("git", "init", "-q", str(self.wt("feat") / ".dev"))
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(self.root / "origin.git"), "sub")
+        lost = self.root / "lost"
+        lost.mkdir()
+        (lost / ".git").write_text(f"gitdir: {self.root}/nowhere/.git/worktrees/lost\n")
+        for folder in ("fresh", "no name", "origin.git", "lost", self.main / "sub", self.wt("feat") / ".dev"):
+            with self.subTest(folder):
+                self.start(cwd=self.root / folder)
+                self.see(">", "feat", "proj", "proj/feat")
+                self.press("Escape")
+                self.see("ended 0")
+        self.assertEqual("", self.sh("git", "-C", "fresh", "config", "--get", "dev.name", check=False).stdout)
+
     def test_without_a_terminal_or_with_a_branch_it_says_so(self):
         self.assertIn("needs a terminal", self.dev("-a", ok=False))
         self.assertIn("takes no branch", self.sh(sys.executable, str(DEV), "-a", "feat", cwd=self.main, check=False).stderr)
