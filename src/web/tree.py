@@ -1,4 +1,4 @@
-"""What the page's sidebar shows: every named repository's worktrees, with their agents and files."""
+"""What the page's sidebar shows: every named repository's worktrees, with their agents."""
 
 import contextlib
 import os
@@ -9,7 +9,7 @@ from pathlib import Path
 from common.agents import NAMED, named
 from common.names import Titles, live_agents
 from common.repositories import configured_name, dev_worktrees, label
-from common.runtime import NAMES, Fail, same, slug, version
+from common.runtime import NAMES, Fail, same, slug
 from common.sessions import dev_sessions
 from common.sharing import read_log, terminal_on
 
@@ -28,7 +28,6 @@ class Tree:
         self.listing, self.lists, self.last = False, 0, 0
         self.state, self.looked, self.live = None, 0, set()
         self.titles, self.agents = Titles(), {}
-        self.logs = {}  # A log.jsonl to (its time and size, how many files).
 
     def refresh(self, older, wait=0):
         """List the worktrees again when the last list is more than older seconds old; wait at most wait seconds."""
@@ -90,20 +89,8 @@ class Tree:
             self.refresh(self.LIVE, wait=3)
         return found()
 
-    def shared(self, folder):
-        """How many files the folder's log has, read again when it changed."""
-        log = Path(folder) / ".dev/share/log.jsonl"
-        try:
-            stat = log.stat()
-        except OSError:
-            return 0
-        stamp = stat.st_mtime_ns, stat.st_size
-        if self.logs.get(log, (None,))[0] != stamp:
-            self.logs[log] = stamp, len(read_log(log.parent))
-        return self.logs[log][1]
-
     def look(self):
-        """{version, terminal, unsure, repos: [{name, worktrees: [{name, label, main, open, agents, files}]}]}. unsure says why
+        """{terminal, unsure, repos: [{name, worktrees: [{name, label, main, open, agents}]}]}. unsure says why
         the agents are those last seen, "" for those now."""
         with self.lock:
             if self.state and time.monotonic() - self.looked < self.LIVE:
@@ -119,9 +106,9 @@ class Tree:
                 self.agents = live_agents(self.titles)
             except Fail as error:
                 unsure = str(error)
-            self.state = {"version": version(), "terminal": terminal_on(), "unsure": unsure, "repos": [{"name": repo_name, "worktrees": [
-                {"name": name, "label": branch, "main": is_main, "open": name in live, "agents": [{key: agent[key] for key in self.SHOWN} for agent in self.agents.get(name, [])],
-                 "files": self.shared(path)} for name, branch, path, is_main in rows]}
+            self.state = {"terminal": terminal_on(), "unsure": unsure, "repos": [{"name": repo_name, "worktrees": [
+                {"name": name, "label": branch, "main": is_main, "open": name in live,
+                 "agents": [{key: agent[key] for key in self.SHOWN} for agent in self.agents.get(name, [])]} for name, branch, path, is_main in rows]}
                 for repo_name, rows in repos.items()]}
             self.looked = time.monotonic()
             return self.state

@@ -159,13 +159,7 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
     linked = has_dev and dev.is_symlink()
     refusals(path, present, name, full)
 
-    # Killing the session a client is on would end the client: every client on it goes to the main
-    # checkout's session first.
-    switched = clients_of(full) if full else []
-    if switched:
-        home = made_session(session(main, main), main)
-        for client in switched:
-            tmux("switch-client", "-c", client, "-t", f"={home}", check=False)
+    switched = move_clients(full, main) if full else []
     messages = []
     if linked:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -205,17 +199,21 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
         kill_session(full)
 
 
-def end_session(agents, full, main, message):
-    """End agents, then the session full, first moving a client that is in it to the main
-    checkout's session, or to its last session outside a repository."""
-    kill_agents(agents)
-    # Every client on it, not only one dev runs in: killing a session ends the clients on it.
+def move_clients(full, main):
+    """Move every client on the session full, as killing it would end them, to the main checkout's session, or outside a
+    repository to another open one; the clients."""
     clients = clients_of(full)
-    if clients:
-        other = made_session(session(main, main), main) if main else \
-            next((f for f, _, _ in dev_sessions() if f != full), None)
-        for client in clients if other else []:
-            tmux("switch-client", "-c", client, "-t", f"={other}", check=False)
+    other = clients and (made_session(session(main, main), main) if main else
+                         next((f for f, _, _ in dev_sessions() if f != full), None))
+    for client in clients if other else []:
+        tmux("switch-client", "-c", client, "-t", f"={other}", check=False)
+    return clients
+
+
+def end_session(agents, full, main, message):
+    """End agents, then the session full, whose clients are moved first."""
+    kill_agents(agents)
+    move_clients(full, main)
     print(f"dev: {message}")
     kill_session(full)
 

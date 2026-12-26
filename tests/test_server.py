@@ -256,7 +256,6 @@ class ServerTests(DevCase):
     def test_an_answer_not_changed_is_not_sent_again_and_a_file_can_be_had_in_part(self):
         self.dev("feat")
         file = json.loads(self.request("POST", "/proj/feat/upload?name=a.mp4", body=b"0123456789")[2])["file"]
-        self.wait_for(lambda: self.tree()["proj/feat"]["files"] == 1, "the file to be counted")
         for path in ("/state", "/proj/feat/log"):
             tag = self.request("GET", path)[1]["ETag"]
             self.assertEqual((304, b""), self.request("GET", path, headers={"If-None-Match": tag})[::2])
@@ -342,8 +341,7 @@ class ServerTests(DevCase):
         self.assertEqual((301, "feat/"), [(s, h["Location"]) for s, h, _ in [self.request("GET", "/proj/feat")]][0])
         self.request("POST", "/proj/feat/upload?name=a.txt", body=b"a")
         [entry] = json.loads(self.request("GET", "/proj/feat/log")[2])
-        self.wait_for(lambda: self.tree()["proj/feat"]["files"] == 1, "the file to be counted")
-        self.assertEqual({"name": "proj/feat", "label": "feat", "main": False, "open": True, "agents": [], "files": 1}, self.tree()["proj/feat"])
+        self.assertEqual({"name": "proj/feat", "label": "feat", "main": False, "open": True, "agents": []}, self.tree()["proj/feat"])
         self.assertEqual(["proj", "proj/feat"], list(self.tree()))
         self.assertEqual(("main", True), (self.tree()["proj"]["label"], self.tree()["proj"]["main"]))
         self.dev("close", "feat")
@@ -556,8 +554,7 @@ class ServerTests(DevCase):
         self.log_of(self.wt("feat"), {"file": "a.txt", "time": 5}, '{"file": NaN, "time": "x"}', "[" * 200000, "3", "null", "{",
                     '{"file": "b.txt", "time": "x", "size": NaN}', '{"file": "c.txt", "time": "x", "size": 1e999}',
                     '{"file": "d.txt", "time": "x", "size": -Infinity}', '{"time": "x"}', good, '{"a":' * 100000)
-        self.wait_for(lambda: self.tree()["proj/feat"]["files"] == 1, "the one entry to be counted")
-        self.assertEqual(1, strict(self.request("GET", "/state")[2])["repos"][0]["worktrees"][1]["files"])
+        self.wait_for(lambda: len(json.loads(self.request("GET", "/proj/feat/log")[2])) == 1, "the one entry to be counted")
         self.assertEqual([{**good, "gone": True}], strict(self.request("GET", "/proj/feat/log")[2]))
         # The agents' own files can be as odd.
         self.write(".codex/session_index.jsonl", {"id": ["x"], "thread_name": "a"}, {"id": "aaaaaaaa-1", "thread_name": 5})
@@ -596,7 +593,6 @@ class ServerTests(DevCase):
         (self.wt("feat") / ".dev/share").symlink_to(secret)
         self.assertEqual(404, self.request("GET", "/proj/feat/files/key")[0])
         self.assertEqual(b"[]", self.request("GET", "/proj/feat/log")[2])
-        self.assertEqual(0, self.tree()["proj/feat"]["files"])
         self.assertEqual(409, self.request("POST", "/proj/feat/upload?name=x", body=b"x")[0])
         self.assertIn("is a link", self.dev("share", str(secret / "key"), cwd=self.wt("feat"), ok=False))
         self.assertEqual({"key", "log.jsonl"}, {file.name for file in secret.iterdir()})
