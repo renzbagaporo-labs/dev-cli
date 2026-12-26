@@ -125,7 +125,7 @@ class Tree:
     def entries(self, name, folder):
         """The log of the worktree name in folder: an agent's entries with the title of the session they came from, where it
         has one, and by the name the agent has now, or had last, that by short_name in by_short; to_name and to_short are the
-        same of whom one is for, and to_kind its kind. "gone": true with one whose file is there no more."""
+        same of whom one is for, and to_kind and to_title its kind and title. "gone": true with one whose file is there no more."""
         share, there = Path(folder) / ".dev/share", set()
         entries = read_log(share)
         with contextlib.suppress(OSError):
@@ -143,7 +143,7 @@ class Tree:
                     if isinstance(entry.get(named_by), str):
                         entry[short] = short_name(entry[named_by], kind, name)
                     if last and who == "to":
-                        entry["to_kind"] = kind
+                        entry["to_kind"], entry["to_title"] = kind, last.get("title", "")
                 if title := self.titles.of_session(entry.get("from"), entry.get("session")):
                     entry["title"] = title
         return entries

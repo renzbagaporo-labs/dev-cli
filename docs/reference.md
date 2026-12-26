@@ -783,7 +783,7 @@ scripts/build_release.py v1.0.0 /tmp/dev-release
 | `$XDG_DATA_HOME/dev-cli/releases/<tag>/` | Installed release files (including `dev`, `dev-install`, and `herdr-core`) |
 | `$XDG_DATA_HOME/dev-cli/share/server.json` | Share server lock file holding its PID and port |
 | `$XDG_DATA_HOME/dev-cli/share/server.log` | Share server log file |
-| `$XDG_DATA_HOME/dev-cli/agents.jsonl` | Every name each agent had: `time`, `id`, `name`, `ref`, `kind`, `worktree` |
+| `$XDG_DATA_HOME/dev-cli/agents.jsonl` | Every name each agent had: `time`, `id`, `name`, `ref`, `kind`, `worktree`, and the `title` its session had then |
 | `$XDG_DATA_HOME/dev-cli/locks/` | Exclusive lock files for `dev-install`, sessions, agents, repositories, and worktrees |
 | `$XDG_DATA_HOME/dev-cli/dev-shell.bash` | Bash prompt variables and `herdr-core` agent wrappers |
 | `$XDG_DATA_HOME/bash-completion/completions/dev` | Bash tab completion script |

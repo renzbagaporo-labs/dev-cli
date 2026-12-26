@@ -1109,10 +1109,17 @@ x = 1
         window.until("document.querySelectorAll('.set h2')[2].innerText.replace(/\\s+/g, ' ').includes('feat 1')")
         self.assertIn("old work", window.js("document.querySelectorAll('.set h2')[0].innerText.replace(/\\s+/g, ' ')"))
         self.assertNotIn("for", window.js("document.querySelectorAll('.set h2')[1].innerText.replace(/\\s+/g, ' ')"))
-        self.sh("herdr-core", "send", agent, "title Fix the login", env=self.hc_env())
-        window.until("document.querySelectorAll('.set h2')[2].innerText.replace(/\\s+/g, ' ').includes('fix-the-login')")
+        self.sh("herdr-core", "send", agent, "title Fix the login of the old web console", env=self.hc_env())
+        window.until("document.querySelectorAll('.set h2')[2].innerText.replace(/\\s+/g, ' ').includes('fix-the-login-of-the')")
         window.click(".card")
         window.until("document.querySelector('.by')?.innerText.replace(/\\s+/g, ' ').includes('old work')")
+        window.click("#close-file")
+        self.dev("other")  # For which the pages are served on.
+        self.dev("close", "-f", "feat")  # Also once it ended it is found by its title, of which its name has the first words.
+        window.until("!state.repos[0].worktrees.some(w => w.agents.length)")
+        window.click("#open-sift")
+        window.js("$('sought').value = 'web console'; $('sought').dispatchEvent(new Event('input'))")
+        window.until("[...document.querySelectorAll('.card')].filter(c => c.checkVisibility()).map(c => c.querySelector('strong').innerText).join() === 'a.txt'")
         self.no_errors()
 
     @real_server

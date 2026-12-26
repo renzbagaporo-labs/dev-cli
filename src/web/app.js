@@ -381,7 +381,7 @@ const called = (kind, short, title, name) => ({ kind, name: parted(short), tip: 
 // The one agent a file is for, sent with dev tell, by the name it has now or had last, as sender has it; null for most.
 function receiver(e) {
   const to = e.to && current()?.agents.find(a => a.id === e.to), name = to?.name || e.to_name;
-  return name ? called(to?.kind || e.to_kind, to?.short || e.to_short, to?.title, name) : null;
+  return name ? called(to?.kind || e.to_kind, to?.short || e.to_short, to?.title || e.to_title, name) : null;
 }
 // The logo and name; the name alone for you.
 const who = s => [...(s.kind ? [logo(s.kind)] : []), named(s.name, s.tip || whole(s.name))];
@@ -641,7 +641,7 @@ async function load(name) {
     const got = await ask(urlOf(name) + 'log');
     if (here() !== name || got === raw && logOf === name && looked === file) return;
     raw = got;
-    log = got.filter(e => typeof e?.file === 'string' && typeof e.time === 'string').map(e => ({ ...e, size: Number(e.size) || 0, from: String(e.from || 'me'), ...Object.fromEntries(['agent', 'by', 'by_short', 'to', 'to_name', 'to_short', 'to_kind'].map(k => [k, typeof e[k] === 'string' ? e[k] : ''])), note: typeof e.note === 'string' ? e.note : '' }));
+    log = got.filter(e => typeof e?.file === 'string' && typeof e.time === 'string').map(e => ({ ...e, size: Number(e.size) || 0, from: String(e.from || 'me'), ...Object.fromEntries(['agent', 'by', 'by_short', 'to', 'to_name', 'to_short', 'to_kind', 'to_title'].map(k => [k, typeof e[k] === 'string' ? e[k] : ''])), note: typeof e.note === 'string' ? e.note : '' }));
     digest(); logOf = name; looked = file; route();
   } catch { /* The next poll asks again. */ } finally { if (loading === name) loading = ''; }
 }

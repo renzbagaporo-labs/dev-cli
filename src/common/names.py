@@ -556,7 +556,7 @@ def live_agents(titles, timeout=5):
     for agent in ours:
         agent["name"] = names[agent["ref"]]
         agent["short"] = short_name(agent["name"], agent["kind"], agent["worktree"])
-    if fresh := [{key: agent[key] for key in ("id", "name", "ref", "kind", "worktree")}
+    if fresh := [{key: agent[key] for key in ("id", "name", "ref", "kind", "worktree", "title")}
                  for agent in ours if agent["id"] and agent["name"] != known.get(agent["id"], {}).get("name")]:
         record(fresh)
     return found

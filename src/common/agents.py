@@ -21,7 +21,8 @@ from common.units import in_unit
 
 AGENTS = r"(claude|codex|agy|cursor|opencode|grok)"
 LASTING = rf"dev-{AGENTS}-([0-9]{{1,9}})"  # An agent's name in herdr-core.
-# Every name each agent dev started had, a line each, the last its latest: {time, id, name, ref, kind, worktree}.
+# Every name each agent dev started had, a line each, the last its latest: {time, id, name, ref, kind,
+# worktree, title}, the title the one its session had then.
 NAMED = DATA / "agents.jsonl"
 
 # Agents in hc terminals. In a dev session the shell runs claude, codex and agy through
@@ -262,7 +263,7 @@ def recorded():
 
 
 def record(agents):
-    """Append the name each agent, {id, name, ref, kind, worktree}, has from now on to NAMED: every name one had leads
+    """Append the name each agent, {id, name, ref, kind, worktree, title}, has from now on to NAMED: every name one had leads
     to its id. Not being able to is no reason for an agent not to start or be listed."""
     with contextlib.suppress(OSError):
         NAMED.parent.mkdir(parents=True, exist_ok=True)
