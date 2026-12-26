@@ -432,6 +432,21 @@ class NameTests(DevCase):
         self.assertIn("is now third", self.dev("name", "third", cwd=second))
         self.assertFalse((self.home / ".local/share/dev-cli/names/my.app").exists())
 
+    def test_a_session_of_a_moved_checkout_with_the_same_names_is_left(self):
+        self.git("config", "dev.name", "my-app")
+        self.dev("main")
+        self.dev("feat")
+        self.start_agent(self.pane_of("my-app/feat"))
+        second = self.root / "second"
+        self.sh("git", "clone", "-q", "origin.git", "second")
+        self.git("config", "dev.name", "my.app", where=second)
+        (self.home / ".local/share/dev-cli/names/my.app").write_text(f"{second}\n")
+        self.main.rename(self.root / "moved")  # Its worktree no longer finds it, and nothing ran in it since.
+        said = self.dev("name", "third", cwd=second, ok=False)
+        self.assertIn(f"{self.full('my-app/feat')} may be of {self.main}", said)
+        self.assertTrue(self.has_session("my-app") and self.has_session("my-app/feat"))
+        self.assertEqual("my-app/feat", self.hc_live()[0]["labels"]["dev.session"])
+
     def test_a_name_that_could_not_be_recorded_is_the_next_time(self):
         self.dev("main")
         names = self.home / ".local/share/dev-cli/names"

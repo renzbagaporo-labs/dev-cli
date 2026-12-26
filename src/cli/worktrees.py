@@ -216,15 +216,15 @@ def move_name(main, old, name):
     left, before, after = [], slug(old), slug(name)
     if before != after:
         renamed = lambda own: own == before or own.startswith(f"{before}/")
-        other = claimed(main, old, unless_gone=True)  # Whose sessions have the same names, as those of my.app and my-app.
+        other = claimed(main, old)  # Whose sessions have the same names, as those of my.app and my-app.
         inside = lambda folder: Path(os.path.realpath(folder)).is_relative_to(os.path.realpath(main))
         ours, stay = [], []
         with held("agents", "another agent to start"):  # Which would start under the old name.
             for full, own, at in dev_sessions():
-                if renamed(own) and other and not os.path.isdir(at) and not inside(at):
-                    left.append(f"tmux session {full} may be of {other}, which gives its sessions the same names, as its folder is gone")
-                elif renamed(own) and not foreign(main, at):
-                    if tmux("rename-session", "-t", f"={full}", f"{full[:3]}{after}{own[len(before):]}", check=False).returncode \
+                if renamed(own) and not foreign(main, at):
+                    if other and not inside(at):  # Its folder is gone, or no longer finds its repository.
+                        left.append(f"tmux session {full} may be of {other}, which gives its sessions the same names")
+                    elif tmux("rename-session", "-t", f"={full}", f"{full[:3]}{after}{own[len(before):]}", check=False).returncode \
                             and keyed(own, main):
                         left.append(f"tmux session {full} could not be renamed")
                     else:
