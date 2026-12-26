@@ -13,12 +13,10 @@ import sys
 import threading
 import time
 import unittest
-from unittest import mock
 
-from support import DEV, DevCase, real_server
+from support import DEV, DevCase, but, fresh, real_server
 
 sys.path.insert(0, str(DEV.parent))
-from web import server as serving  # noqa: E402
 
 
 class ServerTests(DevCase):
@@ -678,8 +676,7 @@ class ServerTests(DevCase):
         self.assertEqual(404, self.request("GET", "/nothing/at/all", headers=signed)[0])
 
     def test_few_wait_to_sign_in_and_one_address_leaves_room_for_the_others(self):
-        guesses, looked, go = serving.Guesses(), [], threading.Event()
-        said = []
+        looked, slept, said, go = [], [], [], threading.Event()
 
         def matches(given, found):
             looked.append(given)
@@ -692,21 +689,21 @@ class ServerTests(DevCase):
             self.addCleanup(thread.join)
             return thread
 
-        with mock.patch.object(serving, "matches", matches), mock.patch.object(serving.time, "sleep") as slept:
-            self.addCleanup(go.set)
-            waiting = [guess("wrong", address) for address in ["one"] * 3 + ["two"] * 3]
-            self.wait_for(lambda: len(guesses.waiting) == 6, "six to wait")
-            self.assertIsNone(guesses.right("right", "right", "one"))  # At once, right or not.
-            waiting += [guess("right", "me"), guess("wrong", "three")]
-            self.wait_for(lambda: len(guesses.waiting) == 8, "eight to wait")
-            self.assertIsNone(guesses.right("right", "right", "four"))
-            self.assertEqual(["wrong"], looked)  # One at a time.
-            go.set()
-            for thread in waiting:
-                thread.join()
-            self.assertEqual([("right", True), *[("wrong", False)] * 7], sorted(said))
-            self.assertEqual(7, slept.call_count)
-            self.assertTrue(guesses.right("right", "right", "one"))
+        guesses = fresh("web.server", matches=matches, time=but(time, sleep=slept.append)).Guesses()
+        self.addCleanup(go.set)
+        waiting = [guess("wrong", address) for address in ["one"] * 3 + ["two"] * 3]
+        self.wait_for(lambda: len(guesses.waiting) == 6, "six to wait")
+        self.assertIsNone(guesses.right("right", "right", "one"))  # At once, right or not.
+        waiting += [guess("right", "me"), guess("wrong", "three")]
+        self.wait_for(lambda: len(guesses.waiting) == 8, "eight to wait")
+        self.assertIsNone(guesses.right("right", "right", "four"))
+        self.assertEqual(["wrong"], looked)  # One at a time.
+        go.set()
+        for thread in waiting:
+            thread.join()
+        self.assertEqual([("right", True), *[("wrong", False)] * 7], sorted(said))
+        self.assertEqual(7, len(slept))
+        self.assertTrue(guesses.right("right", "right", "one"))
 
     @real_server
     def test_wrong_passwords_at_once_are_turned_away(self):

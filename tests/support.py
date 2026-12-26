@@ -8,6 +8,7 @@ excludes are left empty on purpose: dev has to keep .dev/ out of git itself.
 
 import fcntl
 import http.client
+import importlib.util
 import json
 import os
 import pty
@@ -22,6 +23,7 @@ import tempfile
 import termios
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 
@@ -80,6 +82,21 @@ for line in sys.stdin:
     if word != "work":
         status("blocked" if "block" in line else "done")
 """
+
+def fresh(name, **stands_in):
+    """The module name of dev's, src/<name>.py, loaded anew, with stands_in in place of names of its own. Tests run beside
+    each other in one process: what one replaces in a module they share, or in one of Python's, the others get too."""
+    spec = importlib.util.spec_from_file_location(name, DEV.parent / f"{name.replace('.', '/')}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    vars(module).update(stands_in)
+    return module
+
+
+def but(module, **others):
+    """What stands in for the module, one of Python's: the same, but for others."""
+    return types.SimpleNamespace(**{**vars(module), **others})
+
 
 def real_server(test):
     """For a test that uses the share server: elsewhere dev finds its lock held, so starts none."""

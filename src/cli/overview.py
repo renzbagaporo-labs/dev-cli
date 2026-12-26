@@ -158,8 +158,7 @@ def plain(text):
 class List:
     """The list on the terminal, with what was typed and the choice. curses sends the terminal only what changed."""
 
-    def __init__(self, window, feed, here, ours):
-        import curses
+    def __init__(self, curses, window, feed, here, ours):
         self.curses, self.window, self.feed, self.here, self.ours = curses, window, feed, here, ours
         self.typed, self.chosen, self.at, self.top, self.rows = "", None, 0, 0, []
         self.worktrees, self.drawn = None, None  # Those the rows are of, and the choice shown, as [key], once they are.
@@ -381,7 +380,7 @@ def choose(here, ours):
         raise Fail(f"the terminal {os.environ.get('TERM', '')!r} cannot show a list: {error}")
     try:
         curses.noecho()
-        return List(window, Feed(), here, ours).choose()
+        return List(curses, window, Feed(), here, ours).choose()
     finally:
         curses.endwin()
 

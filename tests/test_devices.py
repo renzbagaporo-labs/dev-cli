@@ -14,10 +14,9 @@ import socket
 import sys
 import time
 import unittest
-import unittest.mock
 
 import test_page
-from support import DEV, DevCase, real_server
+from support import DEV, DevCase, fresh, real_server
 
 sys.path.insert(0, str(DEV.parent))
 from web.tailnet import DOUBTS, device_of, tailnet_address  # noqa: E402
@@ -95,8 +94,8 @@ class Whois(unittest.TestCase):
         for said in (nobodys, {}, [], None, "no", {"Node": None}, {"Node": good["Node"]}):
             self.refused(lambda: ask(said))
         # An address that can be bound to is this PC's, whatever Tailscale says; every one is in this test's place of 127.
-        with unittest.mock.patch("web.tailnet.of_this_pc", lambda address: True):
-            self.refused(ask)
+        ours = fresh("web.tailnet", of_this_pc=lambda address: True)
+        self.refused(lambda: ours.device_of(good, STATUS, tailnet_address(LAPTOP), tailnet_address(PC)))
 
     def refused(self, ask):
         try:

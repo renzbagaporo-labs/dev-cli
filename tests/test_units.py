@@ -1,18 +1,16 @@
 """Tests of the units dev starts its agents and servers in, with a stand-in for busctl: no systemd is asked."""
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from support import DEV, DevCase
+from support import DEV, DevCase, but, fresh
 
 sys.path.insert(0, str(DEV.parent))
-
-from common import units  # noqa: E402
 
 BUSCTL = """#!/bin/sh
 printf '%s\\n' "$*" >> "{0}/asked"
@@ -37,9 +35,9 @@ class UnitTests(unittest.TestCase):
         busctl.write_text(BUSCTL.format(self.folder, first, second))
         busctl.chmod(0o755)
         (self.folder / "asked").write_text("")
-        with mock.patch.object(units, "lasts", return_value=lasts), mock.patch.object(units.shutil, "which", return_value=str(busctl)), \
-                mock.patch.object(units, "os", mock.Mock(wraps=os, environ={"XDG_RUNTIME_DIR": str(self.folder)})):
-            return units.in_unit("agent-1", [*self.COMMAND], memory, self.folder / "refused")
+        units = fresh("common.units", lasts=lambda: lasts, shutil=but(shutil, which=lambda name: str(busctl)),
+                      os=but(os, environ={"XDG_RUNTIME_DIR": str(self.folder)}))
+        return units.in_unit("agent-1", [*self.COMMAND], memory, self.folder / "refused")
 
     def run_words(self, words, moved=True):
         """(process, what it printed) of words; moved: whether /proc says that it is in the unit, by a stand-in for grep."""
@@ -101,8 +99,7 @@ class LimitTests(DevCase):
     def test_no_test_asks_the_user_manager_of_who_runs_them(self):
         code = "from common import units; units.lasts = lambda: True; print(units.in_unit('x', ['a']))"
         self.assertEqual("['a']\n", self.sh(sys.executable, "-c", code, env={"PYTHONPATH": str(DEV.parent)}).stdout)
-        with mock.patch.object(units, "lasts", return_value=True):
-            self.assertEqual(["a"], units.in_unit("x", ["a"]))
+        self.assertEqual(["a"], fresh("common.units", lasts=lambda: True).in_unit("x", ["a"]))
 
     def test_an_agent_that_cannot_be_limited_does_not_start_and_dev_says_why(self):
         # A user manager that takes nothing: a stand-in for busctl, a bus, and a user who lets the manager run on.

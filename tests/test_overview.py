@@ -20,15 +20,12 @@ class Choice(unittest.TestCase):
     """The list without a terminal, where what is there changes at a known moment."""
 
     def setUp(self):
-        curses = mock.MagicMock(error=type("error", (Exception,), {}), KEY_ENTER=343, KEY_UP=259, KEY_DOWN=258)
-        patched = mock.patch.dict(sys.modules, curses=curses)
-        patched.start()
-        self.addCleanup(patched.stop)
+        self.curses = mock.MagicMock(error=type("error", (Exception,), {}), KEY_ENTER=343, KEY_UP=259, KEY_DOWN=258)
         self.window = mock.MagicMock()
         self.window.getmaxyx.return_value = 40, 120
         self.feed = types.SimpleNamespace(worktrees=None, unsure="", screen=(None, []), fresh=threading.Event(), show=lambda wanted: None,
                                           tree=types.SimpleNamespace(failed={}))
-        self.list = overview.List(self.window, self.feed, "", "")
+        self.list = overview.List(self.curses, self.window, self.feed, "", "")
 
     def there(self, *names, agents=()):
         """Have the feed bring open worktrees with these names, each with agents."""
@@ -52,7 +49,7 @@ class Choice(unittest.TestCase):
 
         self.window.get_wch.side_effect = key
         self.feed.worktrees = None
-        chosen = overview.List(self.window, self.feed, "", "").choose()
+        chosen = overview.List(self.curses, self.window, self.feed, "", "").choose()
         return chosen and chosen[0]["label"]
 
     def test_enter_as_the_choice_goes_takes_nothing_that_was_not_shown_chosen(self):

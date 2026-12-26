@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import DEV, FAKE_AGENT, DevCase
+from support import DEV, FAKE_AGENT, DevCase, but, fresh
 
 sys.path.insert(0, str(DEV.parent))
 from cli import tell  # noqa: E402
@@ -190,8 +190,8 @@ class NameTests(unittest.TestCase):
             swapping.kill()
             swapping.wait()
             self.assertEqual({b"worktree/inside"}, read)
-            with mock.patch.object(sharing, "path_of", return_value=None), self.assertRaises(Fail):  # Where nothing tells.
-                sharing.open_file(root / "worktree/id", [root / "worktree"])
+            with self.assertRaises(Fail):  # Where nothing tells.
+                fresh("common.sharing", path_of=lambda *given: None).open_file(root / "worktree/id", [root / "worktree"])
 
     def test_what_is_written_stays_in_the_worktree_however_its_folders_change_meanwhile(self):
         for swapped in (".dev", ".dev/share"):
@@ -231,15 +231,15 @@ class NameTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             share, write = Path(root) / ".dev/share", os.write
             share.mkdir(parents=True)
-            send = lambda **given: sharing.share_file(root, io.BytesIO(b"x"), "a", "", "me", upload="1", **given)
+            send = lambda sharing=sharing: sharing.share_file(root, io.BytesIO(b"x"), "a", "", "me", upload="1")
 
             def full(file, line):
                 [target] = share.glob("*-a")
                 (share / f".{target.name}.part").write_text("another's")
                 return write(file, line[:9])
 
-            with mock.patch.object(sharing.os, "write", full), self.assertRaises(OSError):
-                send()
+            with self.assertRaises(OSError):
+                send(fresh("common.sharing", os=but(os, write=full)))
             [left] = share.glob(".*.part")
             self.assertEqual(("another's", "", []), (left.read_text(), (share / "log.jsonl").read_text(), [*share.glob("2*-a*")]))
             left.unlink()
@@ -256,13 +256,14 @@ class NameTests(unittest.TestCase):
     def test_a_message_that_may_have_arrived_is_not_said_to_have_failed(self):
         session = {"sessionId": "x", "peerProtocol": 1, "messagingSocketPath": "/x"}
         agent = {**an_agent("dev-claude-1"), "state": ""}
-        with mock.patch.object(tell, "claude_session", return_value=session), mock.patch.object(tell, "socket") as made:
-            conn = made.socket.return_value.__enter__.return_value
-            for call, said in (("sendall", "may have arrived"), ("connect", "did not get it")):
-                getattr(conn, call).side_effect = BrokenPipeError(32, "Broken pipe")
-                with self.assertRaises(Fail) as raised:
-                    tell.to_claude(agent, "it")("me", "text")
-                self.assertIn(said, str(raised.exception))
+        made = mock.MagicMock()
+        conn = made.socket.return_value.__enter__.return_value
+        telling = fresh("cli.tell", claude_session=lambda *given: session, socket=made)
+        for call, said in (("sendall", "may have arrived"), ("connect", "did not get it")):
+            getattr(conn, call).side_effect = BrokenPipeError(32, "Broken pipe")
+            with self.assertRaises(Fail) as raised:
+                telling.to_claude(agent, "it")("me", "text")
+            self.assertIn(said, str(raised.exception))
 
     def test_a_sender_is_the_developer_only_without_an_agent(self):
         self.assertEqual("Message from the developer, by dev tell in a shell:\n\nx", tell.letter("x", None, [])[1])

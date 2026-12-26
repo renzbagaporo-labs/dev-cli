@@ -10,13 +10,12 @@ import sqlite3
 import sys
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from support import DEV, DevCase
+from support import DEV, DevCase, but, fresh
 
 sys.path.insert(0, str(DEV.parent))
 from common.agents import headless  # noqa: E402
-from common.names import Titles, codex_loaded, codex_on_screen, kind_in, lock_device, serves, short_name, shown_names, title_slug  # noqa: E402
+from common.names import Titles, codex_on_screen, kind_in, lock_device, serves, short_name, shown_names, title_slug  # noqa: E402
 
 CODEX_ID, AGY_ID = "01a2adb5-f9ca-76f3-aa2f-b7d8be237895", "8c0f1d6e-0000-4000-8000-000000000001"
 
@@ -255,15 +254,20 @@ class NameTests(DevCase):
         with (folder / "ours.lock").open() as file:  # As the system has it.
             fcntl.flock(file, fcntl.LOCK_EX)
             self.assertIn(f"{at['ours']} ", Path("/proc/locks").read_text())
-        with mock.patch.object(Path, "read_text", return_value="pos:\t0\n"):  # Where the system does not tell the mount.
-            self.assertEqual("", lock_device(folder))
+
+        def reading(what):
+            """The module, for which files say what what(path) gives, or what they do say."""
+            class Reads(type(Path())):
+                def read_text(self, *more, **given):
+                    return what(str(self)) or super().read_text(*more, **given)
+            return fresh("common.names", Path=Reads, os=but(os, environ={**os.environ, "CODEX_HOME": str(folder.parent)}))
+
+        self.assertEqual("", reading(lambda path: "pos:\t0\n").lock_device(folder))  # Where the system does not tell the mount.
         locks = "".join(f"{n}: FLOCK  ADVISORY  {way} {pid} {where} 0 EOF\n" for n, (way, pid, where) in enumerate((
             ("WRITE", 7, at["ours"]), ("READ", 7, at["both"]), ("READ", 8, at["both"]), ("WRITE", 8, at["anothers"]),
             ("WRITE", 7, "ff:ff:" + at["elsewhere"].rpartition(":")[2]))))
-        read = Path.read_text
-        with mock.patch.dict(os.environ, {"CODEX_HOME": str(folder.parent)}), mock.patch.object(
-                Path, "read_text", lambda path, *more, **given: locks if str(path) == "/proc/locks" else read(path, *more, **given)):
-            self.assertEqual(({"ours", "both"}, {"anothers"}), codex_loaded(7)[1:])
+        loaded = reading(lambda path: locks if path == "/proc/locks" else "").codex_loaded(7)
+        self.assertEqual(({"ours", "both"}, {"anothers"}), loaded[1:])
 
     def test_a_claude_title_is_found_however_far_back_and_read_on_from_there(self):
         titles, big = Titles(), {"type": "user", "message": "x" * 700000}
