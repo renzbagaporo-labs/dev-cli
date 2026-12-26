@@ -78,9 +78,10 @@ DOUBTS = OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, A
 
 class Seen:
     """What Tailscale said of an address: last (said, at when), and last clearly (clear, at told), each a device, False for
-    none that may be approved, or None; when it is to be asked again, whether a thread does, and when it was last used for an
+    none that may be approved, or None; when it is to be asked again, whether a thread does, whether it was once the clear answer
+    was too old, and when it was last used for an
     approved device."""
-    said, clear, asking = None, None, False
+    said, clear, asking, over = None, None, False, False
     when = told = due = used = float("-inf")
 
 
@@ -119,7 +120,7 @@ class Tailnet:
             one = self.seen.setdefault((peer, local), Seen())
             one.said, one.when, one.due = said, now, now + self.AGAIN
             if said is not None:
-                one.clear, one.told = said, now
+                one.clear, one.told, one.over = said, now, False
 
     def still(self, device, visit):
         """Whether device, approved before, still has the address of visit and may be approved, as far as Tailscale last told
@@ -129,6 +130,8 @@ class Tailnet:
         with self.changing:
             now, one = time.monotonic(), self.seen.get((peer, local))
             none = one and one.clear is not False and now - one.told > self.LASTS  # No answer that counts.
+            if none and one.clear and not one.over:
+                one.over, one.when = True, float("-inf")  # At its end it is asked once more, however short ago it did not tell.
             wait = not one or now > one.due + self.AGAIN or none and now > one.when + self.KEPT
             again = not wait and now > one.due and not one.asking
             if again:

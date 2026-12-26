@@ -178,6 +178,22 @@ class Recheck(unittest.TestCase):
         self.answer = self.LAPTOP
         self.assertTrue(self.still())
 
+    def test_at_the_end_of_its_time_a_device_is_asked_about_once_more(self):
+        self.assertTrue(self.still())
+        self.answer = None
+        self.now += 895
+        self.assertTrue(self.still())
+        self.now += 6
+        self.answer = self.LAPTOP
+        self.assertTrue(self.still())
+        self.answer = None
+        self.now += 901
+        self.assertFalse(self.still())
+        self.now += 1
+        asked = self.asked
+        self.assertFalse(self.still())
+        self.assertEqual(asked, self.asked)
+
     def test_a_look_that_did_not_take_place_puts_off_no_other(self):
         self.assertTrue(self.still())
         self.now += 70
