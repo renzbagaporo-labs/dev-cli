@@ -603,7 +603,7 @@ printf %s "$PASSWORD" | dev login
 
 ### Approved devices
 
-When you open the page over Tailscale, at an address such as `http://100.x.y.z:8765`, the sign-in page has a tick, "Don't ask again on this device (laptop)". Signing in with it approves the device: from then on no browser on it is asked for the password at that address, nor at any other Tailscale address of this machine.
+When you open the page over Tailscale, at an address such as `http://100.x.y.z:8765`, the sign-in page has a tick, "Don't ask again on this device (laptop)". Signing in with it approves the device: from then on no browser on it is asked for the password at that address, nor at another Tailscale IPv4 address of this machine, where it has one. The server does not listen on its Tailscale IPv6 address.
 
 ```bash
 dev login --devices
