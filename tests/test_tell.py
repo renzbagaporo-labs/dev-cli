@@ -256,8 +256,8 @@ class NameTests(unittest.TestCase):
     def test_a_message_that_may_have_arrived_is_not_said_to_have_failed(self):
         session = {"sessionId": "x", "peerProtocol": 1, "messagingSocketPath": "/x"}
         agent = {**an_agent("dev-claude-1"), "state": ""}
-        with mock.patch.object(tell, "claude_session", return_value=session), mock.patch.object(tell.socket, "socket") as made:
-            conn = made.return_value.__enter__.return_value
+        with mock.patch.object(tell, "claude_session", return_value=session), mock.patch.object(tell, "socket") as made:
+            conn = made.socket.return_value.__enter__.return_value
             for call, said in (("sendall", "may have arrived"), ("connect", "did not get it")):
                 getattr(conn, call).side_effect = BrokenPipeError(32, "Broken pipe")
                 with self.assertRaises(Fail) as raised:
