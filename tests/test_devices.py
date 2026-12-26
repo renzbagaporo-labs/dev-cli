@@ -47,7 +47,7 @@ echo "$*" >> "{root}/asked"
 [ -e "{root}/silent" ] && sleep 30
 [ "$1" = status ] && exec cat "{root}/status"
 address=${{3%:*}}
-[ -e "{root}/whois/$address" ] || {{ echo "peer not found" >&2; exit 1; }}
+[ -e "{root}/whois/$address" ] || {{ echo "Peer not found" >&2; exit 1; }}
 exec cat "{root}/whois/$address"
 """
 STATUS = {"BackendState": "Running", "Self": {"ID": "nPC", "TailscaleIPs": [PC, "fd7a:115c:a1e0::1"]}}
@@ -134,9 +134,10 @@ class Recheck(unittest.TestCase):
         return self.tailnet.still(self.LAPTOP, (f"100.100.0.{n}", 1, PC))
 
     def settle(self):
-        for thread in threading.enumerate():
-            if thread is not threading.current_thread() and thread.daemon and getattr(thread, "_target", None) == self.tailnet.device:
-                thread.join(10)
+        """Wait for the thread that asks again."""
+        until = time.monotonic() + 10
+        while any(one.asking for one in self.tailnet.seen.values()) and time.monotonic() < until:
+            time.sleep(0.01)
 
     def test_a_clear_no_is_not_written_over_by_the_yes_before_it(self):
         self.assertTrue(self.still())
@@ -167,9 +168,29 @@ class Recheck(unittest.TestCase):
         self.answer = self.LAPTOP
         self.assertTrue(self.still())
         self.answer = None
-        for _ in range(5):
-            self.now += 500
+        for passed in (70, 130, 500, 190):
+            self.now += passed
             self.assertTrue(self.still())
+            self.settle()
+        self.now += 20
+        self.assertFalse(self.still())  # A quarter of an hour is as long as it counts.
+        self.now += 20
+        self.answer = self.LAPTOP
+        self.assertTrue(self.still())
+
+    def test_a_look_that_did_not_take_place_puts_off_no_other(self):
+        self.assertTrue(self.still())
+        self.now += 70
+        self.answer = False
+        self.tailnet.PATIENCE = 0.01
+        with self.tailnet.asking:  # Another visit's takes too long.
+            self.assertTrue(self.still())
+            self.settle()
+        self.assertEqual(1, self.asked)
+        self.now += 1
+        self.still()
+        self.settle()
+        self.assertFalse(self.still())
 
     def test_what_is_dropped_for_room_is_no_clear_no_and_nobody_who_is_in(self):
         self.assertTrue(self.still(5))

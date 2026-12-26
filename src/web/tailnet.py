@@ -77,9 +77,11 @@ DOUBTS = OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, A
 
 
 class Seen:
-    """What Tailscale said of an address: last (said, at when), and last clearly, each a device, False for none that may be
-    approved, or None; when it is to be asked again, and when an approved device was last let in or not by it."""
-    said, clear, when, due, used = None, None, float("-inf"), float("-inf"), float("-inf")
+    """What Tailscale said of an address: last (said, at when), and last clearly (clear, at told), each a device, False for
+    none that may be approved, or None; when it is to be asked again, whether a thread does, and when it was last used for an
+    approved device."""
+    said, clear, asking = None, None, False
+    when = told = due = used = float("-inf")
 
 
 class Tailnet:
@@ -88,6 +90,7 @@ class Tailnet:
     KEPT = 10
     AGAIN = 60  # Seconds between two looks at who has the address of a device that is let in.
 
+    LASTS = 900  # Seconds a clear yes counts for while no other clear answer comes.
     ROOM = 100  # Addresses it remembers besides those it must.
 
     def __init__(self):
@@ -116,28 +119,37 @@ class Tailnet:
             one = self.seen.setdefault((peer, local), Seen())
             one.said, one.when, one.due = said, now, now + self.AGAIN
             if said is not None:
-                one.clear = said
+                one.clear, one.told = said, now
 
     def still(self, device, visit):
         """Whether device, approved before, still has the address of visit and may be approved, as far as Tailscale last told
-        clearly; not while it never did. It is asked again after AGAIN seconds: meanwhile, for one seen of late, the last clear
+        clearly, within LASTS seconds. It is asked again after AGAIN seconds: meanwhile, for one seen of late, the last clear
         answer counts; else this waits."""
         peer, _, local = visit
         with self.changing:
             now, one = time.monotonic(), self.seen.get((peer, local))
-            wait = not one or now > one.due + self.AGAIN or one.clear is None and now > one.when + self.KEPT
-            again = not wait and now > one.due
+            none = one and one.clear is not False and now - one.told > self.LASTS  # No answer that counts.
+            wait = not one or now > one.due + self.AGAIN or none and now > one.when + self.KEPT
+            again = not wait and now > one.due and not one.asking
             if again:
-                one.due = now + self.AGAIN  # So that one thread asks.
+                one.asking = True
         if wait:
             self.device(*visit)
         elif again:
-            threading.Thread(target=self.device, args=visit, daemon=True).start()
+            threading.Thread(target=self.again, args=(one, visit), daemon=True).start()
         with self.changing:
             if not (one := self.seen.get((peer, local))):
                 return False
             one.used = time.monotonic()
-            return bool(one.clear) and (one.clear["id"], one.clear["user"]) == (device["id"], device["user"])
+            return bool(one.clear) and one.used - one.told <= self.LASTS and (one.clear["id"], one.clear["user"]) == (device["id"], device["user"])
+
+    def again(self, one, visit):
+        """Ask about visit, of which one is what was seen. Only an answer, by note, puts off the next time."""
+        try:
+            self.device(*visit)
+        finally:
+            with self.changing:
+                one.asking = False
 
     def fresh(self, peer, local):
         with self.changing:
@@ -151,7 +163,7 @@ class Tailnet:
         def said(*args):
             answer = subprocess.run([tailscale, *args], stdin=subprocess.DEVNULL, capture_output=True,
                                     timeout=until - time.monotonic())
-            if args[0] == "whois" and answer.returncode and re.search(rb"peer not found|no match for", answer.stderr):
+            if args[0] == "whois" and answer.returncode and re.search(rb"peer not found|no match for", answer.stderr, re.I):
                 return None
             answer.check_returncode()
             return json.loads(answer.stdout)
