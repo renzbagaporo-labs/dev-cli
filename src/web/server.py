@@ -56,6 +56,31 @@ mimetypes.add_type("text/plain", ".log")
 mimetypes.add_type("text/tab-separated-values", ".tsv")
 
 
+class Guesses:
+    """Has the passwords given looked at one at a time, so that many at once guess no faster, and only a few wait for that:
+    of one address no more than EACH, so that it leaves room for the others."""
+    PLACES, EACH = 8, 3
+
+    def __init__(self):
+        self.turn, self.changing, self.waiting = threading.Lock(), threading.Lock(), []
+
+    def right(self, given, found, address):
+        """Whether given is the password found; None, at once, when too many wait."""
+        with self.changing:
+            if len(self.waiting) >= self.PLACES or self.waiting.count(address) >= self.EACH:
+                return None
+            self.waiting.append(address)
+        try:
+            with self.turn:
+                right = matches(given, found)
+                if not right:
+                    time.sleep(0.5)
+                return right
+        finally:
+            with self.changing:
+                self.waiting.remove(address)
+
+
 class ShareServer(ThreadingHTTPServer):
     """The pages' server, on port or on a listening socket handed to it. It counts the connections
     being answered, from their acceptance on, so that it can be replaced between them."""
@@ -69,7 +94,7 @@ class ShareServer(ThreadingHTTPServer):
         self.connections, self.changed = 0, threading.Condition()
         self.tree = Tree()
         self.terminals = set()
-        self.guesses = threading.Lock()
+        self.guesses = Guesses()
         self.tailnet = Tailnet()
 
     def start(self):
@@ -439,10 +464,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(409, f"{error}.".encode())
         if not found:
             return self.send(200)
-        with self.server.guesses:  # One at a time, so that many at once guess no faster.
-            right = matches(given, found)
-            if not right:
-                time.sleep(0.5)
+        right = self.server.guesses.right(given, found, self.client_address[0])
+        if right is None:
+            return self.send(429, b"Too many are signing in. Try again shortly.")
         if not right:
             return self.send(403, b"That is not the password.")
         kept = approving and (device := self.device()) and approve(found, device)
