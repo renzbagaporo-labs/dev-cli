@@ -454,6 +454,15 @@ class Handler(BaseHTTPRequestHandler):
             return bool(found) and hmac.compare_digest(given, f"Bearer {upload_key(found)}".encode())
         return False
 
+    def whose(self):
+        """The address whose sign-ins are counted together: for a proxy on this machine that of whom it says it passes on, the
+        last it added. This is for counting alone, as anybody can write the header; from another machine it is not looked at."""
+        peer, forwarded = self.client_address[0], self.headers.get_all("X-Forwarded-For")
+        with contextlib.suppress(OSError, ValueError):
+            if forwarded and (ipaddress.ip_address(peer).is_loopback or peer == self.connection.getsockname()[0]):
+                return str(ipaddress.ip_address(forwarded[-1].rpartition(",")[2].strip()))
+        return peer
+
     def sign_in(self, approving):
         """POST /login, the password its body: the answer has the cookie every other request shows. approving: also approve
         the device this comes from."""
@@ -467,7 +476,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(409, f"{error}.".encode())
         if not found:
             return self.send(200)
-        right = self.server.guesses.right(given, found, self.client_address[0])
+        right = self.server.guesses.right(given, found, self.whose())
         if right is None:
             return self.send(429, b"Too many are signing in. Try again shortly.")
         if not right:

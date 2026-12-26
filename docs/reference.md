@@ -598,7 +598,7 @@ printf %s "$PASSWORD" | dev login
 - `dev share --curl` prints a command with a key in it that can upload files and do nothing else. Another password makes that key useless too.
 - `dev login --off` removes the password and the approved devices, and the pages open without one again.
 - If the file with the hash cannot be read, nobody gets in until `dev login` sets the password again.
-- Passwords are looked at one after another, and a wrong one takes half a second more. Only a few can wait for that, three of them from one address: to any other the sign-in page says `Too many are signing in. Try again shortly.` Behind a proxy all count as one address.
+- Passwords are looked at one after another, and a wrong one takes half a second more. Only a few can wait for that, three of them from one address: to any other the sign-in page says `Too many are signing in. Try again shortly.` Behind a proxy on this machine, the last address in `X-Forwarded-For` counts, which Caddy adds by itself and nginx as [below](#putting-the-page-behind-https-caddy-and-nginx); without it, or behind a proxy elsewhere, all count as one address. So somebody at your own address, or at many addresses at once, can still have the page say that to you as long as they go on. Browsers that are signed in and approved devices are not held up.
 - Over plain HTTP the password crosses the network as it is typed, so use a network that encrypts, such as Tailscale, or [HTTPS](#putting-the-page-behind-https-caddy-and-nginx).
 
 ### Approved devices
@@ -659,6 +659,7 @@ server {
         proxy_pass http://127.0.0.1:8765;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
     }

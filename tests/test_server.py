@@ -12,6 +12,7 @@ import socket
 import sys
 import threading
 import time
+import types
 import unittest
 
 from support import DEV, DevCase, but, fresh, real_server
@@ -704,6 +705,49 @@ class ServerTests(DevCase):
         self.assertEqual([("right", True), *[("wrong", False)] * 7], sorted(said))
         self.assertEqual(7, len(slept))
         self.assertTrue(guesses.right("right", "right", "one"))
+
+    @real_server
+    def test_who_signs_in_through_a_proxy_here_is_told_apart_by_what_it_adds(self):
+        self.dev("feat")
+        self.login("correct horse")
+
+        def flooded(header, me):
+            """What signing in as me says while others do from elsewhere, header(n) what the proxy passes on of the nth."""
+            stop, turned_away = threading.Event(), threading.Event()
+
+            def wrong(n):
+                while not stop.is_set():
+                    if self.request("POST", "/login", headers=header(n), body=b"wrong horse")[0] == 429:
+                        turned_away.set()
+
+            many = [threading.Thread(target=wrong, args=(n,)) for n in range(8)]
+            for thread in many:
+                thread.start()
+            try:
+                self.assertTrue(turned_away.wait(20))
+                return {self.sign_in("correct horse", **me)[0] for _ in range(6)}
+            finally:
+                stop.set()
+                for thread in many:
+                    thread.join()
+
+        other = lambda n: {"X-Forwarded-For": f"203.0.113.{n}, 198.51.100.9"}
+        self.assertEqual({200}, flooded(other, {"X-Forwarded-For": "198.51.100.9, 192.0.2.4"}))
+        # What the client itself wrote stands before what the proxy added.
+        self.assertIn(429, flooded(other, {"X-Forwarded-For": "192.0.2.4, 198.51.100.9"}))
+
+    def test_what_is_said_of_an_address_counts_from_this_machine_alone(self):
+        whose = fresh("web.server").Handler.whose
+        for peer, own, said, counted in (
+                ("127.0.0.1", "127.0.0.1", ["192.0.2.4"], "192.0.2.4"), ("198.51.100.1", "198.51.100.1", ["192.0.2.4"], "192.0.2.4"),
+                ("127.0.0.1", "127.0.0.1", ["192.0.2.4, 192.0.2.5", "192.0.2.6,2001:db8::1"], "2001:db8::1"),
+                ("127.0.0.1", "127.0.0.1", [], "127.0.0.1"), ("127.0.0.1", "127.0.0.1", ["192.0.2.4, unknown"], "127.0.0.1"),
+                ("198.51.100.7", "198.51.100.1", ["192.0.2.4"], "198.51.100.7")):
+            headers = http.client.HTTPMessage()
+            for line in said:
+                headers.add_header("X-Forwarded-For", line)
+            asked = types.SimpleNamespace(client_address=(peer, 1), headers=headers, connection=types.SimpleNamespace(getsockname=lambda: (own, 2)))
+            self.assertEqual(counted, whose(asked), said)
 
     @real_server
     def test_wrong_passwords_at_once_are_turned_away(self):
