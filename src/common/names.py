@@ -13,7 +13,7 @@ import unicodedata
 from pathlib import Path
 
 from common.agents import (
-    AGENTS, LASTING, NAMED, agent_word, attach, hc_agents, headless, named, options_of, record,
+    AGENTS, LASTING, NAMED, TIME, agent_word, attach, hc_agents, headless, named, options_of, record,
 )
 from common.runtime import Fail, commandline, processes, read_lines, refuse, slug, tmux
 from common.sessions import ancestors, busy_lines, dev_sessions, is_dev_session, keyed
@@ -420,6 +420,14 @@ def shown_names(agents):
     return names
 
 
+def to_record(agent, last):
+    """Whether NAMED is to have the agent anew, whose last entry there is last: with another name, or another title by its
+    words, a minute later at the soonest, as a program can put what changes all the time in its title."""
+    words = lambda title: re.findall(r"\w+", str(title or "").lower())
+    return agent["name"] != last.get("name") or bool(words(agent["title"])) and words(agent["title"]) != words(last.get("title")) \
+        and str(last.get("time", "")) < time.strftime(TIME, time.localtime(time.time() - 60))
+
+
 def short_name(name, kind, session):
     """An agent's name for a view of the session's repository in which a heading says that and a logo the kind: without the
     two. That of an agent of another repository stays whole."""
@@ -557,6 +565,6 @@ def live_agents(titles, timeout=5):
         agent["name"] = names[agent["ref"]]
         agent["short"] = short_name(agent["name"], agent["kind"], agent["worktree"])
     if fresh := [{key: agent[key] for key in ("id", "name", "ref", "kind", "worktree", "title")}
-                 for agent in ours if agent["id"] and agent["name"] != known.get(agent["id"], {}).get("name")]:
+                 for agent in ours if agent["id"] and to_record(agent, known.get(agent["id"], {}))]:
         record(fresh)
     return found

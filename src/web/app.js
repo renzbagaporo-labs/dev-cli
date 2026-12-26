@@ -367,7 +367,7 @@ function sender(e) {
   const w = current(), kind = e.from, names = w ? agentNames(w) : [];
   const by = test => w ? w.agents.findIndex(a => a.kind === kind && test(a)) : -1;
   const now = e.agent && w?.agents.find(a => a.id === e.agent);
-  if (now?.name || e.agent && e.by) return called(kind, now?.short || e.by_short, e.title || now?.title, now?.name || e.by);
+  if (now?.name || e.agent && e.by) return called(kind, now?.short || e.by_short, e.title || now?.title || e.by_title, now?.name || e.by);
   const own = by(a => a.session && a.session === e.session);
   const running = i => ({ kind, name: names[i], tip: agentTip(w.agents[i], names[i]), also: [w.agents[i].title, w.agents[i].name] });
   if (own >= 0) return running(own);
@@ -641,7 +641,7 @@ async function load(name) {
     const got = await ask(urlOf(name) + 'log');
     if (here() !== name || got === raw && logOf === name && looked === file) return;
     raw = got;
-    log = got.filter(e => typeof e?.file === 'string' && typeof e.time === 'string').map(e => ({ ...e, size: Number(e.size) || 0, from: String(e.from || 'me'), ...Object.fromEntries(['agent', 'by', 'by_short', 'to', 'to_name', 'to_short', 'to_kind', 'to_title'].map(k => [k, typeof e[k] === 'string' ? e[k] : ''])), note: typeof e.note === 'string' ? e.note : '' }));
+    log = got.filter(e => typeof e?.file === 'string' && typeof e.time === 'string').map(e => ({ ...e, size: Number(e.size) || 0, from: String(e.from || 'me'), ...Object.fromEntries(['agent', 'by', 'by_short', 'by_title', 'to', 'to_name', 'to_short', 'to_kind', 'to_title'].map(k => [k, typeof e[k] === 'string' ? e[k] : ''])), note: typeof e.note === 'string' ? e.note : '' }));
     digest(); logOf = name; looked = file; route();
   } catch { /* The next poll asks again. */ } finally { if (loading === name) loading = ''; }
 }

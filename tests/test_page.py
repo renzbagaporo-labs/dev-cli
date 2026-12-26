@@ -1102,10 +1102,11 @@ x = 1
         self.dev("feat")
         agent = self.start_agent(self.pane_of("proj/feat"))
         own = self.hc_live()[0]["labels"]["dev.id"]
-        self.log_of(self.wt("feat"), ("01:00:00", "a.txt", "me", "", {"to": own, "to_name": "proj-claude-before"}),
+        self.log_of(self.wt("feat"), ("00:59:00", "d.txt", "claude", "", {"agent": own, "by": "x"}),
+                    ("01:00:00", "a.txt", "me", "", {"to": own, "to_name": "proj-claude-before"}),
                     ("01:01:00", "b.txt", "me", "", {}), ("01:02:00", "c.txt", "me", "", {"to": "e" * 16, "to_name": "proj-codex-old\nwork"}))
         window = self.window("proj/feat/")
-        window.until("document.querySelectorAll('.set').length === 3")  # Those for one agent are not among those for all.
+        window.until("document.querySelectorAll('.set').length === 4")  # Those for one agent are not among those for all.
         window.until("document.querySelectorAll('.set h2')[2].innerText.replace(/\\s+/g, ' ').includes('feat 1')")
         self.assertIn("old work", window.js("document.querySelectorAll('.set h2')[0].innerText.replace(/\\s+/g, ' ')"))
         self.assertNotIn("for", window.js("document.querySelectorAll('.set h2')[1].innerText.replace(/\\s+/g, ' ')"))
@@ -1119,7 +1120,7 @@ x = 1
         window.until("!state.repos[0].worktrees.some(w => w.agents.length)")
         window.click("#open-sift")
         window.js("$('sought').value = 'web console'; $('sought').dispatchEvent(new Event('input'))")
-        window.until("[...document.querySelectorAll('.card')].filter(c => c.checkVisibility()).map(c => c.querySelector('strong').innerText).join() === 'a.txt'")
+        window.until("[...document.querySelectorAll('.card')].filter(c => c.checkVisibility()).map(c => c.querySelector('strong').innerText).sort().join() === 'a.txt,d.txt'")
         self.no_errors()
 
     @real_server

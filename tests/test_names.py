@@ -370,6 +370,24 @@ class NameTests(DevCase):
         self.sh("tmux", "kill-session", "-t", f"={self.full('other')}")
         self.assertEqual("no session claude: idle", self.ls()["other"]["state"].replace("changed ", ""))
 
+    def test_the_last_title_of_an_agent_is_kept_but_not_each_of_many(self):
+        self.start("one")
+        log = self.home / ".local/share/dev-cli/agents.jsonl"
+        kept = lambda: [json.loads(line).get("title") for line in log.read_text().splitlines()]
+        first, second = "Move the gauge connector to the left", "Move the gauge connector to the right side"
+        self.say("dev-claude-1", f"title {first}")
+        self.shows("proj-claude-move-the-gauge-connector-to")
+        self.assertEqual(first, kept()[-1])
+        self.say("dev-claude-1", f"title {second}")
+        self.wait_for(lambda: self.hc_live()[0]["title"] == second, "the title")
+        lines = len(kept())
+        self.listed()
+        self.assertEqual(lines, len(kept()))  # Within a minute.
+        log.write_text(re.sub(r'"time": "\d+', '"time": "2020', log.read_text()))
+        self.listed()
+        self.listed()
+        self.assertEqual([lines + 1, second], [len(kept()), kept()[-1]])
+
     def test_only_agents_you_opened_are_listed_and_each_once(self):
         self.start("one")
         shutil.copy(shutil.which("sleep"), self.root / "codex-linux")

@@ -22,8 +22,9 @@ from common.units import in_unit
 AGENTS = r"(claude|codex|agy|cursor|opencode|grok)"
 LASTING = rf"dev-{AGENTS}-([0-9]{{1,9}})"  # An agent's name in herdr-core.
 # Every name each agent dev started had, a line each, the last its latest: {time, id, name, ref, kind,
-# worktree, title}, the title the one its session had then.
+# worktree, title}, with the title its session has, once another, a minute or more later.
 NAMED = DATA / "agents.jsonl"
+TIME = "%Y-%m-%dT%H:%M:%S%z"
 
 # Agents in hc terminals. In a dev session the shell runs claude, codex and agy through
 # dev __agent, which starts each in a terminal of dev's own herdr-core (hc) server and puts the pane
@@ -263,11 +264,11 @@ def recorded():
 
 
 def record(agents):
-    """Append the name each agent, {id, name, ref, kind, worktree, title}, has from now on to NAMED: every name one had leads
+    """Append the name each agent, {id, name, ref, kind, worktree, title}, has from now on, with its title, to NAMED: every name one had leads
     to its id. Not being able to is no reason for an agent not to start or be listed."""
     with contextlib.suppress(OSError):
         NAMED.parent.mkdir(parents=True, exist_ok=True)
-        lines = [json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **agent}) + "\n" for agent in agents]
+        lines = [json.dumps({"time": time.strftime(TIME), **agent}) + "\n" for agent in agents]
         with open(NAMED, "a+b", opener=lambda path, flags: os.open(path, flags, 0o600)) as file:  # Titles are yours alone.
             fcntl.flock(file, fcntl.LOCK_EX)
             if file.seek(0, os.SEEK_END):
