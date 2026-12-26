@@ -193,6 +193,7 @@ dev ls -la
 Where your systemd user manager answers, one program that runs out of memory ends alone: not its agent, unless the kernel picks that itself, and no other agent.
 
 - Each agent runs with all it starts in a scope of its own, `dev-cli-agent-<id>.scope`. `herdr-core` and the page's server have theirs too, `dev-cli-core-…` and `dev-cli-page-…`, so they do not end with the tmux pane they were started from. `systemctl --user status 'dev-cli-*'` shows them.
+- After an update of `dev`, close all agents and sessions once for the full protection: a `herdr-core` that runs stays where it was started, with the agents in it.
 - A scope ends with the last process in it. What an agent leaves running in the background keeps the agent's scope until it ends, as `dev close` does not end it.
 - `dev.agentMemory` limits the memory of each agent together with all it starts. There is no limit unless you set one, for all repositories or, without `--global`, for one:
 
@@ -200,7 +201,7 @@ Where your systemd user manager answers, one program that runs out of memory end
   git config --global dev.agentMemory 8g
   ```
 
-  - What goes past it is ended, the largest process first, and does not go to swap instead. It counts for agents started from then on. With a value that is no amount, or under 64 MB, no agent starts, and `dev` says why.
+  - What goes past it is ended, the largest process first, and does not go to swap instead. It counts for agents started from then on. With a value that is no amount, or under 64 MB, no agent starts, and `dev` says why. The same goes for a limit that the user manager does not put an agent under.
 - Without a user manager, as on macOS and in most containers, all runs as part of what started it, and no limit holds. The same goes for a `dev` outside the user manager, as in a tmux without systemd support, unless you let the manager run on after you log out: it would else take the agents with it.
 
   ```sh
@@ -348,7 +349,7 @@ dev rm my-repo/feat_login
 
 ## The list of worktrees and agents (`dev -a`)
 
-`dev -a` lists, on the whole terminal, the main checkout and the worktrees `dev` made of every named repository, and any other open dev session, each with its [agents](#which-agents-there-are). It needs no `fzf` and no mouse.
+`dev -a` lists, on the whole terminal, the main checkout and the worktrees `dev` made of every named repository, and any other open dev session, each with its [agents](#which-agents-there-are). It needs no `fzf` and no mouse, and opens from any folder. A repository whose worktrees git could not list has a row that says so, and the foot says why.
 
 ```text
 > gauge                              1 blocked
@@ -597,6 +598,7 @@ printf %s "$PASSWORD" | dev login
 - `dev share --curl` prints a command with a key in it that can upload files and do nothing else. Another password makes that key useless too.
 - `dev login --off` removes the password and the approved devices, and the pages open without one again.
 - If the file with the hash cannot be read, nobody gets in until `dev login` sets the password again.
+- Passwords are looked at one after another, and a wrong one takes half a second more. Only a few can wait for that, three of them from one address: to any other the sign-in page says `Too many are signing in. Try again shortly.` Behind a proxy all count as one address.
 - Over plain HTTP the password crosses the network as it is typed, so use a network that encrypts, such as Tailscale, or [HTTPS](#putting-the-page-behind-https-caddy-and-nginx).
 
 ### Approved devices
@@ -608,16 +610,17 @@ dev login --devices
 dev login --forget laptop
 ```
 
-- **Approving a device gives whoever can use it your terminals**, in any browser and for any program or user on it. Do not approve one that others use, or one that runs a proxy to this machine: everyone who comes through it counts as that device.
+- **Approving a device gives whoever can use it your terminals**, in any browser and for any program or user on it. Do not approve one that others use, or one that runs a proxy to this machine: everyone who comes through one that does not mark what it passes on counts as that device.
 - If you lose a device, run `dev login --forget` for it, or remove it from your Tailscale network. If a browser on it had signed in without the tick, set another password as well: that browser holds a sign-in of its own, which only another password ends.
 - `dev login --devices` lists the approved devices, each with the time it was approved and its id. `dev login --forget <device>` takes the name or the id, ends the device's open terminals within a few seconds, and signs out every browser on it that got in as that device, the one that gave the password with the tick included.
 - Another password and `dev login --off` forget every device. The same password again changes nothing.
 - `dev` runs `tailscale whois` and `tailscale status` on this machine to learn which device a visit comes from, and keeps the device's id, not its name or address. A device removed from your network and added again is another one, and so is one that now belongs to another user.
 - While an approved device is let in, `dev` asks Tailscale about its address again, about once a minute. When Tailscale tells that another device or nobody has the address now, or that the device may not be approved any more (tagged, shared, expired, and the like, as below), its cookie is refused and its open terminals end. While Tailscale is off or gives no answer, what it told last counts.
 - The tick is there only when Tailscale tells for certain. There is none, and the password is asked for:
-  - on any other network, and through a proxy, `tailscale serve` included;
+  - on any other network;
+  - through a proxy on this machine, `tailscale serve` included, and through one elsewhere that marks what it passes on, with a header such as `X-Forwarded-For`, `Forwarded`, or `Via`. A proxy elsewhere that adds no such header cannot be told from the device it runs on;
   - when you open the page by a name rather than by the address, as somebody else's network can have a name lead anywhere;
-  - from this machine itself and its containers;
+  - from this machine itself and its containers. With `net.ipv4.ip_nonlocal_bind=1` set, every address counts as this machine's;
   - for a subnet router or an exit node, which stand for other devices, a tagged device, one shared in from another network, and one whose key has expired;
   - when `tailscale` is not on the server's `PATH`, gives no answer within 1.5 seconds, or says something `dev` does not know.
 - An approved device gets in by opening a page in a browser. That gives the browser a cookie that holds for a year, from that device's address and while the device is approved; files, uploads, and terminals need the cookie. A link straight to a file asks for the password in a browser that has not opened a page yet.

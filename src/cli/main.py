@@ -90,7 +90,8 @@ agents, and at <base>/<repo>/<name>/ each one's files, shared both ways: what
 you paste, drop or attach there lands in .dev/share/, and tmux names it in the
 session. A worktree whose session is closed can be viewed, not sent to. One
 server per machine serves the pages:
-dev starts it on opening a session, and it ends once no dev session is open.
+dev starts it on opening a session, and it ends once no dev session is open and
+no agent runs on without one.
 It listens on 0.0.0.0, on the port in $XDG_CONFIG_HOME/dev-cli/share.json,
 8765 by default; <base> is the url there, else http://<address>:<port>,
 the address your terminal reached this machine at. Anyone who can reach
