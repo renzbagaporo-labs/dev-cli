@@ -27,6 +27,10 @@ from pathlib import Path
 
 DEV = Path(__file__).resolve().parent.parent / "src/dev"
 LOCK = "use dev rm, which archives .dev"
+# No test asks the systemd user manager of who runs them, which answers in this folder, nor starts a unit there: neither a
+# program with the environment of these tests nor, by DevCase.env, one with a test's own.
+os.environ["XDG_RUNTIME_DIR"] = "/nonexistent"
+os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
 GITCONFIG = """\
 [user]
 \tname = Test
@@ -112,6 +116,7 @@ class DevCase(unittest.TestCase):
             "XDG_CONFIG_HOME": str(self.home / ".config"),
             "GIT_CONFIG_GLOBAL": str(self.root / "gitconfig"),
             "GIT_CONFIG_NOSYSTEM": "1",
+            "XDG_RUNTIME_DIR": os.environ["XDG_RUNTIME_DIR"],
             # The root is outside any repo even when the temporary directory is in one.
             "GIT_CEILING_DIRECTORIES": str(self.root.parent),
             "SHELL": "/bin/sh",

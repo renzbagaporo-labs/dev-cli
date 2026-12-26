@@ -32,7 +32,7 @@ class SkillTests(unittest.TestCase):
         tmux.chmod(0o755)
         self.env = {
             "HOME": str(self.home), "PATH": f"{tmux.parent}:{self.bin}:{os.environ['PATH']}",
-            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+            "XDG_RUNTIME_DIR": "/nonexistent", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CEILING_DIRECTORIES": str(self.root), "SSH_CONNECTION": "192.0.2.10 41000 198.51.100.23 22",
         }
         self.repo = self.home / "proj"

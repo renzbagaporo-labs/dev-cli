@@ -98,6 +98,12 @@ class UnitTests(unittest.TestCase):
 
 
 class LimitTests(DevCase):
+    def test_no_test_asks_the_user_manager_of_who_runs_them(self):
+        code = "from common import units; units.lasts = lambda: True; print(units.in_unit('x', ['a']))"
+        self.assertEqual("['a']\n", self.sh(sys.executable, "-c", code, env={"PYTHONPATH": str(DEV.parent)}).stdout)
+        with mock.patch.object(units, "lasts", return_value=True):
+            self.assertEqual(["a"], units.in_unit("x", ["a"]))
+
     def test_an_agent_that_cannot_be_limited_does_not_start_and_dev_says_why(self):
         # A user manager that takes nothing: a stand-in for busctl, a bus, and a user who lets the manager run on.
         (self.root / "seen").mkdir()
