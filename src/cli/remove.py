@@ -185,18 +185,30 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
         messages.append(f"archived {top} agent session(s), with their subagents', to {into / 'sessions'}; "
                         f"in {path} again, resume one with what index.txt there lists:\n"
                         + "\n".join(f"  {line}" for line in resumes))
-    with repo_lock(main):
-        git(main, "worktree", "remove", "-f", "-f", str(path))
+    try:
+        with repo_lock(main):
+            git(main, "worktree", "remove", "-f", "-f", str(path))
+    except (Fail, OSError):
+        for message in messages:  # Where .dev/ went, all the same.
+            print(f"dev: {message}")
+        raise
     messages.append(f"removed {path}")
+    failed = None
     if "branch" in entry:
-        messages.append(remove_branch(main, label(entry), delete_branch))
+        try:
+            messages.append(remove_branch(main, label(entry), delete_branch))
+        except (Fail, OSError) as error:  # The worktree is gone, so the rest is done.
+            failed = f"the branch {label(entry)} is left, as git failed: {error}"
+            messages.append(failed)
     for message in messages:
-        print(f"dev: {message}")
+        print(f"dev: {message}", file=sys.stderr if message is failed else sys.stdout, flush=True)
     for client in switched:
         tmux("display-message", "-c", client, plain(f"dev: {messages[-1]}"), check=False)
     # Last: dev rm may be running in this very session.
     if full:
         kill_session(full)
+    if failed:
+        sys.exit(1)
 
 
 def move_clients(full, main):

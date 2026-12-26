@@ -37,7 +37,8 @@ class Feed:
                 self.preview(wanted)
             if time.monotonic() >= due:
                 try:
-                    self.unsure = self.tree.look()["unsure"]
+                    unsure = self.tree.look()["unsure"]
+                    self.unsure = unsure and f"{unsure}: the agents are those last seen"
                     self.worktrees = worktrees_of(self.tree)
                 except Exception as error:  # Said in the list, which goes on with what it had.
                     self.worktrees, self.unsure = self.worktrees or [], str(error) or type(error).__name__
@@ -74,14 +75,18 @@ def worktrees_of(tree):
         first, _, rest = name.partition("/")
         found.append({"repo": next((repo_name for repo_name in tree.shown if slug(repo_name) == first), first), "name": name,
                       "label": rest or name, "main": False, "folder": tree.agents[name][0]["folder"], "listed": False})
+    # One whose worktrees could not be listed is not one without: a row says so.
+    found += [{"repo": name, "name": slug(name), "label": "worktrees not listed", "main": False, "folder": "", "listed": False, "failed": True}
+              for name in tree.failed if not tree.shown.get(name)]
     for one in found:
+        one.setdefault("failed", False)
         one["open"], one["agents"] = one["name"] in tree.live, tree.agents.get(one["name"], [])
         one["gone"] = not one["open"] and not os.path.isdir(one["folder"])
     ranks = {}
     for one in found:
         one["agents"] = sorted(one["agents"], key=lambda agent: agent["state"] != "blocked")
         waits = any(agent["state"] == "blocked" for agent in one["agents"])
-        one["rank"] = 0 if waits else 1 if one["open"] or one["agents"] else 2
+        one["rank"] = 0 if waits else 1 if one["open"] or one["agents"] or one["failed"] else 2
         ranks[one["repo"]] = min(one["rank"], ranks.get(one["repo"], 2))
     return sorted(found, key=lambda one: (one["rank"] == 2, one["rank"] < 2 and ranks[one["repo"]], one["repo"].casefold(),
                                           one["repo"], one["rank"], not one["main"], one["label"].casefold(), one["name"]))
@@ -102,7 +107,7 @@ def rows_of(worktrees, words=(), keep=None):
                   "hit": has(*said, *(agent[of] for of in ("kind", "name", "title", "state")), "" if agent["pane"] else "no window")}
                  for agent in one["agents"]]
         under = [row for row in under if row["hit"] or row["key"] == keep]
-        if own["hit"] or under or own["key"] and own["key"] == keep:
+        if own["hit"] or under or one["failed"] and has(*said) or own["key"] and own["key"] == keep:
             if heading != (heading := (one["repo"], one["rank"] == 2)):
                 rows.append({"key": None, "hit": False, "worktree": one, "agent": None, "heading": True})
             rows += [own, *under]
@@ -293,7 +298,8 @@ class List:
             # Its end, where an agent asks. That of the last choice stands until the new one's is there.
             for line, text in enumerate(self.feed.screen[1][-room:] if room > 0 else [], preview):
                 self.put(line, side, text)
-        said = self.feed.unsure and f"{self.feed.unsure}: the agents are those last seen"
+        said = " ".join([*([self.feed.unsure] if self.feed.unsure else []), *(
+            f"The worktrees of {name} could not be listed: {why}" for name, why in self.feed.tree.failed.items())])
         text = [line for part in (said, self.about()) for line in textwrap.wrap(part, columns - 1, break_on_hyphens=False)][:foot]
         for line, words in enumerate(text, lines - foot):
             self.put(line, 0, words, "red" if said and line == lines - foot else "dim")
@@ -319,6 +325,8 @@ class List:
             lost = one["open"] and not agent["pane"]
             right = agent["state"] + (", no window" if lost else ""), "red" if lost else STATES.get(agent["state"], "dim")
         else:
+            if one["failed"]:
+                return self.put(line, 2, one["label"], "red", width - 2)
             left = ("\N{BLACK CIRCLE} " if one["name"] == self.here else "  ") + one["label"]
             if one["agents"] and not one["open"]:
                 right = "no worktree" if one["gone"] else "no session", "red"

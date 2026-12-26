@@ -10,6 +10,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -531,6 +532,36 @@ class CliTests(DevCase):
             self.assertTrue((self.wt(f"p{n}") / ".dev").is_dir())
         keys = [name[:2] for name in self.sessions()]
         self.assertEqual(len(keys), len(set(keys)), keys)
+
+    def test_a_worktree_git_is_just_adding_holds_nothing_up(self):
+        self.dev("feat")
+        half = self.half_made()
+        self.assertIn("commondir", self.git("worktree", "list", check=False).stderr)
+        done = threading.Timer(0.4, (half / "commondir").write_text, ["../..\n"])
+        done.start()
+        self.addCleanup(done.join)
+        self.assertEqual("feat", self.ls()["proj/feat"]["branch"])
+        # One that stays so is said, and is not taken for a repaired one.
+        (half / "commondir").write_text("")
+        said = self.dev("ls", ok=False)
+        self.assertIn("commondir", said)
+        self.assertNotIn("reconnected", said)
+
+    def test_rm_says_where_the_archive_is_and_ends_the_session_when_git_fails_on_the_branch(self):
+        self.dev("feat")
+        real = shutil.which("git")
+        for what, left in (("worktree remove", True), ("branch -D", False)):
+            git = self.root / "bin/git"
+            git.write_text(f'#!/bin/sh\ncase "$*" in *"{what}"*) echo "git is out of order" >&2; exit 128;; esac\nexec {real} "$@"\n')
+            git.chmod(0o755)
+            said = self.dev("rm", "feat", ok=False)
+            git.unlink()
+            self.assertIn("git is out of order", said)
+            self.assertIn(str(self.archives()[-1]), said)
+            self.assertEqual((left, left), (self.wt("feat").exists(), self.has_session("proj/feat")))
+            self.assertTrue(self.branch_exists("feat"))
+            if left:
+                self.dev("feat")
 
     def test_name_in_a_copy_leaves_the_original_its_archive_hook_and_worktrees(self):
         self.dev("feat")

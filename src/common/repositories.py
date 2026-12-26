@@ -5,13 +5,24 @@ import hashlib
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from common.runtime import LOCK, NAMES, Fail, git, held, ident, run, same, slug
 
 def worktrees(where, timeout=None):
-    """git worktree list --porcelain as dicts, the main checkout first."""
-    blocks = git(where, "worktree", "list", "--porcelain", timeout=timeout).stdout.strip().split("\n\n")
+    """git worktree list --porcelain as dicts, the main checkout first.
+
+    git fails on a worktree another git is just adding, whose files are not all written: then it is asked again, for a
+    second at most, as an agent's git waits for no lock of dev's."""
+    for left in range(20, -1, -1):
+        said = git(where, "worktree", "list", "--porcelain", check=False, timeout=timeout)
+        if not (said.returncode and left and re.search(r"worktrees/[^/]+/(commondir|gitdir|HEAD)\b", said.stderr)):
+            break
+        time.sleep(0.05)
+    if said.returncode:
+        raise Fail(said.stderr.strip() or f"git worktree list exited {said.returncode}")
+    blocks = said.stdout.strip().split("\n\n")
     return [dict(line.partition(" ")[::2] for line in block.splitlines()) for block in blocks]
 
 
@@ -214,7 +225,7 @@ def main_checkout(repair=True):
     if repair and same(top.stdout.strip(), main) \
             and not any(foreign(main, e["worktree"]) for e in worktrees(main)[1:]):
         repaired = git(main, "worktree", "repair", check=False)
-        if (repaired.stdout + repaired.stderr).strip():
+        if not repaired.returncode and (repaired.stdout + repaired.stderr).strip():
             print("dev: git worktree repair reconnected worktrees of the moved main checkout", file=sys.stderr)
     return main
 

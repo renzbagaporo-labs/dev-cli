@@ -26,6 +26,7 @@ class Tree:
         self.patience = patience
         self.lock = threading.Lock()
         self.repos = {}  # Each named repository to [(name, label, folder, is main)], replaced as a whole.
+        self.failed = {}  # Why the last list of a repository failed, whose rows are those before, if any.
         self.listed = threading.Condition()
         self.listing, self.lists, self.last = False, 0, 0
         self.state, self.looked, self.live = None, 0, set()
@@ -43,16 +44,17 @@ class Tree:
             self.listed.wait_for(lambda: self.lists > lists, wait)
 
     def list_worktrees(self):
-        repos = {}
+        repos, failed = {}, {}
         try:
             for file in sorted(NAMES.iterdir()) if NAMES.is_dir() else []:
                 try:
                     repos[file.name] = self.rows_of(file.name, file.read_text().strip())
-                except (Fail, OSError, UnicodeDecodeError):
+                except (Fail, OSError, UnicodeDecodeError) as error:
+                    failed[file.name] = str(error)
                     repos[file.name] = self.repos.get(file.name, [])  # A git that fails or hangs: as it was.
         finally:
             with self.listed:
-                self.repos, self.last, self.listing = repos, time.monotonic(), False
+                self.repos, self.failed, self.last, self.listing = repos, failed, time.monotonic(), False
                 self.lists += 1
                 self.listed.notify_all()
 
@@ -60,9 +62,14 @@ class Tree:
         """The main checkout and the worktrees dev made of the repository dev calls repo_name, none when the checkout
         is gone or has that name no more. Another worktree has no session, and may have the folder name of one of
         dev's."""
-        if not os.path.isdir(main) or configured_name(main, self.PATIENCE) != repo_name:
+        if not os.path.isdir(main):
+            return []
+        name = configured_name(main, self.PATIENCE)
+        if name and name != repo_name:
             return []
         first, *others = dev_worktrees(main, self.PATIENCE)
+        if not name:  # git can read the repository, so there is none.
+            return []
         return [(slug(repo_name), label(first), first["worktree"], True),
                 *((f"{slug(repo_name)}/{slug(Path(entry['worktree']).name)}", label(entry), entry["worktree"], False) for entry in others)]
 

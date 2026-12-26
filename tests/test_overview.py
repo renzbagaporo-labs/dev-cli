@@ -225,6 +225,20 @@ class Overview(DevCase):
         self.press("other", "Enter")
         self.wait_for(lambda: self.client_window() == "proj/other:0", "the worktree")
 
+    def test_a_repository_that_cannot_be_listed_is_not_shown_as_one_without_worktrees(self):
+        self.sh("git", "clone", "-q", "origin.git", "another")
+        self.dev("x", cwd=self.root / "another")
+        self.dev("close", "x", cwd=self.root / "another")
+        self.dev("feat")
+        half = self.half_made(self.root / "another")
+        self.start()
+        self.see("feat", "worktrees not listed", "The worktrees of another could not be listed: ", "commondir")
+        self.order("another", "worktrees not listed", "proj")
+        shutil.rmtree(half)
+        self.start()
+        self.see("another, closed", "  x")
+        self.assertNotIn("not listed", self.screen())
+
     def test_without_a_terminal_or_with_a_branch_it_says_so(self):
         self.assertIn("needs a terminal", self.dev("-a", ok=False))
         self.assertIn("takes no branch", self.sh(sys.executable, str(DEV), "-a", "feat", cwd=self.main, check=False).stderr)

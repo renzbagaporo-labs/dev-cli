@@ -239,6 +239,15 @@ class DevCase(unittest.TestCase):
             rows[cells[1]] = dict(zip((t.lower() for t in titles), cells))
         return rows
 
+    def half_made(self, where=None):
+        """A worktree as git leaves it for an instant while it adds one, on which git worktree list fails; its folder."""
+        half = (where or self.main) / ".git/worktrees/half"
+        half.mkdir(parents=True)
+        (half / "gitdir").write_text(f"{self.root}/half/.git\n")
+        (half / "HEAD").write_text("ref: refs/heads/half\n")
+        (half / "commondir").touch()
+        return half
+
     def branch_exists(self, name):
         return self.git("rev-parse", "--verify", "--quiet", f"refs/heads/{name}", check=False).returncode == 0
 
