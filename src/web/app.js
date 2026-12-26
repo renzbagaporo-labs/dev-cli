@@ -314,10 +314,10 @@ function renderTree() {
     if (w.main) mark(house, { role: 'img', 'aria-label': 'Main checkout', title: 'Main checkout' });
     // One agent goes on the worktree's own row, with what it is about below; several get a row each.
     const said = !w.open ? [el('span', { className: 'word', textContent: 'closed' })] : names.length !== 1 ? []
-      : [mark(el('span', { className: 'said' }, logo(w.agents[0].kind), ...(w.agents[0].state ? [stateWord(w.agents[0].state)] : [])), to(w.agents[0]))];
+      : [mark(el('span', { className: 'said' }, logo(w.agents[0].kind), stateWord(w.agents[0].state)), to(w.agents[0]))];
     return mark(el('a', { className: 'wt' + (w.open ? '' : ' shut'), href: atTerm() && canTerm(w) ? termUrl(w.name, w.agents.length === 1 ? w.agents[0].pane : '') : urlOf(w.name) },
       el('span', { className: 'top' }, house, el('span', { className: 'name grow cut', textContent: w.label, title: w.label }), ...said),
-      ...(many ? w.agents.map((a, i) => mark(el('span', { className: 'agent' }, logo(a.kind), named(names[i], agentTip(a, names[i])), ...(a.state ? [stateWord(a.state)] : []), ...copyName(a)), to(a)))
+      ...(many ? w.agents.map((a, i) => mark(el('span', { className: 'agent' }, logo(a.kind), named(names[i], agentTip(a, names[i])), stateWord(a.state), ...copyName(a)), to(a)))
         : w.agents.filter(a => a.title || a.name).map(a => mark(el('span', { className: 'agent one' }, named(names[0], agentTip(a, names[0])), ...copyName(a)), to(a))))),
       { 'aria-current': w.name === at && 'page', 'data-key': w.name });
   }
@@ -508,7 +508,7 @@ function renderHead(name, w) {
   const focus = $('about').contains(document.activeElement) && document.activeElement.dataset.key;
   $('about').className = 'mut' + (names.length > 2 ? ' many' : '') + (names.length > 4 ? ' lots' : '');
   $('about').replaceChildren(...(!w ? [] : [el('span', { textContent: w.repo + (w.main ? ', main checkout' : '') + (!w.open ? ', closed' : names.length ? '' : ', no agent') }),
-    ...(w.open ? w.agents : []).map((a, i) => el('span', { className: 'who' }, mark(el(leads(a) ? 'a' : 'span', { className: 'is', ...(leads(a) ? { href: termUrl(w.name, a.pane) } : {}) }, logo(a.kind), named(names[i], agentTip(a, names[i])), ...(a.state ? [stateWord(a.state)] : [])), { title: [agentTip(a, names[i]), a.state].filter(Boolean).join(', ') }), ...copyName(a)))]));
+    ...(w.open ? w.agents : []).map((a, i) => el('span', { className: 'who' }, mark(el(leads(a) ? 'a' : 'span', { className: 'is', ...(leads(a) ? { href: termUrl(w.name, a.pane) } : {}) }, logo(a.kind), named(names[i], agentTip(a, names[i])), stateWord(a.state)), { title: agentTip(a, names[i]) + ', ' + a.state }), ...copyName(a)))]));
   if (focus) $('about').querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
   $('shut').hidden = !w || w.open;
   $('open-tray').hidden = !w?.open; paintOther();
@@ -578,14 +578,14 @@ async function load(name) {
     digest(); logOf = name; looked = file; route();
   } catch { /* The next poll asks again. */ } finally { if (loading === name) loading = ''; }
 }
-const offline = is => document.querySelectorAll('.lost').forEach(e => { e.hidden = !is; });
+const warn = text => document.querySelectorAll('.lost').forEach(e => { e.hidden = !text; if (text) e.textContent = text; });
 let missed = 0;  // Polls in a row without an answer: one alone, as when a laptop wakes, is not worth a word.
 async function poll() {
   try {
     const got = await ask(ROOT + 'state');
     got.repos.forEach(x => x.worktrees.forEach(w => { w.repo = x.name; }));
-    state = got; missed = 0; offline(false);
-  } catch { offline(++missed >= 2 || !state); return; }
+    state = got; missed = 0; warn(got.unsure && `The agents are as last seen: ${got.unsure}.`);
+  } catch { if (++missed >= 2 || !state) warn('Offline. This page updates when the server answers again.'); return; }
   const w = current();
   if (w && logOf === w.name) load(w.name);  // Also without a new file, as those who sent the others may have got a new name.
   route();

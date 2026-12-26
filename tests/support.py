@@ -376,6 +376,14 @@ class DevCase(unittest.TestCase):
             return []
         return []
 
+    def silence_hc(self):
+        """Have dev's hc server run and give no answer, until the test ends."""
+        serves = [pid for pid in self.sh("pgrep", "-f", f"herdr-core hold --socket {self.home}|herdr-core serve").stdout.split()
+                  if str(self.home) in self.sh("ps", "eww", "-o", "command=", "-p", pid, check=False).stdout]
+        self.assertTrue(serves)
+        self.sh("kill", "-STOP", *serves)
+        self.addCleanup(self.sh, "kill", "-CONT", *serves, check=False)  # Before it is told to stop.
+
     def start_agent(self, target, prefix="", kind="claude"):
         """Type dev __agent <kind> into the tmux pane target, as the shell function does, and wait for it; its name."""
         before = {t["name"] for t in self.hc_live()}

@@ -9,7 +9,7 @@ from pathlib import Path
 from cli.branches import base_of, born, default_ref
 from common.names import Titles, live_agents, shown_by, what_runs
 from common.repositories import label, main_checkout, registered_mains, repo, worktrees
-from common.runtime import LOCK, git, same, slug
+from common.runtime import LOCK, Fail, git, same, slug
 from common.sessions import busy, dev_sessions, is_dev_session, session, sessions
 from common.sharing import page_url
 
@@ -113,7 +113,7 @@ def busy_state(full, agents, long, details):
     if long and full:
         # The share link on a line of its own, as a long one wraps badly in a column.
         details.append((full, [page_url(full[3:]), *what_runs(full, agents)]))
-    words = [(f"{a['kind']}: {a['state'] or 'running'}", "yellow" if a["state"] == "blocked" else "cyan") for a in agents]
+    words = [(f"{a['kind']}: {a['state']}", "yellow" if a["state"] == "blocked" else "cyan") for a in agents]
     if not names:
         return words
     more = f" +{len(names) - 2}" if len(names) > 2 else ""
@@ -175,7 +175,11 @@ def cmd_ls(long=False, everything=False):
     details = []  # (session, [share link, "window.pane  command line"...]) of the open ones, for -l
     live = {s[3:]: s for s in sessions() if is_dev_session(s)}
     main = main_checkout()
-    agents = live_agents(Titles())
+    try:
+        agents = live_agents(Titles())
+    except Fail as error:
+        print(f"dev: agents are not listed: {error}", file=sys.stderr)
+        agents = {}
     rows, listed = [], set()
     if everything:
         for repo_main in registered_mains(main):

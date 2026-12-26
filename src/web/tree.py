@@ -26,7 +26,7 @@ class Tree:
         self.listed = threading.Condition()
         self.listing, self.lists, self.last = False, 0, 0
         self.state, self.looked, self.live = None, 0, set()
-        self.titles = Titles()
+        self.titles, self.agents = Titles(), {}
         self.logs = {}  # A log.jsonl to (its time and size, how many files).
 
     def refresh(self, older, wait=0):
@@ -109,7 +109,8 @@ class Tree:
         return self.logs[log][1]
 
     def look(self):
-        """{version, repos: [{name, worktrees: [{name, label, main, open, agents, files}]}]}."""
+        """{version, terminal, unsure, repos: [{name, worktrees: [{name, label, main, open, agents, files}]}]}. unsure says why
+        the agents are those last seen, "" for those now."""
         with self.lock:
             if self.state and time.monotonic() - self.looked < self.LIVE:
                 return self.state
@@ -119,12 +120,13 @@ class Tree:
             self.refresh(0 if set(live) - known - self.live else self.GIT, wait=0 if self.lists else 3)
             self.live = set(live)
             repos = self.rows(live)
+            unsure = ""
             try:
-                agents = live_agents(self.titles)
-            except Fail:
-                agents = {}
-            self.state = {"version": version(), "terminal": terminal_on(), "repos": [{"name": repo_name, "worktrees": [
-                {"name": name, "label": branch, "main": is_main, "open": name in live, "agents": [{key: agent[key] for key in self.SHOWN} for agent in agents.get(name, [])],
+                self.agents = live_agents(self.titles)
+            except Fail as error:
+                unsure = str(error)
+            self.state = {"version": version(), "terminal": terminal_on(), "unsure": unsure, "repos": [{"name": repo_name, "worktrees": [
+                {"name": name, "label": branch, "main": is_main, "open": name in live, "agents": [{key: agent[key] for key in self.SHOWN} for agent in self.agents.get(name, [])],
                  "files": self.shared(path)} for name, branch, path, is_main in rows]}
                 for repo_name, rows in repos.items()]}
             self.looked = time.monotonic()

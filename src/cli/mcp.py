@@ -220,7 +220,7 @@ class Server:
         found = agents()
         me = caller(found) or {}
         return json.dumps([{"name": a["name"], "id_name": a["ref"], "worktree": a["worktree"], "kind": a["kind"],
-                            "title": a["title"], "state": a["state"] or "running",
+                            "title": a["title"], "state": a["state"],
                             **({"you": True} if a["ref"] == me.get("ref") else {})} for a in found], ensure_ascii=False), False
 
     def tell(self, number, agent, message, files=()):

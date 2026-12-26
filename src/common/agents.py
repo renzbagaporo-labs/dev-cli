@@ -204,18 +204,23 @@ def hc_agents():
 
 
 def agent_word(terminal):
-    """An agent's state as dev shows it: done counts as idle, as hc reports done after every turn."""
+    """An agent's state as dev has it everywhere: idle, working, blocked, or running when hc tells none of them, or for an
+    agent outside hc, {}. done counts as idle, as hc reports it after every turn."""
     status = terminal.get("status")
     word = status.get("state") if isinstance(status, dict) else status
-    return {"done": "idle", None: "running"}.get(word, word)
+    return {"done": "idle"}.get(word, word) if word in ("idle", "done", "working", "blocked") else "running"
 
 
 def kill_agents(agents):
-    """End those of agents, as live_agents has them, that run in hc."""
+    """End those of agents, as live_agents has them, that run in hc; HcSilent when it does not say that they ended."""
     for agent in agents:
         if agent["ref"]:
-            with contextlib.suppress(Fail, HcDown):
+            try:
                 hc_call("terminal.kill", terminal=agent["ref"])
+            except HcSilent:
+                raise
+            except (Fail, HcDown):
+                pass  # It ended meanwhile.
 
 
 def name_process(name):

@@ -584,13 +584,12 @@ class TellTests(DevCase):
 
     def test_no_answer_from_herdr_core_is_said_in_a_line(self):
         self.started("one")
-        serves = [pid for pid in self.sh("pgrep", "-f", f"herdr-core hold --socket {self.home}|herdr-core serve").stdout.split()
-                  if str(self.home) in self.sh("ps", "eww", "-o", "command=", "-p", pid, check=False).stdout]
-        self.assertTrue(serves)
-        self.sh("kill", "-STOP", *serves)
-        self.addCleanup(self.sh, "kill", "-CONT", *serves, check=False)  # Before it is told to stop.
-        for command in (("tell", "dev-claude-1", "x"), ("ls", "-l")):
+        self.silence_hc()
+        for command in (("tell", "dev-claude-1", "x"), ("close", "-f", "one"), ("rm", "one")):
             self.assertEqual(1, len(self.dev(*command, ok=False).splitlines()))
+        self.assertIn("proj/one", said := self.dev("ls"))
+        self.assertEqual(1, said.count("gives no answer"))
+        self.assertTrue(self.has_session("proj/one"))
 
     def serve(self, cwd=None, by="", **env):
         """What asks a dev mcp: one that the agent by has started, else one of no agent."""

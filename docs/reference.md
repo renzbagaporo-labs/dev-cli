@@ -181,6 +181,7 @@ dev ls -la
 
 - What an agent starts itself, its subagents or another agent's command, is none of them. Nor is a run without a screen of its own, also one you type in a pane: `claude -p`, `codex exec`, `agy --print`, `claude mcp`, and the like. A value or a prompt that only looks like that does not count, as in `codex --profile debug`. `dev ls` lists such a run as `busy`, and `dev close` and `dev rm` refuse while it runs, as for any program.
 - `claude`, `codex`, and `agy` typed in a dev session run in `herdr-core` by the same rule: with a screen they do, without one they run as they are.
+- While `herdr-core` runs and gives no answer, nobody knows which agents there are: `dev ls` prints its rows and a line that says so, `dev close`, `dev rm`, and `dev tell` refuse, and the page keeps the agents it saw last and says so.
 - An agent belongs to the session it was started in, also while another session's pane shows it with `dev __attach`.
 
 ## Agent names
@@ -392,7 +393,7 @@ When a dev session is open, `dev` serves a web page showing every named reposito
 - The search box at the top of the sidebar (focused with `/`) matches repositories and worktrees, closed ones included; Enter opens the first match.
 - Each agent shows its logo and its session's title, else its name without the repository and kind, such as `rev3_layout-1`; an agent `dev` did not start shows its terminal title, else its kind (numbered when several of the same kind run in one worktree).
 - The copy button beside an agent in the header copies its [name](#agent-names); in the sidebar it appears when you point at the agent or move the focus to it. An agent `dev` did not start in `herdr-core` has no such name and no button.
-- `idle`, `working`, and `blocked` states appear for agents `dev` started in `herdr-core`; other agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`) are detected from the tmux session's pane processes without a state word.
+- `idle`, `working`, and `blocked` states appear for agents `dev` started in `herdr-core`; other agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`) are detected from the tmux session's pane processes and are only `running`.
 - On slow links, image thumbnails lazy-load as cards enter view, two at a time, skipping images over 3 MB, and each image is cached immutably; unchanged `/state` polls return HTTP 304 (a few hundred bytes) and pause while the tab is hidden.
 - If `dev` stops answering, the page displays an offline banner and resumes automatically once `dev` responds again.
 

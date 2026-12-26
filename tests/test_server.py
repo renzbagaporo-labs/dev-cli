@@ -397,7 +397,7 @@ class ServerTests(DevCase):
         # One dev did not start tells no state, and its title is its pane's.
         shutil.copy(shutil.which("sleep"), self.root / "codex-linux")
         self.type_in_new_window("proj/feat1", f"{self.root}/codex-linux 300")
-        codex = {"kind": "codex", "title": "", "state": "", "session": "", "pane": "1.0", "name": "", "ref": "", "id": ""}
+        codex = {"kind": "codex", "title": "", "state": "running", "session": "", "pane": "1.0", "name": "", "ref": "", "id": ""}
         self.wait_for(lambda: agents()[1:] == [codex], "the other agent")
         self.write(".codex/session_index.jsonl", {"id": "a", "thread_name": "<b>Sort</b> the parser"})
         self.sh("tmux", "select-pane", "-t", f"={self.full('proj/feat1')}:1.0", "-T", "\u280b <b>Sort</b> the parser | proj")
@@ -410,6 +410,12 @@ class ServerTests(DevCase):
         # An agent outlives its pane.
         self.sh("tmux", "kill-pane", "-t", pane)
         self.wait_for(lambda: ("claude", "") in [(a["kind"], a["pane"]) for a in agents()], "the agent without a pane")
+        # herdr-core runs and does not answer: the agents are those seen last, and the page is told so.
+        unsure, seen = lambda: json.loads(self.request("GET", "/state")[2])["unsure"], agents()
+        self.assertEqual("", unsure())
+        self.silence_hc()
+        self.wait_for(unsure, "the doubt")
+        self.assertEqual(seen, agents())
 
     @real_server
     def test_an_agents_files_carry_the_title_its_session_has(self):

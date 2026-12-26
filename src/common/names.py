@@ -415,7 +415,7 @@ def what_runs(full, agents):
     """A line for each program in the panes of the open session full, None without one, that is none of agents, the
     session's by live_agents, and one for each of those: for dev ls -l and refusals."""
     return (busy_lines(full, besides=shown_by(agents)) if full else []) + [
-        f"{agent['pane'] or 'no pane'}  {agent['name'] or agent['kind']}  {agent['state'] or 'running'}" for agent in agents]
+        f"{agent['pane'] or 'no pane'}  {agent['name'] or agent['kind']}  {agent['state']}" for agent in agents]
 
 
 def shown_by(agents):
@@ -435,11 +435,11 @@ def live_agents(titles):
     itself runs nor a headless run is one.
 
     Each is {kind, title, state, session, pane, name, ref, id, first, pid, under, folder, worktree, terminal}. title is what
-    its session is about, state one of idle, working and blocked, session its id and pane the tmux window.pane, each ""
-    when nothing tells it for certain. name is the one shown, by shown_names, ref the one in herdr-core, id what tells it
-    from any other for good and first its name until it has a title; all are "" for an agent outside herdr-core. pid is its
-    process's, under has those of the panes that show it, worktree is the session's name, folder where that works, terminal
-    what herdr-core has of the agent, {} outside."""
+    its session is about, session its id and pane the tmux window.pane, each "" when nothing tells it for certain. state is
+    as agent_word has it. name is the one shown, by shown_names, ref the one in herdr-core, id what tells it from any other
+    for good and first its name until it has a title; all are "" for an agent outside herdr-core. pid is its process's,
+    under has those of the panes that show it, worktree is the session's name, folder where that works, terminal what
+    herdr-core has of the agent, {} outside."""
     hc = {t["name"]: t for t in hc_agents()}
     children, commands = {}, {}
     for pid, (parent, words) in processes().items():
@@ -464,7 +464,7 @@ def live_agents(titles):
 
     def add(name, kind, pid, title, pane_at, under):
         terminal = kind if isinstance(kind, dict) else {}
-        state, ref, own, first = "", "", "", ""
+        ref, own, first = "", "", ""
         if terminal:
             ref, labels = terminal["name"], terminal["labels"]
             if labels["dev.session"] != name and labels["dev.session"] in folders:  # Its own, wherever it is shown.
@@ -473,7 +473,7 @@ def live_agents(titles):
                 shown["under"] |= {under} - {""}
                 shown["pane"] = shown["pane"] or pane_at
                 return
-            state, title, own = agent_word(terminal), terminal.get("title"), labels.get("dev.id", "")
+            title, own = terminal.get("title"), labels.get("dev.id", "")
             kind, first = labels.get("dev.kind") or "agent", labels.get("dev.first") or ref
             pid = next((p for k, p, _ in agents_in(str(terminal.get("pid"))) if k == kind), "")
         folder = folders.get(name) or terminal.get("cwd") or ""
@@ -484,7 +484,7 @@ def live_agents(titles):
             session, recorded = titles.of_process(kind, pid, folder) if pid else ("", "")
         found.setdefault(name, []).append({
             "kind": kind, "title": recorded or task_in(title or "", places_of(name, folder)), "session": session, "pane": pane_at,
-            "state": state if state in ("idle", "working", "blocked") else "", "name": ref, "ref": ref, "id": own,
+            "state": agent_word(terminal), "name": ref, "ref": ref, "id": own,
             "first": first, "pid": pid, "under": {under} - {""}, "folder": folder, "worktree": name, "terminal": terminal})
 
     found, host = {}, socket.gethostname()

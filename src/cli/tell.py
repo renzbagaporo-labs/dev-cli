@@ -36,7 +36,7 @@ def former():
 
 def listing(found):
     """A line per agent, by the name that is its alone; one that ended has no kind."""
-    return "\n".join("  " + "  ".join([a["ref"], a["name"], a["state"] or "running", a["worktree"]] if "kind" in a
+    return "\n".join("  " + "  ".join([a["ref"], a["name"], a["state"], a["worktree"]] if "kind" in a
                                        else [a["ref"], a["names"][-1], "ended"]) for a in found)
 
 

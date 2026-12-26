@@ -1073,6 +1073,10 @@ x = 1
         phone.until("document.querySelectorAll('#about .who').length === 6")
         self.assertTrue(phone.sees("#about .copy-name"))
         self.assertGreater(phone.js("document.querySelector('#about .copy-name').getBoundingClientRect().width"), 30)
+        # While herdr-core gives no answer the agents stay, with a word on it.
+        self.silence_hc()
+        window.until("document.querySelector('main .lost').checkVisibility() && document.querySelector('main .lost').textContent.includes('as last seen')")
+        self.assertTrue(window.sees("#tree .agent"))
         self.assertEqual([], phone.fits())
         phone.shot("header_copy_name_phone")
 
