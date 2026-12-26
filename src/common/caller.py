@@ -99,6 +99,14 @@ def here():
     return max(found, key=lambda one: len(str(one[1])), default=("", None))
 
 
+def works_in(me):
+    """(name, folder) of the open session the caller works in: an agent's own, wherever it runs dev, else the one here;
+    None for the folder without one."""
+    if not me or not me.get("id"):
+        return here()
+    return next(((name, Path(path)) for _, name, path in dev_sessions() if name == me["worktree"]), (me["worktree"], None))
+
+
 def pane():
     """The tmux window.pane dev runs in, as dev ls -l lists it, or ""."""
     if not os.environ.get("TMUX_PANE"):
@@ -110,5 +118,7 @@ def pane():
 def within(me):
     """The folders the caller may have files sent from by the tools of dev mcp: that of its open session, where it is certain
     which agent it is, and the one for temporary files. None for any, in a shell."""
-    return [*(Path(path).resolve() for _, name, path in dev_sessions() if me and me.get("id") and name == me["worktree"]),
-            Path(tempfile.gettempdir()).resolve()] if for_agent() else None
+    if not for_agent():
+        return None
+    own = works_in(me)[1] if me and me.get("id") else None
+    return [folder.resolve() for folder in (own, Path(tempfile.gettempdir())) if folder]

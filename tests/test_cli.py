@@ -449,8 +449,9 @@ class CliTests(DevCase):
         self.dev("feat")
         self.sh("git", "init", "-q", str(self.wt("feat") / ".dev"))
         self.assertIn(".dev here is a git repository of its own",
-                      self.dev("share", cwd=self.wt("feat") / ".dev", env=self.SSH, ok=False))
-        self.assertIn("/proj/feat/", self.dev("share", cwd=self.wt("feat"), env=self.SSH))
+                      self.dev("ls", cwd=self.wt("feat") / ".dev", ok=False))
+        for folder in (self.wt("feat"), self.wt("feat") / ".dev"):
+            self.assertIn("/proj/feat/", self.dev("share", cwd=folder, env=self.SSH))
 
     def test_name_fixes_a_name_another_checkout_holds_or_a_folder_name_that_is_none(self):
         self.dev("ls")

@@ -544,6 +544,19 @@ class TellTests(DevCase):
         last = self.shared(self.wt("two"))[-1]
         self.assertEqual(("me", ids[codex], None), (last["from"], last["to"], last.get("agent")))
 
+    def test_a_file_goes_to_the_session_the_sender_works_in_wherever_it_runs_dev(self):
+        name, wt = self.started("one"), self.wt("one")
+        inner = wt / ".dev/tmp/x"
+        self.git("worktree", "add", "-q", "-b", "spike", str(inner))
+        (inner / "b.txt").write_text("b")
+        self.assertIn("/proj/one/#", self.dev("share", "b.txt", cwd=inner))
+        script = self.root / "elsewhere.sh"
+        script.write_text(f"cd {self.main} && {sys.executable} {self.program} share {inner}/b.txt\n")
+        self.type(name, f"run sh {script}")
+        self.wait_for(lambda: len(self.shared(wt)) == 2, "the agent's file")
+        self.assertEqual(["me", "claude"], [entry["from"] for entry in self.shared(wt)])
+        self.assertFalse((self.main / ".dev/share").exists())
+
     def test_a_sender_that_cannot_be_told_for_certain_is_not_named(self):
         self.started("one")
         codex = self.started("one", "codex")

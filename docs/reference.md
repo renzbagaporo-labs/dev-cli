@@ -141,7 +141,7 @@ Moved and copied checkouts, and unsupported folders:
 - Moving a main checkout disconnects its worktrees because each worktree's `.git` file stores the repository's full path; running `dev` in the main checkout runs `git worktree repair` first to reconnect them.
 - Running `dev` inside a disconnected worktree tells you to run `dev` once in the main checkout.
 - In a copy of a main checkout whose worktrees still point to the original repository, `dev` does not run `git worktree repair`; `dev <branch>` and `dev rm` refuse those worktrees, and `dev name <name>` gives the copy its own name while leaving the original's worktrees, archive, and hook untouched.
-- `dev` refuses inside a `.dev/` directory that is a git repository of its own (run one folder up), inside a git submodule (run in the containing repository), or in a bare repository.
+- `dev`, but not `dev share` in an open session's worktree, refuses inside a `.dev/` directory that is a git repository of its own (run one folder up), inside a git submodule (run in the containing repository), or in a bare repository.
 
 ## Listing worktrees and sessions (`dev ls`)
 
@@ -389,7 +389,7 @@ When a dev session is open, `dev` serves a web page showing every named reposito
 
 ## Sharing files between the browser and a worktree
 
-Paste, drop, or attach files on a worktree's page to place them in `.dev/share/`, or run `dev share` inside a worktree to publish a file to the page.
+Paste, drop, or attach files on a worktree's page to place them in `.dev/share/`, or run `dev share` inside a worktree to publish a file to the page. A file of an agent `dev` started goes to the page of its session, wherever the agent runs `dev share`; any other to that of the open session whose folder you are in, also from a git repository or worktree inside it.
 
 ```bash
 dev share

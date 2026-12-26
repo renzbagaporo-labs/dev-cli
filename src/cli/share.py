@@ -3,7 +3,7 @@
 from pathlib import Path
 from urllib.parse import quote
 
-from common.caller import caller, for_agent, here, shared_by, within
+from common.caller import caller, for_agent, shared_by, within, works_in
 from common.login import stored, upload_key
 from common.repositories import require_repo
 from common.runtime import Fail, run
@@ -12,13 +12,11 @@ from common.sharing import open_file, page_url, share_file, start_server
 
 
 def cmd_share(file, note, sender, given_session, curl):
-    me = caller() if file else None
-    if for_agent():  # Not by git, which an agent can have name any folder.
-        own = me["worktree"] if me and me.get("id") else ""
-        name, top = next(((name, Path(path)) for _, name, path in dev_sessions() if name == own), (own, None)) if own else here()
-        if not top:
-            raise Fail("where you work, dev has no open session, so there is no page for the file")
-    else:
+    me = caller()
+    name, top = works_in(me)
+    if not top and for_agent():  # Not by git, which an agent can have name any folder.
+        raise Fail("where you work, dev has no open session, so there is no page for the file")
+    if not top:
         main = require_repo("dev share")
         top = Path(run("git", "rev-parse", "--show-toplevel").stdout.strip())
         name = session(main, top)
