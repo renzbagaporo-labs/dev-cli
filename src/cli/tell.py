@@ -11,8 +11,8 @@ import time
 import unicodedata
 from pathlib import Path
 
-from common.agents import AGENTS, LASTING, recorded
-from common.caller import agents, caller, for_agent, here, shared_by, terminals, within
+from common.agents import AGENTS, LASTING, hc_agents, recorded
+from common.caller import agents, caller, for_agent, here, shared_by, within
 from common.names import Titles, claude_session, codex_loaded, codex_log, program_at
 from common.runtime import Fail, commandline, objects_in, run, unmarked
 from common.sessions import dev_sessions
@@ -245,11 +245,11 @@ def to_codex(agent, who):
 
     def session():
         """(its id, its log, Codex's folder)"""
-        terminal = next((t for t in terminals() if t["name"] == agent["ref"]), None)
+        terminal = next((t for t in hc_agents() if t["name"] == agent["ref"]), None)
         if not terminal:
             raise Fail(f"{who} has ended; nothing is sent")
         own, _, why = titles.of_codex(agent["pid"], terminal.get("title"), agent["worktree"],
-                                      {name: path for _, name, path in dev_sessions()})
+                                      {**{name: path for _, name, path in dev_sessions()}, agent["worktree"]: agent["folder"]})
         if why:
             raise Fail(f"nothing is sent, as {who} {unsure[why]}")
         home = codex_loaded(agent["pid"])[0]

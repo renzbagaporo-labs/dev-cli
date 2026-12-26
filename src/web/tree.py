@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from common.agents import NAMED, named
-from common.names import Titles, live_agents, places_of
+from common.names import Titles, live_agents
 from common.repositories import common_dir, configured_name, foreign, label, worktrees
 from common.runtime import LOCK, NAMES, Fail, same, slug, version
 from common.sessions import dev_sessions
@@ -18,6 +18,7 @@ class Tree:
     seconds. git is asked for the worktrees by a thread of its own, every GIT seconds while a page asks or when a
     session opens that is not among them, so a slow one keeps no answer waiting: the last list stands meanwhile."""
     LIVE, GIT, PATIENCE = 1.5, 10, 10
+    SHOWN = "kind", "title", "state", "session", "pane", "name", "ref", "id"  # What the page has of an agent.
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -118,10 +119,12 @@ class Tree:
             self.refresh(0 if set(live) - known - self.live else self.GIT, wait=0 if self.lists else 3)
             self.live = set(live)
             repos = self.rows(live)
-            agents = live_agents(self.titles, {name: places_of(name, path, branch, repo_name)
-                                               for repo_name, rows in repos.items() for name, branch, path, _ in rows})
+            try:
+                agents = live_agents(self.titles)
+            except Fail:
+                agents = {}
             self.state = {"version": version(), "terminal": terminal_on(), "repos": [{"name": repo_name, "worktrees": [
-                {"name": name, "label": branch, "main": is_main, "open": name in live, "agents": [{key: value for key, value in agent.items() if key not in ("first", "pid", "terminal")} for agent in agents.get(name, [])],
+                {"name": name, "label": branch, "main": is_main, "open": name in live, "agents": [{key: agent[key] for key in self.SHOWN} for agent in agents.get(name, [])],
                  "files": self.shared(path)} for name, branch, path, is_main in rows]}
                 for repo_name, rows in repos.items()]}
             self.looked = time.monotonic()

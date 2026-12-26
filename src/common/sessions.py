@@ -154,14 +154,14 @@ def pick(lines, what="worktrees", marked=False):
     return choice.split("\t") if choice else None
 
 
-def busy_panes(full, commands=False):
+def busy_panes(full, commands=False, besides=()):
     """[(window.pane, what runs there)] for the panes of session full that run more
-    than a shell at its prompt, but the pane dev runs in; process names, or with
-    commands their full command lines."""
+    than a shell at its prompt, but what runs dev; process names, or with
+    commands their full command lines. Not those of besides, pids."""
     out = tmux("list-panes", "-s", "-t", f"={full}", "-F",
                "#{pane_id} #{pane_pid} #{window_index}.#{pane_index} #{pane_current_command}", check=False).stdout
     own = os.environ.get("TMUX_PANE")
-    panes = [(where, running(pid, command, commands, skip=ancestors() if pane == own else None))
+    panes = [(where, running(pid, command, commands, {*besides}, ancestors() if pane == own else set()))
              for pane, pid, where, command in (line.split(" ", 3) for line in out.splitlines())]
     return [(where, what) for where, what in panes if what]
 
@@ -173,31 +173,30 @@ def ancestors():
     return {str(os.getpid()), *(pid for pid, _ in parents())}
 
 
-def busy(full):
+def busy(full, besides=()):
     """The process names busy_panes finds, pane by pane."""
-    return [name for _, names in busy_panes(full) for name in names]
+    return [name for _, names in busy_panes(full, besides=besides) for name in names]
 
 
-def busy_lines(full):
-    """One "window.pane  command line" per process, for dev ls -l and dev rm."""
-    return [f"{where}  {line}" for where, lines in busy_panes(full, commands=True) for line in lines]
+def busy_lines(full, besides=()):
+    """One "window.pane  command line" per process."""
+    return [f"{where}  {line}" for where, lines in busy_panes(full, True, besides) for line in lines]
 
 
-def running(pid, command, commands=False, skip=None):
+def running(pid, command, commands, besides, own):
     """What a pane whose process is pid runs, when more than a shell at its prompt:
     process names, or with commands their full command lines.
 
     Any child of that process counts: tmux names only the foreground command,
     which is the shell again for a script (./build.sh, bash build.sh). Without
     one, the foreground command does when it is no shell, as for a pane started
-    with a command its shell replaced itself with.
+    with a command its shell replaced itself with. Neither besides nor own, what
+    runs dev where this is its pane, counts.
     """
-    children = run("pgrep", "-lP", pid, check=False).stdout.splitlines()
-    if skip is not None:
-        # dev's own pane: what runs dev is never counted.
-        children = [line for line in children if line.partition(" ")[0] not in skip]
-        if not children:
-            return []
+    all_ = run("pgrep", "-lP", pid, check=False).stdout.splitlines()
+    children = [line for line in all_ if line.partition(" ")[0] not in besides | own]
+    if not children and (all_ or own) or pid in besides:
+        return []
     if not children and command.lstrip("-") in SHELLS:
         return []
     if not commands:

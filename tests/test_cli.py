@@ -1670,11 +1670,11 @@ class CliTests(DevCase):
         self.sh("tmux", "kill-pane", "-t", window)
         time.sleep(0.5)
         self.assertEqual(1, len(self.hc_live()), "the agent outlives its pane")
-        self.assertIn("(hc)", self.dev("rm", "feat1", ok=False))
+        self.assertIn("no pane  proj-claude-feat1-1", self.dev("rm", "feat1", ok=False))
         self.assertTrue(self.wt("feat1").is_dir())
         out = self.dev("close", "feat1", ok=False)
         self.assertIn("claude", out)
-        self.assertIn("(hc)", out)
+        self.assertIn("no pane  proj-claude-feat1-1", out)
         self.dev("close", "-f", "feat1")
         self.wait_for(lambda: not self.hc_live(), "dev close -f to end the agent")
 

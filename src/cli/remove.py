@@ -8,11 +8,11 @@ from pathlib import Path
 from cli.archive import archive_sessions, latest_archive, new_archive
 from cli.branches import born, remove_branch
 from common.agents import kill_agents
-from common.names import agent_lines
+from common.names import still_running
 from common.repositories import find, foreign, label, main_checkout, named, repo, repo_lock, worktree_lock, worktrees
 from common.runtime import ARCHIVE, LOCK, Fail, git, ident, refuse, slug, tmux
 from common.sessions import (
-    busy_lines, client_session, clients_of, dev_sessions, is_dev_session, keyed, kill_session, leftover,
+    client_session, clients_of, dev_sessions, is_dev_session, keyed, kill_session, leftover,
     made_session, managed_sessions, pick, plain, session,
 )
 
@@ -102,8 +102,7 @@ def refusals(path, present, full):
                "these commits are on no branch and no tag, and would be lost; "
                "git checkout -b <name> in the worktree keeps them:")
     if full:
-        refuse("\n".join(busy_lines(full) + agent_lines(full[3:])),
-               f"tmux session {full} is still running, window.pane and command:")
+        refuse("\n".join(still_running(full[3:], full)[1]), f"tmux session {full} is still running, window.pane and command:")
 
 
 def remove(main, entry, delete_branch, keep_tmp):
@@ -222,11 +221,12 @@ def remove_session(main, full):
 def end_session(full, main, message, force=False):
     """Kill the session full, first moving a client that is in it to the main checkout's session, or
     to its last session outside a repository. Refused while something runs there, unless force."""
+    agents, lines = still_running(full[3:], full)
     if not force:
-        refuse("\n".join(busy_lines(full) + agent_lines(full[3:])),
+        refuse("\n".join(lines),
                f"tmux session {full} is still running, window.pane and command; dev close -f ends it anyway:")
     # An agent outlives its pane in hc: ended with the session, not left running in the background.
-    kill_agents(full[3:])
+    kill_agents(agents)
     # Every client on it, not only one dev runs in: killing a session ends the clients on it.
     clients = clients_of(full)
     if clients:

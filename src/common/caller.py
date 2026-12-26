@@ -6,9 +6,9 @@ import re
 import tempfile
 from pathlib import Path
 
-from common.agents import HC_SOCKET, HcBarred, HcDown, hc_agents, named
-from common.names import Titles, claude_session, kind_in, live_agents, places, serves
-from common.runtime import Fail, parents, tmux
+from common.agents import HC_SOCKET, hc_agents, named
+from common.names import Titles, claude_session, kind_in, live_agents, serves
+from common.runtime import Fail, commandline, parents, tmux
 from common.sessions import dev_sessions
 
 
@@ -18,22 +18,9 @@ def for_agent():
     return bool(os.environ.get("DEV_MCP"))
 
 
-def terminals():
-    """hc_agents, none while herdr-core does not run."""
-    try:
-        return hc_agents()
-    except HcBarred:
-        raise Fail("this process may not connect to herdr-core, as in Codex's sandbox: use the tools of the MCP server "
-                   "dev-cli, which dev mcp is, instead")
-    except HcDown:
-        return []
-
-
 def agents():
-    """The running agents dev started, as live_agents has them, with their session (worktree)."""
-    running = terminals()
-    return [{**a, "worktree": name} for name, found in (live_agents(Titles(), places(), running) if running else {}).items()
-            for a in found if a["ref"]]
+    """The running agents dev started, as live_agents has them."""
+    return [agent for found in live_agents(Titles()).values() for agent in found if agent["ref"]]
 
 
 def under():
@@ -42,12 +29,12 @@ def under():
     kind, own, labels = "", "", {}
     try:
         ours = {str(t["pid"]): t["labels"] for t in hc_agents()}
-    except (Fail, HcDown, OSError):
+    except Fail:
         ours = {}
     for pid, words in parents():
         if found := kind_in(words):
             kind, own = kind or found, own or pid
-        if serves(words):  # The one several codex or agy share, under any of them.
+        if serves(commandline(pid)):  # The one several codex or agy share, under any of them.
             break
         if pid in ours:
             labels = ours[pid] if kind == ours[pid].get("dev.kind") else {}

@@ -9,6 +9,7 @@ Rules, configuration, and edge cases for `dev`. See [README.md](../README.md) fo
 - [Worktree setup, hooks, and `.dev/`](#worktree-setup-hooks-and-dev)
 - [Repository names, moves, and copies](#repository-names-moves-and-copies)
 - [Listing worktrees and sessions (`dev ls`)](#listing-worktrees-and-sessions-dev-ls)
+- [Which agents there are](#which-agents-there-are)
 - [Agent names](#agent-names)
 - [Messages to agents (`dev tell`)](#messages-to-agents-dev-tell)
 - [Tools for agents (`dev mcp`)](#tools-for-agents-dev-mcp)
@@ -155,7 +156,7 @@ dev ls -la
 ```
 
 - `dev ls -l` adds `SIZE` (worktree disk usage, excluding `.git` so shared git objects are not counted) and `.DEV` (disk usage of `.dev/`).
-- `dev ls -l` also prints a section below the table for each open session listed: its browser page link, each busy pane's `window.pane` (matching tmux's status bar and `prefix q`) with its full command line, and each live `herdr-core` agent (`<name>  <state> (hc)`, see [Agent names](#agent-names)).
+- `dev ls -l` also prints a section below the table for each open session listed: its browser page link, each busy pane's `window.pane` (matching tmux's status bar and `prefix q`) with its full command line, and each agent (`<window.pane>  <name>  <state>`, `no pane` for one whose pane was closed; see [Agent names](#agent-names)).
 - `dev ls -a` lists every named repository from `names/` (the current repository first), plus open sessions of unregistered repositories.
 - Outside a repository without `-a`, `dev ls` lists open dev sessions with columns `KEY`, `SESSION`, `PATH`, and `STATE` (`-l` adds the detail sections below without `SIZE` or `.DEV`).
 - `dev ls` uses colour only when standard output is a terminal, `NO_COLOR` is unset or empty, and `TERM` is not `dumb`.
@@ -166,13 +167,21 @@ dev ls -la
 | `+<ahead> -<behind>` | Commits ahead or behind the branch's upstream, else its base (`devBase` or default), when non-zero |
 | `merged` | Non-main worktree whose commits are all in its base and whose base has moved past it (based on last fetch) |
 | `no submodules` | Non-main worktree with `.gitmodules` that has uninitialized top-level submodules |
-| `busy: <names>` | Open session running more than an idle shell; shows up to two process names, then `+N` |
-| `<kind>: <state>` | Live `herdr-core` agent in the session (`idle`, `working`, `blocked`, or `running`) |
+| `busy: <names>` | Open session running more than idle shells and agents; shows up to two process names, then `+N` |
+| `<kind>: <state>` | [Agent](#which-agents-there-are) in the session (`idle`, `working`, `blocked`, or `running` when nothing tells) |
 | `missing` | Worktree directory (or session path outside a repository) does not exist on disk |
 | `broken` | `git status` failed in the worktree |
 | `not managed by dev` | Non-main worktree not locked by `dev` |
 | `no worktree` | Open session of the repository whose worktree is gone (or any session named like `d<k> <repo>/<x>`) |
 | `not registered` | With `-a`, an open dev session whose repository is not recorded in `names/` |
+
+## Which agents there are
+
+`dev ls`, `dev tell`, `dev mcp`, the refusals of `dev close` and `dev rm`, and the browser page have the same agents: those you open to work with, in a pane of a dev session or in `herdr-core`.
+
+- What an agent starts itself, its subagents or another agent's command, is none of them. Nor is a run without a screen of its own, also one you type in a pane: `claude -p`, `codex exec`, `agy --print`, `claude mcp`, and the like. A value or a prompt that only looks like that does not count, as in `codex --profile debug`. `dev ls` lists such a run as `busy`, and `dev close` and `dev rm` refuse while it runs, as for any program.
+- `claude`, `codex`, and `agy` typed in a dev session run in `herdr-core` by the same rule: with a screen they do, without one they run as they are.
+- An agent belongs to the session it was started in, also while another session's pane shows it with `dev __attach`.
 
 ## Agent names
 
@@ -285,7 +294,7 @@ dev close -f feat/my-fix
 - Branch names and file names passed to tmux messages are escaped so `#` is displayed as literal text.
 - `dev close [<branch>]` ends the worktree's tmux session and its `herdr-core` agents while keeping the worktree and `.dev/`; `dev <branch>` opens the session again.
 - Without `<branch>`, `dev close` closes the dev session it runs in, or opens a picker on a terminal when run outside a dev session.
-- `dev close` refuses while anything runs in the session's panes or while a live `herdr-core` agent exists for it, unless `-f` is passed.
+- `dev close` refuses while anything runs in the session's panes or while an agent runs in it, with a pane or without, unless `-f` is passed.
 - Before ending a session, `dev close` moves every client attached to it to the main checkout's session (or, outside a repository, to another open dev session if one exists).
 - tmux sessions are not saved or restored across reboots; `.dev/` stays on disk and `dev <branch>` recreates the session.
 
@@ -338,7 +347,7 @@ Reasons `dev rm` refuses:
 | Nested worktrees | Another git worktree existing inside the worktree (such as under `.dev/tmp/<task>/`) |
 | Unpushed submodule commits | Recursive submodule commits not reachable from any remote branch or tag |
 | Unreachable `HEAD` commits | Commits on `HEAD` not reachable from any branch, remote branch, or tag |
-| Busy session | Any pane running more than an idle shell (commands, scripts, background jobs; in `dev rm`'s own pane, anything besides `dev` and its ancestors) or any live `herdr-core` agent; each is listed by `window.pane` and command line |
+| Busy session | Any pane running more than an idle shell (commands, scripts, background jobs; in `dev rm`'s own pane, anything besides `dev` and its ancestors) or any [agent](#which-agents-there-are); each is listed by `window.pane` and command line, or name and state |
 | Not managed by `dev` | Main checkout or a worktree not locked with `dev`'s lock reason |
 | Foreign worktree | In a copy of a main checkout, a worktree whose `.git` points to the original repository |
 | Branch mismatch | Worktree matched by folder name has a different branch checked out (unless addressed by folder name that is not a local branch) |

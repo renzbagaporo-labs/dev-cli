@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import unittest
@@ -14,6 +15,7 @@ from unittest import mock
 from support import DEV, DevCase
 
 sys.path.insert(0, str(DEV.parent))
+from common.agents import headless  # noqa: E402
 from common.names import Titles, codex_loaded, codex_on_screen, kind_in, lock_device, serves, shown_names, title_slug  # noqa: E402
 
 CODEX_ID, AGY_ID = "01a2adb5-f9ca-76f3-aa2f-b7d8be237895", "8c0f1d6e-0000-4000-8000-000000000001"
@@ -35,7 +37,7 @@ class NameTests(DevCase):
 
     def listed(self):
         """The names dev ls -l shows."""
-        return sorted(line.split()[0] for line in self.dev("ls", "-l").splitlines() if line.endswith("(hc)"))
+        return sorted(re.findall(r"(?m)^  (?:no pane|\d+\.\d+)  (\S+)  (?:idle|working|blocked|running)$", self.dev("ls", "-l")))
 
     def shows(self, *names):
         self.wait_for(lambda: self.listed() == sorted(names), f"dev ls -l to show {names}, not {self.listed()}")
@@ -212,7 +214,7 @@ class NameTests(DevCase):
         self.shows("proj-claude-fix-the-login")
         self.assertEqual("0o600", oct((self.home / ".local/share/dev-cli/agents.jsonl").stat().st_mode & 0o777))
         for command in ("close", "rm"):
-            self.assertIn("\nproj-claude-fix-the-login  idle (hc)", self.dev(command, "one", ok=False))
+            self.assertIn("\n1.0  proj-claude-fix-the-login  idle", self.dev(command, "one", ok=False))
 
     def test_an_agent_herdr_core_has_under_another_name_is_listed_and_closed(self):
         self.start("one", "codex")
@@ -313,6 +315,48 @@ class NameTests(DevCase):
                              ("codex --no-daemon the app-server crashed", False), ("codex", False), ("claude server", False),
                              ("bash -c dev share codex app-server", False)):
             self.assertEqual(server, serves(line.split()), line)
+
+    def test_only_a_run_with_a_screen_is_an_agent(self):
+        for line, without in (("claude", False), ("claude -c", False), ("claude -p", True), ("claude -cp x", True), ("claude mcp list", True),
+                              ("claude --resume mcp", False), ("claude --model mcp", False), ("claude --add-dir a mcp -c", False),
+                              ("claude --append-system-prompt -p", False), ("claude fix -p", True), ("claude -- mcp", False),
+                              ("claude fix mcp", False), ("claude --model=opus -p", True), ("claude --debug -p", True),
+                              ("codex --profile debug", False), ("codex -p exec", False), ("codex -pexec", False), ("codex -c a=b exec fix", True),
+                              ("codex fix exec", False), ("codex resume --last", False), ("codex app-server", True), ("codex -V", True),
+                              ("agy --prompt x", True), ("agy -i server", False), ("agy server", True), ("opencode run x", True),
+                              ("cursor --print", True), ("none -p", False)):
+            kind, *args = line.split()
+            self.assertEqual(without, headless(kind, args), line)
+        self.assertFalse(headless("claude", ["what does -p do, and mcp?"]))
+
+    def attaching(self, name):
+        """The command that puts a second terminal on the agent."""
+        (self.root / "attach.sh").write_text(f"PATH={self.root / 'bin'}:$PATH; export PATH; {sys.executable} {DEV} __attach {name}; true\n")
+        return f"sh {self.root}/attach.sh"
+
+    def test_only_agents_you_opened_are_listed_and_each_once(self):
+        self.start("one")
+        shutil.copy(shutil.which("sleep"), self.root / "codex-linux")
+        (self.root / "council.sh").write_text(f"python3 {self.root}/bin/claude -p 'look at it'\n")
+        (self.root / "bin/claude").write_text("import time\ntime.sleep(300)\n")
+        for command in (self.attaching("dev-claude-1"), f"{self.root}/codex-linux 300", f"sh {self.root}/council.sh", "sleep 300"):
+            self.type_in_new_window("proj/one", command)
+        self.wait_for(lambda: "herdr-core attach" in self.sh("pgrep", "-af", "attach dev-claude-1").stdout, "the second attachment")
+        self.wait_for(lambda: self.sh("pgrep", "-f", "look at it", check=False).stdout, "the headless run")
+        self.wait_for(lambda: self.ls()["proj/one"]["state"] == "busy: sh, sleep claude: idle codex: running", "each once")
+        said = self.dev("close", "one", ok=False)
+        for line in ("1.0  proj-claude-one-1  idle", "3.0  codex  running", f"4.0  sh {self.root}/council.sh", "5.0  sleep 300"):
+            self.assertEqual(1, said.splitlines().count(line), said)
+        self.assertEqual(5, len(said.splitlines()), said)
+
+    def test_an_agent_shown_in_another_session_stays_its_own_sessions(self):
+        self.start("one")
+        self.dev("two")
+        self.type_in_new_window("proj/two", self.attaching("dev-claude-1"))
+        self.wait_for(lambda: "busy" in self.ls()["proj/two"]["state"], "the attachment")
+        self.assertEqual(["claude: idle", False], [self.ls()["proj/one"]["state"], "claude: idle" in self.ls()["proj/two"]["state"]])
+        self.dev("close", "-f", "two")
+        self.assertEqual(1, len(self.hc_live()))
 
     def test_codex_runs_without_the_server_its_sessions_share(self):
         self.start("one", "codex")

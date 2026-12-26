@@ -27,14 +27,37 @@ NAMED = DATA / "agents.jsonl"
 # on it. The agent reports its state to hc itself (OSC 7501); hc types into it only after a person's
 # draft and never into a dialog; and it keeps running if the pane goes, so dev ls, close and rm ask
 # hc about a session's agents as well as tmux.
-# Arguments that run an agent without its interactive screen, or only print: run as they are.
-HEADLESS = {
-    "claude": {"-p", "--print", "-h", "--help", "-v", "--version", "mcp", "config", "doctor", "update", "install",
-               "setup-token", "plugin", "migrate-installer", "auth"},
-    "codex": {"exec", "e", "login", "logout", "mcp", "mcp-server", "app-server", "completion", "sandbox", "debug",
-              "apply", "a", "cloud", "features", "queue", "help", "-h", "--help", "-V", "--version"},
-    "agy": {"-p", "--print", "--prompt", "-h", "--help", "-v", "--version", "acp"},
-}
+# Options and commands that run an agent without its interactive screen, or only print.
+HEADLESS = {kind: set(words.split()) for kind, words in {
+    "claude": "-p --print -h --help -v --version --bg --background --desktop auth auto-mode config doctor gateway import install "
+              "logs mcp migrate-installer plugin plugins purge respawn rm setup-token stop kill ultrareview update upgrade",
+    "codex": "-h --help -V --version exec e review login logout mcp mcp-server plugin app-server remote-control completion update "
+             "doctor sandbox debug apply a cloud queue archive delete unarchive migrate-rollouts migrate-nfs-db exec-server "
+             "features help",
+    "agy": "-p --print --prompt -h --help -v --version --hub acp agent agents changelog conversations help install login logout "
+           "mcp mic-serve models plugin plugins remote-control server update usage",
+    "cursor": "-p --print -h --help -v --version",
+    "opencode": "-h --help -v --version run serve web acp",
+    "grok": "-p --single -h --help -v --version",
+}.items()}
+# The options after which an argument is their value; after those in MANY several can be, after those in MAYBE one or none.
+VALUED = {kind: set(words.split()) for kind, words in {
+    "claude": "--agent --agents --append-system-prompt --autocompact --debug-file --effort --environment --fallback-model "
+              "--input-format --json-schema --max-budget-usd --model -n --name --output-format --permission-mode "
+              "--permission-prompts --plugin-dir --plugin-url --remote-control-session-name-prefix --session-id "
+              "--setting-sources --settings --system-prompt --system-prompt-snapshot",
+    "codex": "-c --config --enable --disable --remote --remote-auth-token-env --env -m --model --local-provider -p --profile "
+             "-s --sandbox -C --cd --add-dir -a --ask-for-approval",
+    "agy": "--add-dir --agent --conversation -r --resume --effort --hub-port -i --prompt-interactive --input-format --json-schema "
+           "--log-file --mode --model --output-format --print-timeout --project --settings",
+    "cursor": "--api-key --model --output-format --workspace",
+    "opencode": "-m --model -s --session --prompt --agent --port --hostname",
+    "grok": "-m --model --cwd",
+}.items()}
+MANY = {"claude": {"--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--disallowedTools", "--disallowed-tools", "--file",
+                   "--mcp-config", "--tools"}, "codex": {"-i", "--image"}}
+MAYBE = {"claude": {"--cloud", "-d", "--debug", "--from-pr", "--prompt-suggestions", "--remote-control", "-r", "--resume",
+                    "--teleport", "-w", "--worktree"}, "cursor": {"--resume"}}
 HC_HOME = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "dev-cli/hc"
 HC_SOCKET = HC_HOME / "core.sock"
 # What dev's hc server starts with: enough to run, nothing of the shell that started it, whose
@@ -46,8 +69,12 @@ class HcDown(Exception):
     """dev's hc server is not running."""
 
 
-class HcBarred(HcDown):
+class HcBarred(Fail):
     """This process may not connect to dev's hc server, as in Codex's sandbox."""
+
+    def __init__(self):
+        super().__init__("this process may not connect to herdr-core, as in Codex's sandbox: use the tools of the MCP server "
+                         "dev-cli, which dev mcp is, instead")
 
 
 class HcSilent(Fail):
@@ -55,6 +82,40 @@ class HcSilent(Fail):
 
     def __init__(self):
         super().__init__("herdr-core, which the agents run in, gives no answer")
+
+
+def options_of(kind, args):
+    """(the options, the first argument that is none and no option's value, "" without one) of what an agent is started with."""
+    options, first, rest = set(), "", list(args)
+    while rest:
+        name, value, _ = rest.pop(0).partition("=")
+        if name == "--":
+            break  # What follows is a prompt, whatever it looks like.
+        if not name.startswith("-") or name == "-":
+            first = first or name
+            continue
+        if not name.startswith("--"):  # One letter or several, the last with its value, as in -cp or -mo3.
+            for at, letter in enumerate(name[1:], 2):
+                options.add(f"-{letter}")
+                if any(f"-{letter}" in takes.get(kind, ()) for takes in (VALUED, MANY, MAYBE)):
+                    name, value = f"-{letter}", name[at:] or value
+                    break
+        options.add(name)
+        if value:
+            continue
+        if name in VALUED.get(kind, ()) or name in MANY.get(kind, ()):
+            rest = rest[1:]
+        while rest and not rest[0].startswith("-") and (name in MANY.get(kind, ()) or name in MAYBE.get(kind, ())):
+            rest.pop(0)
+            if name in MAYBE.get(kind, ()):
+                break
+    return options, first
+
+
+def headless(kind, args):
+    """Whether an agent started with args has no interactive screen: it is none you opened to work with."""
+    options, first = options_of(kind, args)
+    return bool(HEADLESS.get(kind, set()) & {*options, first})
 
 
 def hc_binary():
@@ -88,7 +149,7 @@ def hc_call(method, timeout=30, **params):
                         return message["result"]
     except PermissionError:
         raise HcBarred()
-    except (TimeoutError, socket.timeout):  # Two of them before Python 3.10.
+    except (TimeoutError, socket.timeout, BlockingIOError):  # The first two are one from Python 3.10 on.
         raise HcSilent()
     except OSError:
         pass
@@ -135,16 +196,9 @@ def hc_terminals(**given):
 
 
 def hc_agents():
-    """The live agents dev started, of every session, as hc lists them."""
-    return [t for t in hc_terminals(timeout=5) if t.get("state") == "live" and t["labels"].get("dev.session")]
-
-
-def agents_of(name):
-    """The live agents of the session <key> name, as hc lists them: [{name, status, ...}]."""
-    if not hc_binary():
-        return []
+    """The live agents dev started, of every session, as hc lists them; none while hc does not run."""
     try:
-        return [t for t in hc_terminals(timeout=5, labels={"dev.session": name}) if t.get("state") == "live"]
+        return [t for t in hc_terminals(timeout=5) if t.get("state") == "live" and t["labels"].get("dev.session")]
     except HcDown:
         return []
 
@@ -156,10 +210,12 @@ def agent_word(terminal):
     return {"done": "idle", None: "running"}.get(word, word)
 
 
-def kill_agents(name):
-    for terminal in agents_of(name):
-        with contextlib.suppress(Fail, HcDown):
-            hc_call("terminal.kill", terminal=terminal["name"])
+def kill_agents(agents):
+    """End those of agents, as live_agents has them, that run in hc."""
+    for agent in agents:
+        if agent["ref"]:
+            with contextlib.suppress(Fail, HcDown):
+                hc_call("terminal.kill", terminal=agent["ref"])
 
 
 def name_process(name):
@@ -226,7 +282,7 @@ def cmd_agent(kind, args):
         raise Fail(f"{kind} is not installed")
     full = client_session()
     wrap = (sys.stdin.isatty() and sys.stdout.isatty() and hc_binary() and full and is_dev_session(full)
-            and not HEADLESS.get(kind, set()) & set(args))
+            and not headless(kind, args))
     if not wrap:
         os.execv(real, [kind, *args])
     hc_start()

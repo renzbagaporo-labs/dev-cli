@@ -162,7 +162,7 @@ def add_herdr_core(folder, work, tag):
     target = (f"{'macos' if platform.system() == 'Darwin' else platform.system().lower()}-"
               f"{'aarch64' if platform.machine() in ('arm64', 'aarch64') else platform.machine()}")
     if target not in builds:
-        return say(f"herdr-core has no build for {target}; without it, agents run in their panes and end with them")
+        return say(f"herdr-core has no build for {target}; unless there is one on PATH, agents run in their panes and end with them")
     url = f"{host}/{version}/herdr-core-{target}.tar.gz"
     archive = work / "herdr-core.tar.gz"
     save(url, archive, f"cannot download {url}: it is not there")
