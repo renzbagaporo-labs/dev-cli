@@ -12,11 +12,12 @@ import re
 import signal
 import socket
 import sys
+import threading
 import time
 import unittest
 
 import test_page
-from support import DEV, DevCase, fresh, real_server
+from support import DEV, DevCase, but, fresh, real_server
 
 sys.path.insert(0, str(DEV.parent))
 from web.tailnet import DOUBTS, device_of, tailnet_address  # noqa: E402
@@ -107,6 +108,83 @@ class Whois(unittest.TestCase):
         for address in ("100.63.255.255", "100.128.0.1", "192.168.1.5", "127.0.0.1", "::1", "fd7a:115c:a1e1::1", "::ffff:10.0.0.1", "x", ""):
             self.assertIsNone(tailnet_address(address))
         self.assertEqual("100.64.0.1", str(tailnet_address("::ffff:100.64.0.1")))
+
+
+class Recheck(unittest.TestCase):
+    """Tailnet, whose answers and time are a test's own."""
+    LAPTOP = {"id": "nlaptop", "user": 7, "name": "laptop"}
+
+    def setUp(self):
+        self.now, self.answer, self.asked = 1000.0, self.LAPTOP, 0
+        self.between = lambda: None
+
+        def monotonic():
+            between, self.between = self.between, lambda: None
+            between()
+            return self.now
+
+        def ask(*visit):
+            self.asked += 1
+            return self.answer
+
+        self.tailnet = fresh("web.tailnet", time=but(time, monotonic=monotonic)).Tailnet()
+        self.tailnet.ask = ask
+
+    def still(self, n=5):
+        return self.tailnet.still(self.LAPTOP, (f"100.100.0.{n}", 1, PC))
+
+    def settle(self):
+        for thread in threading.enumerate():
+            if thread is not threading.current_thread() and thread.daemon and getattr(thread, "_target", None) == self.tailnet.device:
+                thread.join(10)
+
+    def test_a_clear_no_is_not_written_over_by_the_yes_before_it(self):
+        self.assertTrue(self.still())
+        self.now += 70
+
+        def no():  # As told to another thread, at the moment this one has read the last answer.
+            self.answer = False
+            other = threading.Thread(target=self.tailnet.device, args=("100.100.0.5", 1, PC))
+            other.start()
+            other.join(0.5)
+            self.addCleanup(other.join)
+
+        self.between = no
+        self.still()
+        self.settle()
+        self.answer = None  # From here on it tells nothing.
+        for _ in range(3):
+            self.assertFalse(self.still())
+            self.now += 70
+            self.settle()
+
+    def test_without_a_clear_answer_nobody_is_let_in_and_with_one_it_lasts(self):
+        self.answer = None
+        self.assertFalse(self.still())
+        self.assertFalse(self.still())
+        self.assertEqual(1, self.asked)  # No request after the first waits for the same.
+        self.now += 11
+        self.answer = self.LAPTOP
+        self.assertTrue(self.still())
+        self.answer = None
+        for _ in range(5):
+            self.now += 500
+            self.assertTrue(self.still())
+
+    def test_what_is_dropped_for_room_is_no_clear_no_and_nobody_who_is_in(self):
+        self.assertTrue(self.still(5))
+        self.answer = False
+        self.assertFalse(self.still(6))
+        self.answer = self.LAPTOP
+        for n in range(1000):
+            if n % 50 == 0:
+                self.now += 50
+                self.assertTrue(self.still(5))  # As for an open terminal, each second.
+                self.settle()
+            self.tailnet.device(f"100.101.{n // 250}.{n % 250}", 1, PC)
+        self.answer = None
+        self.assertEqual((True, False), (self.still(5), self.still(6)))
+        self.assertLess(len(self.tailnet.seen), 200)
 
 
 class DeviceTests(DevCase):
@@ -310,6 +388,14 @@ class DeviceTests(DevCase):
         self.assertEqual(401, state())
         self.restart()
         self.assertEqual(401, state())
+        # A server that has just started and is told nothing asks for the password, and lets in once it is told.
+        (self.root / "silent").touch()
+        self.say(LAPTOP, good)
+        self.restart()
+        self.assertEqual([401, 200], [state(), self.ask("GET", "/state", by_password)[0]])
+        (self.root / "silent").unlink()
+        self.later(15)
+        self.assertEqual(200, state())
 
     def restart(self):
         self.stop_server()

@@ -76,50 +76,73 @@ def device_of(whois, status, peer, local):
 DOUBTS = OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError, RecursionError
 
 
+class Seen:
+    """What Tailscale said of an address: last (said, at when), and last clearly, each a device, False for none that may be
+    approved, or None; when it is to be asked again, and when an approved device was last let in or not by it."""
+    said, clear, when, due, used = None, None, float("-inf"), float("-inf"), float("-inf")
+
+
 class Tailnet:
     """Asks Tailscale, for one visit at a time and for an address at most every KEPT seconds, whatever visitors do."""
     PATIENCE = 1.5  # Seconds an answer may take, and those before it.
     KEPT = 10
     AGAIN = 60  # Seconds between two looks at who has the address of a device that is let in.
 
+    ROOM = 100  # Addresses it remembers besides those it must.
+
     def __init__(self):
-        self.lock, self.known = threading.Lock(), {}
-        self.last = {}  # {(peer, local): (when it was last asked about, the last answer that told: a device or False, else None)}
+        self.asking, self.changing = threading.Lock(), threading.Lock()
+        self.seen = {}  # {(peer, local): Seen}, looked at and changed as a whole while changing is held.
 
     def device(self, peer, port, local):
         """device_of the peer's address and port, connected to this PC's address local; None in any doubt."""
         if not self.fresh(peer, local):
-            if not self.lock.acquire(timeout=self.PATIENCE):
+            if not self.asking.acquire(timeout=self.PATIENCE):
                 return None
             try:
                 if not self.fresh(peer, local):
-                    if len(self.known) > 100:
-                        self.known, self.last = {}, {}
-                    said = self.ask(peer, port, local)
-                    self.known[peer, local] = time.monotonic(), said
-                    if said is None:
-                        said = self.last.get((peer, local), (0, None))[1]
-                    self.last[peer, local] = time.monotonic(), said
+                    self.note(peer, local, self.ask(peer, port, local))
             finally:
-                self.lock.release()
-        return self.known.get((peer, local), (0, None))[1] or None
+                self.asking.release()
+        with self.changing:
+            return (peer, local) in self.seen and self.seen[peer, local].said or None
+
+    def note(self, peer, local, said):
+        with self.changing:
+            now = time.monotonic()
+            if (peer, local) not in self.seen and len(self.seen) >= self.ROOM:
+                # Not a clear no, nor what an approved device or its terminal goes by.
+                self.seen = {at: one for at, one in self.seen.items() if one.clear is False or now - one.used < 2 * self.AGAIN}
+            one = self.seen.setdefault((peer, local), Seen())
+            one.said, one.when, one.due = said, now, now + self.AGAIN
+            if said is not None:
+                one.clear = said
 
     def still(self, device, visit):
-        """Whether device, approved before, still has the address of visit and may be approved, as far as Tailscale last told.
-        It is asked again after AGAIN seconds: meanwhile, for one seen of late, the last answer counts; else this waits."""
+        """Whether device, approved before, still has the address of visit and may be approved, as far as Tailscale last told
+        clearly; not while it never did. It is asked again after AGAIN seconds: meanwhile, for one seen of late, the last clear
+        answer counts; else this waits."""
         peer, _, local = visit
-        when, said = self.last.get((peer, local), (None, None))
-        if when is None or time.monotonic() - when > 2 * self.AGAIN:
+        with self.changing:
+            now, one = time.monotonic(), self.seen.get((peer, local))
+            wait = not one or now > one.due + self.AGAIN or one.clear is None and now > one.when + self.KEPT
+            again = not wait and now > one.due
+            if again:
+                one.due = now + self.AGAIN  # So that one thread asks.
+        if wait:
             self.device(*visit)
-            said = self.last.get((peer, local), (0, None))[1]
-        elif time.monotonic() - when > self.AGAIN:
-            self.last[peer, local] = time.monotonic(), said  # So that one thread asks.
+        elif again:
             threading.Thread(target=self.device, args=visit, daemon=True).start()
-        return said is None or bool(said) and (said["id"], said["user"]) == (device["id"], device["user"])
+        with self.changing:
+            if not (one := self.seen.get((peer, local))):
+                return False
+            one.used = time.monotonic()
+            return bool(one.clear) and (one.clear["id"], one.clear["user"]) == (device["id"], device["user"])
 
     def fresh(self, peer, local):
-        known = self.known.get((peer, local))
-        return known and time.monotonic() - known[0] < self.KEPT
+        with self.changing:
+            one = self.seen.get((peer, local))
+            return one and time.monotonic() - one.when < self.KEPT
 
     def ask(self, peer, port, local):
         """The device, False when Tailscale tells that it is none to approve or knows none there, None when it does not tell."""
