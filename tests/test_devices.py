@@ -1,11 +1,13 @@
 """Devices approved on the sign-in page, which are not asked for the password again: src/web/tailnet.py and dev login.
 
 There is no Tailscale here: a stand-in answers for it, and the server under test is made to see the loopback addresses
-127.100.0.x, which any test can use, as Tailscale's 100.100.0.x. This PC is 100.100.0.1."""
+127.100.0.x, as Tailscale's 100.100.0.x. This PC is 100.100.0.1. Linux has all of 127 on its loopback; macOS only what is
+added to it, as .github/workflows/ci.yml does, and without that the tests that need more are skipped."""
 
 import concurrent.futures
 import copy
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -20,9 +22,11 @@ import test_page
 from support import DEV, DevCase, but, fresh, real_server
 
 sys.path.insert(0, str(DEV.parent))
-from web.tailnet import DOUBTS, device_of, tailnet_address  # noqa: E402
+from web.tailnet import DOUBTS, device_of, of_this_pc, tailnet_address  # noqa: E402
 
 PC, LAPTOP, PHONE = "100.100.0.1", "100.100.0.5", "100.100.0.6"
+# What the tests come from and go to besides 127.0.0.1.
+LOOPBACK = "127.0.0.9", *(f"127.100.0.{n}" for n in (1, 5, 6, 7, 8, *range(20, 28)))
 # Read by every Python the test starts, before its program.
 SEEN = """import os, socket, time
 def later(real=time.monotonic):  # The file later has the seconds that seem to have passed.
@@ -226,6 +230,8 @@ class Recheck(unittest.TestCase):
 
 class DeviceTests(DevCase):
     def setUp(self):
+        if missing := [address for address in LOOPBACK if not of_this_pc(ipaddress.ip_address(address))]:
+            self.skipTest(f"needs {' '.join(missing)} on the loopback: sudo ifconfig lo0 alias <address>")
         super().setUp()
         (self.root / "seen").mkdir()
         (self.root / "seen/sitecustomize.py").write_text(SEEN)

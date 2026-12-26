@@ -48,6 +48,11 @@ jobs:
           mkdir "$RUNNER_TEMP/bin"
           tar -xzf "$RUNNER_TEMP/hc.tar.gz" -C "$RUNNER_TEMP/bin" herdr-core
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # Linux has all of 127 on its loopback, macOS only 127.0.0.1. These are LOOPBACK of tests/test_devices.py.
+      - run: |
+          for address in 127.0.0.9 127.100.0.{1,5,6,7,8,20,21,22,23,24,25,26,27}; do
+            sudo ifconfig lo0 alias "$address"
+          done
       # With the Python macOS comes with, the oldest dev has to run on.
       - run: /usr/bin/python3 --version && /usr/bin/python3 tests/run.py
         env:
