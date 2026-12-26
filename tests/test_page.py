@@ -63,7 +63,7 @@ class Browser:
         self.process = subprocess.Popen(
             [CHROMIUM, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run",
              "--remote-debugging-pipe", "--host-resolver-rules=MAP devbox 127.0.0.1"
-             + "".join(f", MAP {name} 127.0.0.1:{port}" for name, port in maps), "--ignore-certificate-errors", f"--user-data-dir={profile}", "about:blank"],
+             + "".join(f", MAP {name} {to}" for name, to in maps), "--ignore-certificate-errors", f"--user-data-dir={profile}", "about:blank"],
             env=env, preexec_fn=pipes, close_fds=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
         os.close(in_read)
@@ -877,7 +877,7 @@ class PageTests(DevCase):
                 self.browser.close()
                 # The name's own port, 443, leads to the proxy's.
                 self.browser = Browser(self.root / f"chromium-{keeps_host}", {**self.env, "PATH": os.environ["PATH"]},
-                                       [("share.example.test:443", self.proxy(keeps_host))])
+                                       [("share.example.test:443", f"127.0.0.1:{self.proxy(keeps_host)}")])
                 self.addCleanup(self.browser.close)
                 self.browser.call("Browser.grantPermissions", permissions=["clipboardSanitizedWrite", "clipboardReadWrite"])
                 window = Window(self, f"https://share.example.test/proj/feat/#{link}")

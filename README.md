@@ -105,6 +105,7 @@ dev update
 | `dev mcp` | Serve MCP for an agent: tools to list the agents, send one a message, and share a file with you |
 | `dev share [<file>] [-m <note>] [--curl]` | Print the page link, copy a file to `.dev/share/`, or print a `curl` upload command |
 | `dev login [--off]` | Set the password the pages ask for, or remove it |
+| `dev login --devices`, `dev login --forget <device>` | List the devices that are not asked for it, or ask on one again |
 | `dev init [<ref>]` | Record or show the default base ref (`git config dev.base`), or initialize a repo if none |
 | `dev name [<name>]` | Print or set the repository's name (`git config dev.name`) |
 | `dev update` | Install the latest release unless pinned |
@@ -134,7 +135,7 @@ To have all of that ask for a password, set one:
 dev login
 ```
 
-Each browser then signs in once and stays signed in for a year.
+Each browser then signs in once and stays signed in for a year. Over Tailscale, a tick on the sign-in page [approves the device](docs/reference.md#approved-devices), and no browser on it is asked again.
 
 For reverse-proxy HTTPS setup, `curl` uploads, and `share.json` options, see [docs/reference.md](docs/reference.md).
 
@@ -167,7 +168,7 @@ Then it copies the Claude Code, Codex, Grok, Antigravity and OpenCode sessions r
 - `src/dev`: entry point
 - `src/cli/`: command implementations (`main.py`, `worktrees.py`, `overview.py`, `branches.py`, `ls.py`, `remove.py`, `share.py`, `tell.py`, `mcp.py`, `archive.py`)
 - `src/common/`: shared code (`runtime.py`, `repositories.py`, `sessions.py`, `agents.py`, `names.py`, `caller.py`, `sharing.py`, `tree.py`, `units.py`); `cli/` and `web/` import from `common/` and not from each other
-- `src/web/`: HTTP and WebSocket server (`server.py`, `terminal.py`) and frontend (`index.html`, `style.css`, `app.js`)
+- `src/web/`: HTTP and WebSocket server (`server.py`, `terminal.py`, `tailnet.py`) and frontend (`index.html`, `style.css`, `app.js`)
 - `src/dev-install`: the installer, a file that needs none of the others, and `src/install/`, what it copies out of a release
 
 Run the full test suite in a Docker container (repository mounted read-only, loopback-only network, Chromium and pinned `herdr-core` included):

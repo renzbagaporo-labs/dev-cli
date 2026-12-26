@@ -626,7 +626,7 @@ const had = new Map();
 async function ask(url) {
   const old = had.get(url), r = await fetch(url, { cache: 'no-store', headers: old ? { 'If-None-Match': old.tag } : {}, signal: AbortSignal.timeout(20000) });
   if (r.status === 304) return old.value;
-  if (r.status === 401 && $('tray').hidden) location.reload();  // Which asks for the password, unless files wait to be sent.
+  if (r.status === 401 && $('tray').hidden) setTimeout(() => location.reload(), Math.max(0, 3000 - performance.now()));  // Which asks for the password, unless files wait to be sent.
   if (!r.ok) throw new Error(r.status);
   const value = await r.json();
   had.set(url, { tag: r.headers.get('ETag') || '', value });

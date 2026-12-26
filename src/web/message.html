@@ -10,6 +10,7 @@
 body { align-items: center; justify-content: center; padding: 20px; }
 main { width: 100%; max-width: 340px; display: grid; gap: 14px; }
 h1 { font-size: 20px; } p { overflow-wrap: anywhere; } .btn { min-height: 44px; } #said { color: var(--err); }
+.tick { display: flex; align-items: center; gap: 10px; min-height: 44px; overflow-wrap: anywhere; } .tick input { width: 18px; height: 18px; flex: none; accent-color: var(--acc); }
 </style>
 </head>
 <body>
@@ -24,9 +25,13 @@ form?.addEventListener('submit', async ev => {
   const button = form.querySelector('button');
   button.disabled = true; said.textContent = '';
   try {
-    const r = await fetch(new URL('{{root}}login', location.href), { method: 'POST', body: form.elements.password.value });
-    if (r.ok) return location.reload();  // This address again, with the file after its #.
-    said.textContent = await r.text();
+    const r = await fetch(new URL('{{root}}login' + (form.elements.device?.checked ? '?device=1' : ''), location.href), { method: 'POST', body: form.elements.password.value });
+    const text = await r.text();
+    if (r.ok) {
+      if (text) alert(text);
+      return location.reload();  // This address again, with the file after its #.
+    }
+    said.textContent = text;
   } catch { said.textContent = 'The server does not answer.'; }
   button.disabled = false;
   form.elements.password.select();

@@ -593,11 +593,34 @@ printf %s "$PASSWORD" | dev login
 - A password has at least 8 characters. `dev` keeps only a salted hash of it, in `$XDG_CONFIG_HOME/dev-cli/password`, readable by you alone.
 - Every address then answers with the sign-in page, which goes on to the page or file asked for, whether or not there is something at that address.
 - A browser stays signed in for a year, at the address it signed in at: the machine's IP address, its name and a proxy's URL each ask once. A link followed from another site arrives signed in.
-- Another password signs every browser out and ends the terminals open in them.
+- Another password signs every browser out, ends the terminals open in them, and forgets the [approved devices](#approved-devices).
 - `dev share --curl` prints a command with a key in it that can upload files and do nothing else. Another password makes that key useless too.
-- `dev login --off` removes the password, and the pages open without one again.
+- `dev login --off` removes the password and the approved devices, and the pages open without one again.
 - If the file with the hash cannot be read, nobody gets in until `dev login` sets the password again.
 - Over plain HTTP the password crosses the network as it is typed, so use a network that encrypts, such as Tailscale, or [HTTPS](#putting-the-page-behind-https-caddy-and-nginx).
+
+### Approved devices
+
+When you open the page over Tailscale, at an address such as `http://100.x.y.z:8765`, the sign-in page has a tick, "Don't ask again on this device (laptop)". Signing in with it approves the device: from then on no browser on it is asked for the password at that address, nor at any other Tailscale address of this machine.
+
+```bash
+dev login --devices
+dev login --forget laptop
+```
+
+- **Approving a device gives whoever can use it your terminals**, in any browser and for any program or user on it. Do not approve one that others use, or one that runs a proxy to this machine: everyone who comes through it counts as that device.
+- If you lose a device, run `dev login --forget` for it, or remove it from your Tailscale network. If a browser on it had signed in without the tick, set another password as well: that browser holds a sign-in of its own, which only another password ends.
+- `dev login --devices` lists the approved devices, each with the time it was approved and its id. `dev login --forget <device>` takes the name or the id, ends the device's open terminals within a few seconds, and signs out every browser on it that got in as that device, the one that gave the password with the tick included.
+- Another password and `dev login --off` forget every device. The same password again changes nothing.
+- `dev` runs `tailscale whois` and `tailscale status` on this machine to learn which device a visit comes from, and keeps the device's id, not its name or address. A device removed from your network and added again is another one, and so is one that now belongs to another user.
+- The tick is there only when Tailscale tells for certain. There is none, and the password is asked for:
+  - on any other network, and through a proxy, `tailscale serve` included;
+  - when you open the page by a name rather than by the address, as somebody else's network can have a name lead anywhere;
+  - from this machine itself and its containers;
+  - for a subnet router or an exit node, which stand for other devices, a tagged device, one shared in from another network, and one whose key has expired;
+  - when `tailscale` is not on the server's `PATH`, gives no answer within 1.5 seconds, or says something `dev` does not know.
+- An approved device gets in by opening a page in a browser. That gives the browser a cookie that holds for a year, from that device's address and while the device is approved; files, uploads, and terminals need the cookie. A link straight to a file asks for the password in a browser that has not opened a page yet.
+- The list is in `$XDG_CONFIG_HOME/dev-cli/devices`, readable by you alone. When it cannot be read, no device is approved.
 
 ## Putting the page behind HTTPS (Caddy and nginx)
 
@@ -732,7 +755,7 @@ scripts/build_release.py v1.0.0 /tmp/dev-release
 | Variable | Role | Default |
 | --- | --- | --- |
 | `XDG_DATA_HOME` | Base directory for `dev-cli/` data (`worktrees/`, `archive/`, `names/`, `releases/`, `share/`, `locks/`, `dev-shell.bash`), bash completion, and OpenCode's DB | `~/.local/share` |
-| `XDG_CONFIG_HOME` | Base directory for `dev-cli/` config (`share.json`, `password`, `pin.json`, `hooks/`) | `~/.config` |
+| `XDG_CONFIG_HOME` | Base directory for `dev-cli/` config (`share.json`, `password`, `devices`, `pin.json`, `hooks/`) | `~/.config` |
 | `XDG_STATE_HOME` | Base directory for `dev-cli/hc/` (`herdr-core` socket and runtime directory) | `~/.local/state` |
 | `DEV_MAIN` | Passed to executable worktree hooks (`hooks/<repo>`) with the main checkout's path | set by `dev` |
 | `DEV_PROMPT_TAG` | Set before each bash prompt by `dev-shell.bash` (`dev:` in a dev worktree, empty elsewhere) | set by `dev-shell.bash` |
@@ -765,6 +788,7 @@ scripts/build_release.py v1.0.0 /tmp/dev-release
 | `$XDG_DATA_HOME/bash-completion/completions/dev` | Bash tab completion script |
 | `$XDG_CONFIG_HOME/dev-cli/share.json` | Browser server settings (`url`, `port`, `hosts`, `terminal`) |
 | `$XDG_CONFIG_HOME/dev-cli/password` | Hash of the password `dev login` set |
+| `$XDG_CONFIG_HOME/dev-cli/devices` | [Devices](#approved-devices) that are not asked for it |
 | `$XDG_CONFIG_HOME/dev-cli/pin.json` | Pinned release tag written by `dev-install --tag` |
 | `$XDG_CONFIG_HOME/dev-cli/hooks/<repo>` | Optional executable hook run in each new worktree |
 | `$XDG_STATE_HOME/dev-cli/hc/core.sock` | Unix socket of `dev`'s `herdr-core` server |

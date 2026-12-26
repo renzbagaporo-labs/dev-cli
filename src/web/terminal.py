@@ -28,8 +28,9 @@ class Terminal:
     LOOK = 2  # seconds between looks at who else is on the window
     PING = 30  # seconds between pings, which keep a proxy from dropping a quiet connection
 
-    def __init__(self, handler, full, folder):
+    def __init__(self, handler, full, folder, admission):
         self.handler, self.full, self.folder = handler, full, folder
+        self.admission = admission  # What the page got in by; the terminal ends when that no longer stands.
         self.server, self.sock = handler.server, handler.connection
         self.name, self.lock = f"{WEB}{secrets.token_hex(3)} {full[3:]}", threading.Lock()
         self.fit, self.ignoring, self.said, self.process = False, True, None, None

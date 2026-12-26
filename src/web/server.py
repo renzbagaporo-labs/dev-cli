@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import fcntl
+import functools
 import gzip
 import hashlib
 import hmac
@@ -24,11 +25,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from common.agents import HcBarred, hc_agents, hc_stop
-from common.login import YEAR, matches, stored, ticket, upload_key, valid
+from common.login import (
+    YEAR, approve, approved, device_ticket, matches, stored, ticket, upload_key, valid, valid_device,
+)
 from common.runtime import CONFIG, ENTRY, HERE, LINK, RELEASES, SHARE, WEB, Fail, tmux
 from common.sessions import clients_of, dev_sessions, plain
 from common.sharing import configured_sites, safe_name, share_config, share_file, site, terminal_on
 from common.tree import Tree
+from web.tailnet import Tailnet, tailnet_address
 from web.terminal import Terminal
 
 # dev in the browser: the worktrees with their agents, and the files that pass between them and you.
@@ -66,6 +70,7 @@ class ShareServer(ThreadingHTTPServer):
         self.tree = Tree()
         self.terminals = set()
         self.guesses = threading.Lock()
+        self.tailnet = Tailnet()
 
     def start(self):
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -111,7 +116,7 @@ def serve(args):
     else:
         lock, server = start_serving()
     server.start()
-    known = password_state()
+    threading.Thread(target=watch, args=(server,), daemon=True).start()
     again = 0  # When to look for another release, later after one that could not take over.
     while in_use():
         try:
@@ -121,8 +126,6 @@ def serve(args):
             print(f"dev: still serving from {ENTRY}: {error}", file=sys.stderr, flush=True)
             again = time.monotonic() + 20 * POLL
         end_leftovers(server)
-        if known != (known := password_state()):
-            end_terminals(server)  # Opened with the password there was, or with none.
         time.sleep(POLL)
     # The port first, then the lock: a server that starts once the lock is free can bind. A session
     # opened meanwhile found this one running and started none, so look once more.
@@ -147,17 +150,29 @@ def in_use():
         return True
 
 
-def password_state():
-    """Something that changes when the password does."""
+def stands(admission):
+    """Whether what a request got in by, as Handler.admission has it, still lets one in."""
+    password, device = admission
     try:
-        return stored()
+        found = stored()
     except Fail:
         return False
+    return found == password and (not device or approved(found).get(device["id"], {}).get("key") == device["key"])
 
 
-def end_terminals(server):
+def watch(server):
+    """End the terminals whose password or device is no longer the one they were opened by."""
+    while True:
+        time.sleep(1)
+        try:
+            end_terminals(server, lambda terminal: not stands(terminal.admission))
+        except Exception as error:
+            print(f"dev: a terminal was not ended: {error!r}", file=sys.stderr, flush=True)
+
+
+def end_terminals(server, which=lambda terminal: True):
     """End the terminals pages have open, with their tmux sessions, which would outlast this process."""
-    for terminal in [t for t in list(server.terminals) if t.process]:
+    for terminal in [t for t in list(server.terminals) if t.process and which(t)]:
         terminal.end()
 
 
@@ -267,13 +282,18 @@ SIGN_IN = """<h1>Sign in</h1>
 <form class="grow" style="display: grid; gap: 14px">
 <input type="text" name="username" value="dev-cli" autocomplete="username" hidden>
 <input class="field" type="password" name="password" aria-label="Password" placeholder="Password" autocomplete="current-password" required autofocus>
-<button class="btn primary">Sign in</button>
+{{device}}<button class="btn primary">Sign in</button>
 <p id="said" role="alert"></p>
 </form>"""
+TICK = """<label class="tick"><input type="checkbox" name="device"><span>Don't ask again on this device ({{name}})</span></label>
+"""
+# What a proxy adds to a request it passes on. Nobody can tell then which device it comes from.
+PASSED_ON = re.compile(r"(x-forwarded|tailscale)-.*|forwarded|via|x-real-ip", re.I)
 
 
 class Handler(BaseHTTPRequestHandler):
     """The page, at / and at each worktree's address, and what it asks for."""
+    cookie = None  # What the answer has the browser keep.
     timeout = 120  # A client gone silent mid-upload, a dropped mosh link say, frees its thread and .part.
 
     def version_string(self):
@@ -299,6 +319,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
+
+    def end_headers(self):
+        if self.cookie:
+            # Lax: a link followed from another site, a chat say, arrives signed in.
+            secure = "; Secure" if self.headers.get("Origin", "").startswith("https://") else ""
+            self.send_header("Set-Cookie", f"{COOKIE}={self.cookie}; Max-Age={YEAR}; Path=/; HttpOnly; SameSite=Lax{secure}")
+        super().end_headers()
 
     def send_json(self, value):
         """value, or 304 alone when it is what the browser has: a page asks every 2 s, maybe over a slow link."""
@@ -336,16 +363,60 @@ class Handler(BaseHTTPRequestHandler):
         ours = [site(configured_sites()[0]), site(f"{origin.partition('://')[0]}://{self.headers.get('Host', '')}")]
         return site(origin) is not None and site(origin) in ours
 
-    def signed_in(self):
-        """Whether this request shows that its browser gave the password, or there is none to give."""
+    def admission(self):
+        """What this request gets in by: (the password as stored, the approved device it is from or None), when its browser shows
+        that it gave the password or is on such a device; (None, None) while there is no password; else None."""
         try:
             found = stored()
         except Fail:
-            return False
+            return None
         if not found:
-            return True
-        cookies = (part.strip().partition("=") for part in self.headers.get("Cookie", "").split(";"))
-        return any(name == COOKIE and valid(found, value) for name, _, value in cookies)
+            return None, None
+        for name, _, value in (part.strip().partition("=") for part in self.headers.get("Cookie", "").split(";")):
+            if name == COOKIE and valid(found, value):
+                return found, None
+            if name == COOKIE and self.visit and (device := valid_device(found, value, self.visit[0])):
+                return found, device
+        return None
+
+    @functools.cached_property
+    def visit(self):
+        """(address, port, this PC's address) of a visit straight from one Tailscale address to another, asked for by that
+        address; None for any other. By a name it is none: another site's can be made to lead here, and its script would then
+        be let in as the page's. What the headers say of where it comes from counts for nothing."""
+        if any(PASSED_ON.fullmatch(name) for name in self.headers) or len(self.headers.get_all("Host", [])) != 1:
+            return None
+        try:
+            (peer, port), local = self.connection.getpeername()[:2], self.connection.getsockname()[0]
+            asked = ipaddress.ip_address(urlsplit(f"//{self.headers['Host']}").hostname or "")
+        except (OSError, ValueError):
+            return None
+        peer, local = tailnet_address(peer), tailnet_address(local)
+        return (peer, port, local) if peer and local and asked == local != peer else None
+
+    def device(self):
+        """The device this visit is from, as Tailscale has it, {id, user, name}; None when it is no visit or in any doubt."""
+        return self.visit and self.server.tailnet.device(*self.visit)
+
+    def opens_page(self):
+        """Whether a browser asks for one of the pages in a window of its own, not a script or another page for a part of
+        it. A browser says so with Sec-Fetch, or, as those are not sent over plain HTTP, with a header that no script can
+        send without asking this server first."""
+        if not re.fullmatch(r"/([^/]+/){0,2}", urlsplit(self.path).path) or "Origin" in self.headers \
+                or "text/html" not in self.headers.get("Accept", ""):
+            return False
+        said = self.headers.get("Sec-Fetch-Mode"), self.headers.get("Sec-Fetch-Dest")
+        return said == ("navigate", "document") or said == (None, None) and self.headers.get("Upgrade-Insecure-Requests") == "1"
+
+    def approved_device(self):
+        """The admission of a page opened on an approved device without the cookie, which the answer then brings; else None."""
+        with contextlib.suppress(Fail):
+            if self.opens_page() and (known := approved(found := stored())) and (device := self.device()):
+                kept = known.get(device["id"])
+                if kept and kept["user"] == device["user"]:
+                    self.cookie = device_ticket(found, kept, self.visit[0])
+                    return found, kept
+        return None
 
     def may_upload(self):
         """Whether this request has the key in the command of dev share --curl."""
@@ -355,8 +426,9 @@ class Handler(BaseHTTPRequestHandler):
             return bool(found) and hmac.compare_digest(given, f"Bearer {upload_key(found)}".encode())
         return False
 
-    def sign_in(self):
-        """POST /login, the password its body: the answer has the cookie every other request shows."""
+    def sign_in(self, approving):
+        """POST /login, the password its body: the answer has the cookie every other request shows. approving: also approve
+        the device this comes from."""
         length = self.headers.get("Content-Length", "")
         if not length.isdecimal() or int(length) > 4096:
             return self.send(413, b"That is no password.")
@@ -373,9 +445,10 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(0.5)
         if not right:
             return self.send(403, b"That is not the password.")
-        # Lax: a link followed from another site, a chat say, arrives signed in.
-        secure = "; Secure" if self.headers.get("Origin", "").startswith("https://") else ""
-        self.send(200, headers=[("Set-Cookie", f"{COOKIE}={ticket(found)}; Max-Age={YEAR}; Path=/; HttpOnly; SameSite=Lax{secure}")])
+        kept = approving and (device := self.device()) and approve(found, device)
+        self.cookie = device_ticket(found, kept, self.visit[0]) if kept else ticket(found)
+        self.send(200, b"This browser is signed in, but the device could not be approved: another browser on it is asked."
+                  if approving and not kept else b"")
 
     def target(self):
         """(full, folder, name, rest) for the worktree the path starts with and the path after it, full None when
@@ -420,8 +493,11 @@ class Handler(BaseHTTPRequestHandler):
                           f'<a class="btn" href="{to}">{link}</a>', what)
 
     def do_GET(self):
-        if not self.signed_in():  # The same whether or not there is something at the address.
-            return self.send_message(401, "Sign in", SIGN_IN, "sign in on this server's page first")
+        admission = self.admission() or self.approved_device()
+        if not admission:  # The same whether or not there is something at the address.
+            device = "text/html" in self.headers.get("Accept", "") and self.device()
+            tick = TICK.replace("{{name}}", html.escape(device["name"])) if device else ""
+            return self.send_message(401, "Sign in", SIGN_IN.replace("{{device}}", tick), "sign in on this server's page first")
         path = urlsplit(self.path).path
         if path == "/":
             return self.send_page(200, "dev-cli", 0)
@@ -441,10 +517,10 @@ class Handler(BaseHTTPRequestHandler):
         if rest == ["log"]:
             return self.send_json(self.server.tree.entries(name, folder))
         if rest == ["terminal"]:
-            return self.open_terminal(found[0], folder)
+            return self.open_terminal(found[0], folder, admission)
         self.send_file(share, rest[1])
 
-    def open_terminal(self, full, folder):
+    def open_terminal(self, full, folder, admission):
         """A WebSocket to a terminal on the session full. Binary messages are its input and output; Terminal says what
         the others, JSON, hold."""
         key = self.headers.get("Sec-WebSocket-Key")
@@ -464,7 +540,7 @@ class Handler(BaseHTTPRequestHandler):
         # A terminal lasts for hours: it does not count as a connection to be answered before another release takes over.
         self.server.count(-1)
         try:
-            Terminal(self, full, folder).run(query.get("size", [""])[0], query.get("at", [""])[0])
+            Terminal(self, full, folder, admission).run(query.get("size", [""])[0], query.get("at", [""])[0])
         finally:
             self.server.count(1)
 
@@ -506,9 +582,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.from_own_page():
             return self.send(403, b"not taken from another web page")
-        if self.path == "/login":
-            return self.sign_in()
-        signed_in = self.signed_in()  # Once, as the password can change meanwhile.
+        if self.path in ("/login", "/login?device=1"):
+            return self.sign_in(self.path != "/login")
+        signed_in = self.admission() is not None  # Once, as the password can change meanwhile.
         if not signed_in and not self.may_upload():
             return self.send(401, b"sign in on this server's page first; for curl, dev share --curl prints a command with a key")
         found = self.target()

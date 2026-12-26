@@ -70,11 +70,14 @@
       Serve MCP on standard input and output, for an agent to start: the tools
       agents, tell and share, which also work where a sandbox keeps the
       agent's own commands from the other agents, as Codex's does.
-  dev login [--off]
+  dev login [--off | --devices | --forget <device>]
       Set the password the pages in the browser ask for, typed twice, or read
       from standard input when that is no terminal. The same one again changes
       nothing; another signs every browser out. --off removes it, and the pages
-      open without one, as they do until one is set.
+      open without one, as they do until one is set. On a visit over Tailscale
+      the sign-in page can approve the device, which is then not asked again:
+      --devices lists those, and --forget takes one back and ends its
+      terminals. Another password, and --off, forget them all.
   dev update
       Install dev's latest release, unless one is pinned. What runs goes on:
       the share server moves to the new release once no request is open, and
@@ -120,7 +123,7 @@ from common.runtime import HERE, Fail, git, same, version
 from common.sessions import dev_sessions, managed_sessions
 
 SUBCOMMANDS = ("ls", "rm", "close", "name", "share", "tell", "mcp", "login", "init", "update")
-FLAGS = {"ls": ["-l", "-a"], "rm": ["-D", "--keep-tmp"], "close": ["-f"], "name": [], "init": [], "update": [], "login": ["--off"],
+FLAGS = {"ls": ["-l", "-a"], "rm": ["-D", "--keep-tmp"], "close": ["-f"], "name": [], "init": [], "update": [], "login": ["--off", "--devices", "--forget"],
          "share": ["-m", "--from", "--session", "--curl"], "tell": ["--file"], "mcp": [], None: ["--from", "--", "-a", "--version"]}
 
 
@@ -145,6 +148,12 @@ def cmd_complete(words):
         if not cur.startswith("-"):
             from cli.tell import agents
             return out(name for agent in agents() for name in (agent["name"], agent["ref"]))
+    if sub == "login" and given[-1] == "--forget":
+        from common.login import approved, stored
+        try:
+            return out(one["name"] for one in approved(stored()).values())
+        except Fail:
+            return
     try:
         main = main_checkout(repair=False)  # Completion only looks.
     except Fail:
@@ -241,10 +250,13 @@ def main(argv):
     if argv[:1] == ["login"]:
         parser = argparse.ArgumentParser(prog="dev login", description="Set the password the pages in the browser "
                                          "ask for: typed twice, or read from standard input when that is no terminal.")
-        parser.add_argument("--off", action="store_true", help="remove the password")
+        only = parser.add_mutually_exclusive_group()
+        only.add_argument("--off", action="store_true", help="remove the password, and the approved devices with it")
+        only.add_argument("--devices", action="store_true", help="list the devices approved when signing in, which it is not asked on")
+        only.add_argument("--forget", metavar="DEVICE", help="ask on this device again, by its name or id, and end its terminals")
         args = parser.parse_args(argv[1:])
         from cli.login import cmd_login
-        return cmd_login(args.off)
+        return cmd_login(args.off, args.devices, args.forget)
     if argv[:1] == ["ls"]:
         parser = argparse.ArgumentParser(prog="dev ls", description="This repository's worktrees, as a table; "
                                          "outside a repository, the open sessions.")
