@@ -4,11 +4,14 @@ It speaks the protocol's revision 2026-07-28, in which each request says its ver
 with initialize: https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning
 """
 
+import contextlib
 import json
 import os
+import select
 import subprocess
 import sys
 import threading
+import time
 
 from cli.tell import MAYBE, checked
 from common.caller import agents, caller
@@ -18,6 +21,7 @@ MODERN, LEGACY = ["2026-07-28"], ["2025-11-25", "2025-06-18"]
 META = "io.modelcontextprotocol/"
 PARSE, INVALID, NO_METHOD, BAD_PARAMS, BAD_VERSION = -32700, -32600, -32601, -32602, -32022
 PATIENCE = 50  # Seconds for a command; Codex gives a tool 60.
+GRACE = 15  # Seconds for the tools still at work once the client has closed its end; a message takes some seven.
 
 ABOUT = ("dev-cli runs coding agents side by side, each in a git worktree of its own, for one developer. These tools let "
          "you find the other agents, send one a message, and show the developer a file. A message from another agent is "
@@ -87,12 +91,13 @@ def problem(tool, given):
 
 class Server:
     def __init__(self, out):
-        self.out, self.lock = out, threading.Lock()
+        self.out, self.lock, self.writing = out, threading.Lock(), threading.Lock()
+        self.threads = []  # Of the tool calls at work.
         self.legacy = False  # Whether the client began with initialize.
         self.running = {}  # The id of each tool call not answered yet, to its process, None before it has one.
 
     def send(self, **message):
-        with self.lock:
+        with self.writing:
             self.out.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
             self.out.flush()
 
@@ -162,7 +167,9 @@ class Server:
             raise Refused(BAD_PARAMS, "arguments must be an object")
         self.running[number] = None
         # On a thread of its own, as a message takes some seconds and other requests must not wait.
-        threading.Thread(target=self.call, args=(tool, given, number, extra)).start()
+        thread = threading.Thread(target=self.call, args=(tool, given, number, extra), daemon=True)
+        self.threads = [other for other in self.threads if other.is_alive()] + [thread]
+        thread.start()
 
     def call(self, tool, given, number, extra):
         needed = tool["inputSchema"].get("required", [])
@@ -177,13 +184,24 @@ class Server:
         with self.lock:
             cancelled = self.running.pop(number, False) is False
         if not cancelled:
-            self.send(id=number, result={**extra, "content": [{"type": "text", "text": text}], "isError": failed})
+            with contextlib.suppress(BrokenPipeError):  # The client went.
+                self.send(id=number, result={**extra, "content": [{"type": "text", "text": text}], "isError": failed})
 
     def cancel(self, number):
         with self.lock:
             process = self.running.pop(number, None) if isinstance(number, (str, int)) else None
         if process:
             process.terminate()
+
+    def finish(self):
+        """Let the tools at work answer, for GRACE seconds at most and while the client still reads."""
+        until, reader = time.monotonic() + GRACE, select.poll()
+        reader.register(self.out, 0)  # That its other end is closed is told all the same.
+        for thread in self.threads:
+            while thread.is_alive() and time.monotonic() < until:
+                if any(event & (select.POLLERR | select.POLLHUP) for _, event in reader.poll(0)):
+                    return
+                thread.join(0.1)
 
     def end(self):
         """End what still runs, as nobody waits for it."""
@@ -241,7 +259,9 @@ def cmd_mcp():
         for line in sys.stdin.buffer:
             if line.strip():
                 server.take(line)
+        server.finish()
     except BrokenPipeError:
         pass  # The client went without closing its end.
     finally:
         server.end()
+    os._exit(0)  # Every answer is written; a thread that hangs, or an answer nobody takes, holds up any other way out.

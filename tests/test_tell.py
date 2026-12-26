@@ -768,14 +768,47 @@ class TellTests(DevCase):
         with (self.root / "temporary/big").open("wb") as file:
             file.truncate(1 << 38)
         ask = self.serve()
-        ask.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "tell", "_meta": META, "arguments": {
-            "agent": other, "message": "x", "files": [str(self.root / "temporary/big")]}}}) + "\n")
+        copy = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "tell", "_meta": META, "arguments": {
+            "agent": other, "message": "x", "files": [str(self.root / "temporary/big")]}}}) + "\n"
+        ask.process.stdin.write(copy)
         ask.process.stdin.flush()
         share = self.wt("one") / ".dev/share"
         self.wait_for(lambda: [*share.glob(".*.part")], "the copy")
         ask.process.stdin.close()
-        self.assertEqual(0, ask.process.wait(timeout=20))
+        # The answer to a call at work is waited for, but not for long.
+        with self.assertRaises(subprocess.TimeoutExpired):
+            ask.process.wait(timeout=3)
+        self.assertEqual(0, ask.process.wait(timeout=30))
         self.assertEqual(([], ""), ([*share.glob(".*.part")], self.came("one")))
+        # Nor at all once nobody reads it.
+        ask = self.serve()
+        ask.process.stdin.write(copy)
+        ask.process.stdin.flush()
+        self.wait_for(lambda: [*share.glob(".*.part")], "the copy")
+        ask.process.stdin.close()
+        ask.process.stdout.close()
+        self.assertEqual((0, ""), (ask.process.wait(timeout=5), ask.process.stderr.read()))
+        self.wait_for(lambda: not [*share.glob(".*.part")], "the copy to go")
+        self.assertEqual("", self.came("one"))
+
+    def test_mcp_answers_what_it_has_read_when_the_client_closes_its_end(self):
+        other = self.started("one")
+        self.dev("main")
+        calls = [("agents", {}), ("tell", {"agent": other, "message": "a last word"}), ("agents", {})]
+        asked = "".join(json.dumps({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {
+            "name": name, "arguments": arguments, "_meta": META}}) + "\n" for n, (name, arguments) in enumerate(calls))
+        run = lambda **to: subprocess.run([sys.executable, str(self.program), "mcp"], input=asked, cwd=self.main, env=self.env,
+                                          text=True, stderr=subprocess.PIPE, timeout=30, **to)
+        done = run(stdout=subprocess.PIPE)
+        answers = {answer["id"]: answer["result"]["isError"] for answer in map(json.loads, done.stdout.splitlines())}
+        self.assertEqual((0, "", {0: False, 1: False, 2: False}), (done.returncode, done.stderr, answers))
+        self.assertIn("a last word", self.came("one"))
+        # With nobody left to read them it leaves without a word.
+        reading, writing = os.pipe()
+        os.close(reading)
+        with open(writing, "w") as nobody:
+            done = run(stdout=nobody)
+        self.assertEqual((0, ""), (done.returncode, done.stderr))
 
     def test_mcp_started_by_an_agent_sends_as_that_agent_without_its_environment(self):
         claude, codex = self.started("one"), self.started("two", "codex")
