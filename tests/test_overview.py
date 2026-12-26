@@ -299,6 +299,21 @@ class Overview(DevCase):
         self.see("another, closed", "  x")
         self.assertNotIn("not listed", self.screen())
 
+    def test_a_repository_that_failed_shares_no_row_with_an_agent_or_another_repository(self):
+        rows = lambda: overview.rows_of(overview.worktrees_of(tree))
+        agent = {"ref": "dev-claude-1", "at": "", "pane": "", "kind": "claude", "name": "x", "short": "x", "title": "", "state": "idle", "folder": "/"}
+        tree = types.SimpleNamespace(shown={}, repos={}, failed={"another": "no"}, live=set(), agents={"another": [agent]})
+        keys = [row["key"] for row in rows() if row["key"]]
+        self.assertEqual(sorted({*keys}), sorted(keys))
+        self.assertEqual(1, sum(bool(row["agent"]) for row in rows()))
+        self.assertEqual(1, sum(bool(row.get("heading")) for row in rows()))
+        # my-app is open; my.app, whose sessions would have the same names, is the one that failed.
+        tree = types.SimpleNamespace(shown={"my-app": [("my-app", "main", "/", True)]}, repos={"my-app": [("my-app", "main", "/", True)], "my.app": []},
+                                     failed={"my.app": "no"}, live={"my-app"}, agents={"my-app": [agent]})
+        self.assertEqual({"my-app": (True, 1), "my.app": (False, 0)},
+                         {one["repo"]: (one["open"], len(one["agents"])) for one in overview.worktrees_of(tree)})
+        self.assertEqual(["my-app"], [row["worktree"]["repo"] for row in rows() if row["agent"]])
+
     def test_it_opens_anywhere_and_names_no_repository(self):
         self.dev("feat")
         self.sh("git", "clone", "-q", "origin.git", "fresh")

@@ -73,15 +73,14 @@ def worktrees_of(tree):
              for repo_name, rows in tree.shown.items() for name, branch, folder, is_main in rows]
     for name in tree.agents.keys() - {one["name"] for one in found}:
         first, _, rest = name.partition("/")
-        found.append({"repo": next((repo_name for repo_name in tree.shown if slug(repo_name) == first), first), "name": name,
+        found.append({"repo": next((repo_name for repo_name in [*tree.shown, *tree.failed] if slug(repo_name) == first), first), "name": name,
                       "label": rest or name, "main": False, "folder": tree.agents[name][0]["folder"], "listed": False})
-    # One whose worktrees could not be listed is not one without: a row says so.
-    found += [{"repo": name, "name": slug(name), "label": "worktrees not listed", "main": False, "folder": "", "listed": False, "failed": True}
-              for name in tree.failed if not tree.shown.get(name)]
     for one in found:
-        one.setdefault("failed", False)
-        one["open"], one["agents"] = one["name"] in tree.live, tree.agents.get(one["name"], [])
+        one["open"], one["agents"], one["failed"] = one["name"] in tree.live, tree.agents.get(one["name"], []), False
         one["gone"] = not one["open"] and not os.path.isdir(one["folder"])
+    # One whose worktrees could not be listed is not one without: a row says so, and nothing else.
+    found += [{"repo": name, "name": slug(name), "label": "worktrees not listed", "main": False, "folder": "", "listed": False,
+               "open": False, "agents": [], "failed": True, "gone": True} for name in tree.failed if not tree.repos.get(name)]
     ranks = {}
     for one in found:
         one["agents"] = sorted(one["agents"], key=lambda agent: agent["state"] != "blocked")
