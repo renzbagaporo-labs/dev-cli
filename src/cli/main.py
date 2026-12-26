@@ -110,8 +110,8 @@ import signal
 import sys
 from pathlib import Path
 
-from common.repositories import label, main_checkout, worktrees
-from common.runtime import HERE, LOCK, Fail, git, same, version
+from common.repositories import dev_worktrees, label, main_checkout
+from common.runtime import HERE, Fail, git, same, version
 from common.sessions import dev_sessions, managed_sessions
 
 SUBCOMMANDS = ("ls", "rm", "close", "name", "share", "tell", "mcp", "login", "init", "update")
@@ -154,13 +154,12 @@ def cmd_complete(words):
         return
     if not main:
         return out(n for _, n, _ in (managed_sessions() if sub == "rm" else dev_sessions()))
-    entries = worktrees(main)
+    entries = dev_worktrees(main) if sub else []
     if sub == "rm":
-        return out(label(e) if "branch" in e else Path(e["worktree"]).name
-                   for e in entries[1:] if e.get("locked") == LOCK)
+        return out(label(e) if "branch" in e else Path(e["worktree"]).name for e in entries[1:])
     if sub == "close":
         paths = [p for _, _, p in dev_sessions()]
-        return out(label(e) for e in entries if "branch" in e and any(same(e["worktree"], p) for p in paths))
+        return out(label(e) if "branch" in e else Path(e["worktree"]).name for e in entries if any(same(e["worktree"], p) for p in paths))
     # dev <branch>: the subcommands and local branches; branches only on a remote when none of those match.
     local = git(main, "for-each-ref", "--format=%(refname:short)", "refs/heads/").stdout.split()
     candidates = list(SUBCOMMANDS) + local if not given else local

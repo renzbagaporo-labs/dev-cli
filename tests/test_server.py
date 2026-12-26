@@ -518,7 +518,10 @@ class ServerTests(DevCase):
         self.log_of(other, entry("other.txt"))
         for name in ("my.app", "my-app"):
             self.sh("git", "clone", "-q", "origin.git", name)
+            self.git("config", "dev.name", name, where=self.root / name)  # Which dev would not give the second.
             self.dev("one", cwd=self.root / name)
+            if name == "my.app":
+                self.dev("close", "one", cwd=self.root / name)
         self.dev("two", cwd=self.root / "my-app")
         # Listed again since: my-app/one is one worktree's, the open session's.
         self.wait_for(lambda: {"my-app", "my-app/one", "my-app/two"} <= set(self.tree()), "the repositories")

@@ -7,12 +7,23 @@ import re
 import sys
 from pathlib import Path
 
-from common.runtime import NAMES, Fail, git, held, ident, run, same
+from common.runtime import LOCK, NAMES, Fail, git, held, ident, run, same, slug
 
 def worktrees(where, timeout=None):
     """git worktree list --porcelain as dicts, the main checkout first."""
     blocks = git(where, "worktree", "list", "--porcelain", timeout=timeout).stdout.strip().split("\n\n")
     return [dict(line.partition(" ")[::2] for line in block.splitlines()) for block in blocks]
+
+
+def dev_worktrees(main, timeout=None):
+    """The entries of the main checkout and of the worktrees dev made of its repository: those dev opens, closes and
+    removes. In a copy of a main checkout the original's, which git lists too, are none."""
+    first, *others = worktrees(main, timeout)
+    others = [entry for entry in others if entry.get("locked") == LOCK]
+    common = common_dir(main, timeout) if others else ""
+    if others and not common:
+        raise Fail(f"{main} does not say where its repository is")
+    return [first, *(entry for entry in others if not foreign(main, entry["worktree"], common))]
 
 
 def find(entries, path):
@@ -24,6 +35,24 @@ def named(entries, name):
     branch name checked out, as after git branch -m in it, else the one in the folder named for it."""
     return (next((entry for entry in entries[1:] if entry.get("branch") == f"refs/heads/{name}"), None)
             or next((entry for entry in entries[1:] if Path(entry["worktree"]).name == ident(name)), None))
+
+
+def called(main, entries, name, command):
+    """named, for dev close and dev rm, the command, which go by what you see: the branch, or the folder's name. None
+    without one; Fail for one that has another branch checked out than name says."""
+    entry = named(entries, name)
+    if not entry or "branch" not in entry or entry["branch"] == f"refs/heads/{name}":
+        return entry
+    # Several names share one C identifier; as for dev <branch>, the worktree found by folder must have this branch
+    # checked out, unless the name is the folder itself and no branch of its own, which is how a worktree with another
+    # branch checked out since is addressed.
+    folder = Path(entry["worktree"]).name
+    if name == folder and not git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}", check=False).stdout.strip():
+        return entry
+    other = label(entry) if ident(label(entry)) == folder else folder
+    # The folder's own name, a branch still, is what was typed: switching back is the way.
+    hint = f"git -C {entry['worktree']} switch {name} first" if other == name else f"dev {command} {other}"
+    raise Fail(f"{entry['worktree']} has {label(entry)} checked out, not {name}; {hint}")
 
 
 def valid_name(name, where):
@@ -64,12 +93,14 @@ def record(main, name):
 
 
 def claimed(main, name, unless_gone=False):
-    """Whether another main checkout holds name. A holder whose folder is gone keeps the name, since it
-    may have moved and not yet run dev; unless_gone lets dev name take it over."""
-    holder = owner(name)
-    if holder is None or same(holder, main):
-        return False
-    return not (unless_gone and not os.path.isdir(holder))
+    """The other main checkout that holds name, or one its sessions would share their names with, as those of my.app and
+    my-app; "" without one. A holder whose folder is gone keeps the name, since it may have moved and not yet run dev;
+    unless_gone lets dev name take it over."""
+    for file in NAMES.iterdir() if NAMES.is_dir() else ():
+        if slug(file.name) == slug(name) and (holder := owner(file.name)) and not same(holder, main) \
+                and not (unless_gone and not os.path.isdir(holder)):
+            return holder
+    return ""
 
 
 def free_name(main):
@@ -140,16 +171,19 @@ def label(entry):
 
 
 def foreign(main, path, common=None):
-    """The worktree at path names a repository other than main's in its .git, as the original's do when
-    main is a copy of a main checkout; that repository's folder, or None. common is main's common_dir, when known."""
+    """The folder of the repository the checkout at path is of, when that is another than main's, as for the original's
+    worktrees when main is a copy of a main checkout; else None. common is main's common_dir, when known."""
+    theirs = Path(path) / ".git"
     try:
-        target = (Path(path) / ".git").read_text(errors="replace").removeprefix("gitdir:").strip()
+        if not theirs.is_dir():
+            target = theirs.read_text(errors="replace").removeprefix("gitdir:").strip()
+            if not target or not os.path.isdir(target):
+                return None
+            theirs = Path(target).parent.parent
     except OSError:
         return None
     common = common or common_dir(main)
-    if target and os.path.isdir(target) and common and not same(Path(target).parent.parent, common):
-        return str(Path(target).parent.parent)
-    return None
+    return str(theirs) if common and not same(theirs, common) else None
 
 
 def main_checkout(repair=True):
@@ -227,6 +261,5 @@ def registered_mains(first=None):
 
 
 def everywhere(first=None):
-    """[(main, entry)] for the worktrees of every registered repository, each main checkout first,
-    the repository first before the others."""
-    return [(main, entry) for main in registered_mains(first) for entry in worktrees(main)]
+    """[(main, entry)] for dev_worktrees of every registered repository, the repository first before the others."""
+    return [(main, entry) for main in registered_mains(first) for entry in dev_worktrees(main)]

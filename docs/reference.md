@@ -131,11 +131,12 @@ dev name my-repo
 
 - On first use in a repository, `dev` sets `dev.name` to the main checkout's folder name, so moving or renaming the main checkout preserves worktree paths, archive paths, hooks, and session names.
 - Valid names use letters, digits, `.`, `_`, and `-`, or `<name>@<folder>+<folder>...`, with no component equal to `.` or `..`.
-- If another checkout already holds that folder name in `names/`, `dev` appends `@` and as many parent folders (nearest first, joined by `+`) as needed to distinguish them: `hello@work` for `~/Dev/work/hello`, then `hello@work+Dev`, falling back to `@<4-hex>` if a parent name is invalid or all parent forms are taken. `dev` prints the assigned name once.
+- If another checkout already holds that folder name in `names/`, or one its sessions would share their names with, as `my.app` and `my-app` do, `dev` appends `@` and as many parent folders (nearest first, joined by `+`) as needed to distinguish them: `hello@work` for `~/Dev/work/hello`, then `hello@work+Dev`, falling back to `@<4-hex>` if a parent name is invalid or all parent forms are taken. `dev` prints the assigned name once.
 - Worktrees, archives, and hooks use `<repo>` directly; tmux session names and browser URLs replace characters outside `[A-Za-z0-9_@+-]` (such as `.`) with `-`.
+- Where two repositories have such names all the same, given by hand say, only one of them can have a session of a name open: `dev <branch>` in the other refuses, and `dev ls`, `dev close`, and `dev rm` there leave that session alone.
 - `dev name` prints the current name; `dev name <name>` sets a new name or fixes an invalid or colliding name.
 - `dev name <name>` renames the main checkout's open tmux session and moves the repository's archive and hook folders (leaving the old folder with a warning if the target already exists).
-- `dev name <name>` is refused if the checkout has worktrees managed by `dev`, or if another existing checkout holds `<name>` (a name whose recorded folder no longer exists can be taken over).
+- `dev name <name>` is refused if the checkout has worktrees managed by `dev`, or if another existing checkout holds `<name>` or one with the same session names (a name whose recorded folder no longer exists can be taken over).
 
 Moved and copied checkouts, and unsupported folders:
 
@@ -171,7 +172,7 @@ dev ls -la
 | `<kind>: <state>` | [Agent](#which-agents-there-are) in the session (`idle`, `working`, `blocked`, or `running` when nothing tells) |
 | `missing` | Worktree directory (or session path outside a repository) does not exist on disk |
 | `broken` | `git status` failed in the worktree |
-| `not managed by dev` | Non-main worktree not locked by `dev` |
+| `not managed by dev` | Non-main worktree not locked by `dev`, or in a copy of a main checkout one of the original's |
 | `no worktree` | Open session of the repository whose worktree is gone (or any session named like `d<k> <repo>/<x>`) |
 | `no session` | Agents run on in a worktree whose session is closed, which `KEY` leaves empty |
 | `not registered` | With `-a`, an open dev session whose repository is not recorded in `names/` |
@@ -293,11 +294,12 @@ dev close -f feat/my-fix
 ```
 
 - `<key>` is `d` plus the first character of `0`–`9`, `a`–`z`, `A`–`Z` that no existing tmux session name starts with (`d0`, `d1`, …, `da`, …, `dA`), so `tmux switch -t <key>` reaches it without colliding with tmux's numeric session names.
-- `dev` without arguments opens an `fzf` picker for the current repository's worktrees, marking the current session with `●` (also named in the header) and other open sessions with `○`.
+- `dev` without arguments opens an `fzf` picker for the current repository's main checkout and the worktrees `dev` made, marking the current session with `●` (also named in the header) and other open sessions with `○`.
 - Inside tmux, `dev` determines its session from `TMUX_PANE` and moves only the clients attached to that session; from a session with no attached clients (such as an agent's detached session), `dev` prints the `tmux attach` command instead of moving other clients.
 - Outside tmux on a terminal, `dev` attaches to the session; without a terminal, it prints the `tmux attach` command.
 - Branch names and file names passed to tmux messages are escaped so `#` is displayed as literal text.
 - `dev close [<branch>]` ends the worktree's tmux session and its `herdr-core` agents while keeping the worktree and `.dev/`; `dev <branch>` opens the session again.
+- `dev close <branch>` takes the worktree's folder name too, by the same rule as [`dev rm`](#removing-worktrees-dev-rm).
 - Without `<branch>`, `dev close` closes the dev session it runs in, or opens a picker on a terminal when run outside a dev session.
 - `dev close` refuses while anything runs in the session's panes or while an agent runs in it, with a pane or without, unless `-f` is passed.
 - Before ending a session, `dev close` moves every client attached to it to the main checkout's session (or, outside a repository, to another open dev session if one exists).
@@ -315,7 +317,7 @@ dev close my-repo/feat_login
 dev rm my-repo/feat_login
 ```
 
-- `dev -a` picks among all existing worktrees of every named repository (closed sessions included), plus any open sessions of unregistered repositories (`not registered`).
+- `dev -a` picks among the main checkout and the worktrees `dev` made of every named repository (closed sessions included), plus any open sessions of unregistered repositories (`not registered`).
 - `dev ls -a` lists all worktrees of every named repository, current repository first; a named checkout whose folder is gone is skipped with a note.
 - Outside a repository, `dev` picks an open dev session and `dev ls` lists open dev sessions with their starting folders and status.
 - Outside a repository, `dev <repo>` or `dev <repo>/<name>` switches to a matching open session first, and otherwise falls back to named repositories' worktrees to reopen a closed session (`<repo>` is the slugged repository name and `<name>` is the branch as a C identifier).

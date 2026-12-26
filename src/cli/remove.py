@@ -9,8 +9,10 @@ from cli.archive import archive_sessions, latest_archive, new_archive
 from cli.branches import born, remove_branch
 from common.agents import kill_agents
 from common.names import refuse_running, still_running
-from common.repositories import find, foreign, label, main_checkout, named, repo, repo_lock, worktree_lock, worktrees
-from common.runtime import ARCHIVE, LOCK, Fail, git, ident, refuse, slug, tmux
+from common.repositories import (
+    called, dev_worktrees, find, foreign, label, main_checkout, repo, repo_lock, worktree_lock, worktrees,
+)
+from common.runtime import ARCHIVE, LOCK, Fail, git, refuse, slug, tmux
 from common.sessions import (
     client_session, clients_of, dev_sessions, is_dev_session, keyed, kill_session, made_session,
     managed_sessions, pick, plain, session, session_for,
@@ -30,8 +32,8 @@ def rm_outside(name):
             raise Fail(f"no open session {name} of a worktree dev made; dev ls lists the open ones, "
                        "and in the repository dev rm <branch> removes a closed one")
     main = Path(worktrees(path)[0]["worktree"])
-    entry = find(worktrees(main), path)
-    if not entry or entry.get("locked") != LOCK:
+    entry = find(dev_worktrees(main)[1:], path)
+    if not entry:
         raise Fail(f"{path} is a worktree dev did not make; dev rm leaves it alone")
     return main, entry
 
@@ -46,32 +48,20 @@ def cmd_rm(name, delete_branch, keep_tmp):
     entries = worktrees(main)
     if name is None:
         choice = pick([f"{session(main, e['worktree'])}\t{label(e)}\t{e['worktree']}"
-                       for e in entries[1:] if e.get("locked") == LOCK])
+                       for e in dev_worktrees(main)[1:]])
         if not choice:
             return
         entry = find(entries, choice[2])
     else:
-        entry = named(entries, name)
+        entry = called(main, entries, name, "rm")
         if not entry:
             gone = session_for(main, None, name)
-            stale = keyed(gone)
+            stale = keyed(gone, main)
             refuse_running(gone, name, stale, f"tmux session {stale} is still running, window.pane and command; dev close -f "
                                               f"{name} ends it anyway:")
             if not stale:
                 raise Fail(f"no worktree for {name}")
             return end_session([], stale, main, f"ended session {stale}, whose worktree is gone")
-        # Several names share one C identifier; as for dev <branch>, the worktree
-        # found by folder must have this branch checked out, unless the name is
-        # the folder itself and no branch of its own, which is how a worktree
-        # with another branch checked out since is addressed.
-        folder = Path(entry["worktree"]).name
-        by_folder = name == folder and not git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}",
-                                               check=False).stdout.strip()
-        if "branch" in entry and entry["branch"] != f"refs/heads/{name}" and not by_folder:
-            other = label(entry) if ident(label(entry)) == folder else folder
-            # The folder's own name, a branch still, is what was typed: switching back is the way.
-            hint = f"git -C {entry['worktree']} switch {name} first" if other == name else f"dev rm {other}"
-            raise Fail(f"{entry['worktree']} has {label(entry)} checked out, not {name}; {hint}")
     if entry.get("locked") != LOCK:
         raise Fail(f"{entry['worktree']} is a worktree dev did not make; dev rm leaves it alone")
     if foreign(main, entry["worktree"]):
@@ -123,7 +113,7 @@ def locked_remove(main, entry, delete_branch, keep_tmp):
 
     # Every refusal first; nothing has changed yet when one fires.
     present = path.is_dir()
-    full = keyed(name)
+    full = keyed(name, main)
     refusals(path, present, name, full)
 
     target = new_archive(ARCHIVE / repo(main) / path.name)
@@ -162,7 +152,7 @@ def locked_remove(main, entry, delete_branch, keep_tmp):
 
 def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes, top, delete_branch, keep_tmp):
     present = path.is_dir()
-    full = keyed(name)
+    full = keyed(name, main)
     has_dev = present and os.path.lexists(dev)
     if real_dev and not (has_dev and dev.is_dir() and not dev.is_symlink()):
         real_dev = False
@@ -250,11 +240,8 @@ def cmd_close(name, force):
         if entries[0].get("branch") == f"refs/heads/{name}":
             open_name = session(main, main)
         else:
-            entry = named(entries, name)
-            if entry and "branch" in entry and entry["branch"] != f"refs/heads/{name}":
-                raise Fail(f"{entry['worktree']} has {label(entry)} checked out, not {name}")
-            open_name = session_for(main, entry, name)
-        full = keyed(open_name)
+            open_name = session_for(main, called(main, entries, name, "close"), name)
+        full = keyed(open_name, main)
     else:
         open_name, full = name, keyed(name)
     if name is None:

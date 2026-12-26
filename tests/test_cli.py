@@ -3,6 +3,7 @@
 import fcntl
 import hashlib
 import os
+import re
 import select
 import shutil
 import signal
@@ -1719,6 +1720,54 @@ class CliTests(DevCase):
         self.dev("feat", env=self.inside_tmux())
         self.wait_for(lambda: "dev __attach proj-claude-feat-1" in self.sh("tmux", "show-messages").stdout, "the message")
         self.assertEqual("proj/feat", self.client_session())
+
+    def test_repositories_whose_names_give_one_session_name_are_told_apart(self):
+        repos = [self.root / name for name in ("my.app", "my-app")]
+        for repo in repos:
+            self.sh("git", "clone", "-q", "origin.git", repo.name)
+            self.dev("work", cwd=repo)
+        parent = re.sub(r"[^A-Za-z0-9_@+-]", "-", self.root.name)
+        self.assertEqual({"my-app/work", f"my-app@{parent}/work"}, {name[3:] for name in self.sessions()})
+        self.assertIn(str(repos[0]), self.dev("name", "my-app", cwd=self.main, ok=False))
+
+    def test_a_session_of_the_same_name_in_another_repository_is_left_alone(self):
+        """As two had one name given by hand, or by git config."""
+        repos = [self.root / name for name in ("my.app", "my-app")]
+        for repo in repos:
+            self.sh("git", "clone", "-q", "origin.git", repo.name)
+            self.git("config", "dev.name", repo.name, where=repo)
+        self.dev("work", cwd=repos[0])
+        self.dev("work", cwd=repos[1], ok=False)
+        self.assertFalse((self.wt("x").parent.parent / "my-app").exists())  # Refused before anything is made.
+        self.dev("close", "work", cwd=repos[0])
+        self.dev("work", cwd=repos[1])
+        self.dev("close", "work", cwd=repos[1])
+        self.assertIn("several worktrees", self.dev("my-app/work", cwd=self.root, ok=False))
+        self.dev("work", cwd=repos[0])
+        opened = [line.split()[0] for line in self.dev("ls", "-a").splitlines() if "my-app/work" in line]
+        self.assertEqual(["d", "m"], sorted(first[0] for first in opened))
+        for command in (["work"], ["close", "work"], ["close", "-f", "work"]):
+            self.dev(*command, cwd=repos[1], ok=False)
+        self.dev("rm", "work", cwd=repos[1])
+        self.assertTrue(self.has_session("my-app/work"))
+
+    def test_only_worktrees_dev_opens_are_offered(self):
+        self.dev("feat")
+        self.git("worktree", "add", "-q", "-b", "own", str(self.root / "own"))
+        picker = self.base_picker()
+        for args in ([], ["-a"], ["rm"]):
+            self.dev(*args, env=picker("no such line"), tty=True)
+            self.assertNotIn("own", self.saw.read_text().replace(str(self.root), ""))
+            self.assertIn("feat", self.saw.read_text())
+        self.assertEqual("feat", self.dev("__complete", "rm", "").strip())
+        self.assertEqual("not managed by dev", self.ls()["proj/own"]["state"])
+
+    def test_close_goes_by_the_folder_as_rm_does(self):
+        self.dev("feat/x")
+        self.sh("git", "-C", str(self.wt("feat_x")), "switch", "-q", "-c", "other")
+        self.assertIn("dev close feat_x", self.dev("close", "feat/x", ok=False))
+        self.dev("close", "feat_x")
+        self.assertFalse(self.has_session("proj/feat_x"))
 
     def test_an_agent_runs_as_it_is_off_a_terminal_and_starts_no_hc(self):
         self.agent_setup()

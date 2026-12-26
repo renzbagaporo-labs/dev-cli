@@ -15,7 +15,7 @@ from common.agents import (
     AGENTS, LASTING, NAMED, agent_word, attach, hc_agents, headless, named, options_of, record,
 )
 from common.runtime import Fail, commandline, processes, read_lines, refuse, slug, tmux
-from common.sessions import ancestors, busy_lines, dev_sessions, is_dev_session
+from common.sessions import ancestors, busy_lines, dev_sessions, is_dev_session, keyed
 
 # An agent's names, and what else its terminal title says besides the task, when a part of the title is only that.
 KINDS = {"claude": "claude|claude code", "codex": "codex|openai codex", "agy": "agy|antigravity", "grok": "grok|grok build",
@@ -425,6 +425,8 @@ def shown_by(agents):
 
 def still_running(name, full):
     """(the agents of the session name, what_runs in it), without the agent that runs dev in a pane of its own."""
+    if not full and keyed(name):  # That of another repository, which gives its sessions the same names.
+        return [], []
     agents = [agent for agent in live_agents(Titles()).get(name, []) if agent["ref"] or agent["pid"] not in ancestors()]
     return agents, what_runs(full, agents)
 

@@ -8,9 +8,9 @@ from pathlib import Path
 
 from cli.branches import base_of, born, default_ref
 from common.names import Titles, live_agents, shown_by, what_runs
-from common.repositories import label, main_checkout, registered_mains, repo, worktrees
-from common.runtime import LOCK, Fail, git, same, slug
-from common.sessions import busy, dev_sessions, is_dev_session, session, sessions
+from common.repositories import dev_worktrees, label, main_checkout, registered_mains, repo, worktrees
+from common.runtime import Fail, git, same, slug
+from common.sessions import busy, dev_sessions, keyed, session
 from common.sharing import page_url
 
 def ahead_behind(main, entry):
@@ -125,14 +125,15 @@ def busy_state(full, agents, long, details):
     return [(f"busy: {', '.join(names[:2])}{more}", "cyan")] + words
 
 
-def ls_rows(main, live, agents, long, details):
-    """A row per worktree of main, then a row per open session of the repo left without one."""
+def ls_rows(main, opened, agents, long, details):
+    """A row per worktree of main, then a row per open session, of opened, of the repo left without one."""
     rows, listed = [], set()
+    ours, live = [e["worktree"] for e in dev_worktrees(main)], {name: full for full, name, _ in opened}
     for entry in worktrees(main):
         path = entry["worktree"]
         name = session(main, path)
         listed.add(name)
-        full = live.get(name)
+        full = keyed(name, main, opened)
         state = []  # (word, style)
         status = os.path.isdir(path) and git(path, "status", "--porcelain", "--untracked-files=normal",
                                                       "--ignore-submodules=dirty", check=False)
@@ -149,32 +150,32 @@ def ls_rows(main, live, agents, long, details):
                     state.append(("merged", "green"))
                 if unfetched_submodules(path):
                     state.append(("no submodules", "dim"))
-        state += busy_state(full, agents.get(name, []), long, details)
-        if not same(path, main) and entry.get("locked") != LOCK:
+        # Those of an open session of this name in another repository are not this one's.
+        state += busy_state(full, agents.get(name, []) if full or name not in live else [], long, details)
+        if path not in ours:
             state.append(("not managed by dev", "dim"))
         sizes = [(size, None) for size in disk_usage(path)] if long and status else [("", None)] * long * 2
         rows.append([(full[:2] if full else "", "bold"), (name, None), (label(entry), None),
                      (age(main, entry), "dim"), *sizes, [(word, style) for word, style in state if word]])
     # Sessions and agents of this repo left without a worktree, which went outside dev.
     for name in sorted({*live, *agents}):
-        if name.startswith(f"{slug(repo(main))}/") and name not in listed:
+        if name.startswith(f"{slug(repo(main))}/") and name not in listed and (name not in live or keyed(name, main, opened)):
             listed.add(name)
             rows.append([((live.get(name) or "")[:2], "bold"), (name, None), ("", None), ("", None), *[("", None)] * long * 2,
                          [("no worktree", "red"), *busy_state(live.get(name), agents.get(name, []), long, details)]])
     return rows, listed
 
 
-def every_session(agents):
+def every_session(opened, agents):
     """[(full, name, folder)] by name of the open sessions and, full "", of those that agents run on without."""
-    opened = dev_sessions()
     return sorted([*opened, *(("", name, own[0]["folder"]) for name, own in agents.items()
                               if name not in [one[1] for one in opened])], key=lambda one: one[1])
 
 
-def session_rows(listed, agents, long, details):
+def session_rows(listed, opened, agents, long, details):
     """A row per session not listed yet, of a repository dev has not named."""
     rows = []
-    for full, name, path in every_session(agents):
+    for full, name, path in every_session(opened, agents):
         if name in listed:
             continue
         state = [("no worktree", "red")] if not os.path.isdir(path) else [("not registered", "dim")]
@@ -185,7 +186,7 @@ def session_rows(listed, agents, long, details):
 
 def cmd_ls(long=False, everything=False):
     details = []  # (session, [share link, "window.pane  command line"...]) of the open ones, for -l
-    live = {s[3:]: s for s in sessions() if is_dev_session(s)}
+    opened = dev_sessions()
     main = main_checkout()
     try:
         agents = live_agents(Titles())
@@ -195,15 +196,15 @@ def cmd_ls(long=False, everything=False):
     rows, listed = [], set()
     if everything:
         for repo_main in registered_mains(main):
-            more, names = ls_rows(repo_main, live, agents, long, details)
+            more, names = ls_rows(repo_main, opened, agents, long, details)
             rows += more
             listed |= names
-        rows += session_rows(listed, agents, long, details)
+        rows += session_rows(listed, opened, agents, long, details)
     elif main:
-        rows, _ = ls_rows(main, live, agents, long, details)
+        rows, _ = ls_rows(main, opened, agents, long, details)
     else:
         # Sessions only, with the folder each started in.
-        for full, name, path in every_session(agents):
+        for full, name, path in every_session(opened, agents):
             state = [("missing", "red")] if not os.path.isdir(path) else []
             rows.append([(full[:2], "bold"), (name, None), (path, "dim"), state + busy_state(full, agents.get(name, []), long, details)])
         table(["KEY", "SESSION", "PATH", "STATE"], rows, details)

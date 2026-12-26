@@ -9,12 +9,13 @@ from cli.archive import set_up_dev
 from cli.branches import add, full
 from common.names import refuse_running, unseen
 from common.repositories import (
-    claimed, configured_name, everywhere, foreign, label, main_checkout, named, owner, record, repo, repo_lock,
+    claimed, configured_name, dev_worktrees, everywhere, foreign, label, main_checkout, named, owner, record, repo, repo_lock,
     require_repo, valid_name, worktree_lock, worktrees,
 )
 from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, ident, refuse, run, same, slug, tmux
 from common.sessions import (
-    client_session, clients_of, dev_sessions, keyed, kill_session, made_session, message, pick, session, session_for,
+    client_session, clients_of, dev_sessions, keyed, kill_session, made_session, message, one_name, pick, session,
+    session_for,
 )
 from common.sharing import start_server
 
@@ -110,6 +111,7 @@ def open_worktree(main, branch, base):
         # shells elsewhere. An idle one is replaced; while one is busy, nothing
         # is made, rather than switch into it.
         name = session_for(main, None, branch)
+        one_name(name, main)
         stale = keyed(name)
         refuse_running(name, branch, stale,
                        f"tmux session {stale}, whose worktree is gone, is still running, window.pane and command; finish these "
@@ -133,9 +135,12 @@ def switch_to(name):
     for full, session_name, path in dev_sessions():
         if session_name == name:
             return enter(full, path)
-    for main, entry in everywhere():
-        if os.path.isdir(entry["worktree"]) and session(main, entry["worktree"]) == name:
-            return go(name, Path(entry["worktree"]))
+    found = [entry["worktree"] for main, entry in everywhere()
+             if os.path.isdir(entry["worktree"]) and session(main, entry["worktree"]) == name]
+    if len(found) > 1:
+        raise Fail(f"several worktrees are called {name}, {', '.join(found)}: run dev <branch> in the repository of the one you mean")
+    if found:
+        return go(name, Path(found[0]))
     raise Fail(f"no open session or worktree {name}; dev ls -a lists them, and in the repository "
                "dev <branch> makes one")
 
@@ -164,7 +169,7 @@ def cmd_pick(everything=False):
             enter(choice[2], choice[1])
         return
     lines = [f"{session(main, e['worktree'])}\t{label(e)}\t{e['worktree']}"
-             for e in worktrees(main) if os.path.isdir(e["worktree"])]
+             for e in dev_worktrees(main) if os.path.isdir(e["worktree"])]
     choice = pick(lines, marked=True)
     if choice:
         go(choice[0], choice[2])
@@ -184,10 +189,10 @@ def rename(main, name):
     if name == current:
         return
     valid_name(name, "the name given is")
-    if claimed(main, name, unless_gone=True):
-        raise Fail(f"{name} is the name of another checkout, {owner(name)}")
+    if holder := claimed(main, name, unless_gone=True):
+        raise Fail(f"{name} is the name of another checkout, {holder}, or gives its sessions the same names")
     # Not those another repository owns, the original's in a copy of its main checkout.
-    made = [e["worktree"] for e in worktrees(main)[1:] if e.get("locked") == LOCK and not foreign(main, e["worktree"])]
+    made = [e["worktree"] for e in dev_worktrees(main)[1:]]
     refuse("\n".join(made), "this checkout has worktrees dev made, whose folders and sessions carry the "
            "current name; dev rm each first:")
     git(main, "config", "--local", "dev.name", name)
@@ -203,7 +208,7 @@ def rename(main, name):
     if ours:
         if holder is not None:
             (NAMES / current).unlink()
-        old_session = keyed(slug(current))
+        old_session = keyed(slug(current), main)
         if old_session:
             tmux("rename-session", "-t", f"={old_session}", f"{old_session[:3]}{slug(name)}", check=False)
         # The archive, which dev <branch> restores from, and the hook go with the name.

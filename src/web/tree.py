@@ -7,8 +7,8 @@ from pathlib import Path
 
 from common.agents import NAMED, named
 from common.names import Titles, live_agents
-from common.repositories import common_dir, configured_name, foreign, label, worktrees
-from common.runtime import LOCK, NAMES, Fail, same, slug, version
+from common.repositories import configured_name, dev_worktrees, label
+from common.runtime import NAMES, Fail, same, slug, version
 from common.sessions import dev_sessions
 from common.sharing import read_log, terminal_on
 
@@ -60,16 +60,9 @@ class Tree:
         dev's."""
         if not os.path.isdir(main) or configured_name(main, self.PATIENCE) != repo_name:
             return []
-        common, rows = common_dir(main, self.PATIENCE), []
-        if not common:
-            raise Fail(f"{main} does not say where its repository is")
-        for entry in worktrees(main, self.PATIENCE):
-            path = entry["worktree"]
-            if same(path, main):
-                rows.append((slug(repo_name), label(entry), path, True))
-            elif entry.get("locked") == LOCK and not foreign(main, path, common):
-                rows.append((f"{slug(repo_name)}/{slug(Path(path).name)}", label(entry), path, False))
-        return rows
+        first, *others = dev_worktrees(main, self.PATIENCE)
+        return [(slug(repo_name), label(first), first["worktree"], True),
+                *((f"{slug(repo_name)}/{slug(Path(entry['worktree']).name)}", label(entry), entry["worktree"], False) for entry in others)]
 
     def rows(self, live):
         """{repository: its rows}, each name once in all, as it is an address: the folder of the open session of that

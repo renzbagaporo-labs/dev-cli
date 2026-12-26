@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common.repositories import repo
+from common.repositories import foreign, repo
 from common.runtime import SHELLS, WEB, WORKTREES, Fail, held, ident, parents, run, same, slug, tmux, unmarked
 
 def session(main, path):
@@ -79,14 +79,24 @@ def plain(text):
     return text.replace("#", "##")
 
 
-def keyed(name):
-    """The session named "<key> <name>", as dev makes it, or None."""
-    return next((s for s in sessions() if is_dev_session(s) and s[3:] == name), None)
+def keyed(name, main=None, opened=None):
+    """The session named "<key> <name>", as dev makes it, or None: of opened, by default dev_sessions(). With main, a
+    checkout, none of another repository: my.app and my-app give theirs one name."""
+    return next((full for full, own, at in (dev_sessions() if opened is None else opened)
+                 if own == name and not (main and at and foreign(main, at))), None)
 
 
 def session_for(main, entry, name):
     """What the session of the worktree entry is called; without one, of what a worktree for name that is gone left."""
     return session(main, entry["worktree"] if entry else ident(name))
+
+
+def one_name(name, main):
+    """Fail when a session of another repository than that of main, a checkout, has the name."""
+    if (full := keyed(name)) and not keyed(name, main):
+        other = next(at for one, _, at in dev_sessions() if one == full)
+        raise Fail(f"tmux session {full} is that of {other}, whose repository gives its sessions the same names; close it first, "
+                   "or run dev name <name> in one of the two")
 
 
 def free_key():
@@ -105,6 +115,7 @@ def free_key():
 
 def made_session(name, path):
     """The session "<key> <name>", made at path when missing."""
+    one_name(name, path)
     full = keyed(name)
     if not full:
         # The key and the session together, so two dev at once cannot take the same key.
