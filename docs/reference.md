@@ -16,6 +16,7 @@ Rules, configuration, and edge cases for `dev`. See [README.md](../README.md) fo
 - [Tools for agents (`dev mcp`)](#tools-for-agents-dev-mcp)
 - [Closing and switching tmux sessions](#closing-and-switching-tmux-sessions)
 - [Working across repositories and outside one](#working-across-repositories-and-outside-one)
+- [The list of worktrees and agents (`dev -a`)](#the-list-of-worktrees-and-agents-dev--a)
 - [Removing worktrees (`dev rm`)](#removing-worktrees-dev-rm)
 - [Archiving and resuming agent sessions](#archiving-and-resuming-agent-sessions)
 - [The browser page](#the-browser-page)
@@ -337,13 +338,58 @@ dev close my-repo/feat_login
 dev rm my-repo/feat_login
 ```
 
-- `dev -a` picks among the main checkout and the worktrees `dev` made of every named repository (closed sessions included), plus any open sessions of unregistered repositories (`not registered`).
+- `dev -a` opens [the list of worktrees and agents](#the-list-of-worktrees-and-agents-dev--a).
 - `dev ls -a` lists all worktrees of every named repository, current repository first; a named checkout whose folder is gone is skipped with a note.
 - Outside a repository, `dev` picks an open dev session and `dev ls` lists open dev sessions with their starting folders and status.
 - Outside a repository, `dev <repo>` or `dev <repo>/<name>` switches to a matching open session first, and otherwise falls back to named repositories' worktrees to reopen a closed session (`<repo>` is the slugged repository name and `<name>` is the branch as a C identifier).
 - Outside a repository, `dev close <repo>/<name>` (or `dev close <repo>`, or `dev close` with the picker) ends an open session.
 - Outside a repository, `dev rm <repo>/<name>` (or `dev rm` with the picker) removes the worktree of an open session managed by `dev`, running through that worktree's repository with all of `dev rm`'s refusals.
 - Creating a new worktree, `dev name`, `dev share`, and `dev init <ref>` require being inside a repository.
+
+## The list of worktrees and agents (`dev -a`)
+
+`dev -a` lists, on the whole terminal, the main checkout and the worktrees `dev` made of every named repository, and any other open dev session, each with its [agents](#which-agents-there-are). It needs no `fzf` and no mouse.
+
+```text
+> gauge                              1 blocked
+proj
+  feat/gauge
+    claude move-the-gauge-connector    blocked
+  fix/gauge-colour              no session
+    codex pick-a-colour                   idle
+proj, closed
+  docs/gauge
+```
+
+- A repository with a blocked agent comes first, and in it the worktree with that agent; closed worktrees come last, below a heading of their own. `●` marks the worktree whose session you are in.
+- An agent is shown by its kind, its [name without the repository and kind](#agent-names), and its state. The foot has the whole name of the one you chose, for `dev tell`, and its session's title.
+- The list begins at the first blocked agent, else at the worktree you are in. Agents and states are looked at every 2 seconds and worktrees every 10; the choice stays on what you chose, also when it moves in the list or no longer has the words you typed.
+- What you type searches the repository, the worktree's name and branch, the agent's kind, name, title, and state, and `closed`, `no session`, and `no window`. A row has to have every word, in any order.
+
+| Key | What it does |
+| --- | --- |
+| Up, Down, or Shift-Tab, Tab, or Ctrl-P, Ctrl-N | Choose another row |
+| Page Up, Page Down | Choose a row a screen away |
+| Enter | Go to the worktree, or to the agent's window and pane |
+| Ctrl-U, Ctrl-W | Delete what you typed, or its last word |
+| Escape, Ctrl-C | Leave |
+
+- Enter on a closed worktree opens it as `dev <branch>` does.
+- For an agent that is in `no window`, or whose worktree has `no session`, Enter makes a window in its session, which it opens when need be. One whose session and folder are both gone (`no worktree`) is shown in the terminal the list was in. The foot says so, and which `dev close -f` ends the agent.
+- On a terminal at least 100 columns wide, the end of the chosen agent's screen, or of that of the worktree's session, is beside the list; on a narrower one of at least 30 lines it is below.
+- Only what changed is sent to the terminal, so a list that stands still costs a slow link nothing.
+- When `herdr-core` gives no answer, the list says so and shows the agents as last seen.
+
+`dev __blocked` prints how many agents are blocked, such as `2 blocked`, for tmux's status line, and nothing when none is or when `herdr-core` does not run or answer within a second. It starts nothing. In `tmux.conf`, with `prefix S` for the list (the borderless popup needs tmux 3.3):
+
+```tmux
+bind-key S display-popup -EE -B -w 100% -h 100% 'dev -a'
+set -g status-interval 5
+set -g status-right-length 60
+set -g status-right '#[fg=yellow,bold]#(dev __blocked)#[default]#{?#{e|<:#{client_width},80},, "#{=21:pane_title}" %H:%M %d-%b-%y}'
+```
+
+The last line is tmux's own `status-right` after the count; below 80 columns the count stands alone.
 
 ## Removing worktrees (`dev rm`)
 

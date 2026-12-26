@@ -21,10 +21,15 @@
       Record the default base of new branches, git config dev.base: <ref>,
       else origin/HEAD, else the main checkout's branch; with it set and no
       <ref>, print it. Outside a repository, git init one first, on main.
-  dev [-a]
-      Pick one of this repo's worktrees with fzf; -a picks among the
-      worktrees of every repository dev has named. ● marks the session
+  dev
+      Pick one of this repo's worktrees with fzf. ● marks the session
       dev runs in, also named above the list, and ○ the other open ones.
+  dev -a
+      List the worktrees of every repository dev has named, with their agents
+      and what each does, kept up to date: the blocked first, the closed
+      worktrees last. Type to search, choose with the arrows or Tab, and Enter
+      goes to the worktree or to the agent's window; Escape leaves. dev __blocked
+      prints "2 blocked", say, for tmux's status line.
   dev ls [-l] [-a]
       List worktrees: key, branch, age and state, with what runs in a busy
       session; -l also gives each worktree's disk usage and that of its .dev/,
@@ -196,6 +201,9 @@ def main(argv):
     if argv[:1] == ["__agent"] and len(argv) > 1:
         from common.agents import cmd_agent
         return cmd_agent(argv[1], argv[2:])
+    if argv == ["__blocked"]:
+        from common.agents import cmd_blocked
+        return cmd_blocked()
     if argv[:1] == ["__attach"] and len(argv) == 2:
         from common.names import cmd_attach
         return cmd_attach(argv[1])
@@ -288,7 +296,7 @@ def main(argv):
     parser.add_argument("branch", nargs="?")
     parser.add_argument("--from", dest="base", metavar="REF", help="start a new branch from REF")
     parser.add_argument("-a", dest="everything", action="store_true",
-                        help="pick among the worktrees of every repository dev has named")
+                        help="choose among the worktrees and agents of every repository dev has named")
     parser.add_argument("--version", action="store_true", help="print the release's tag")
     args = parser.parse_args(argv)
     if args.version:
@@ -297,8 +305,11 @@ def main(argv):
         parser.error("--from needs a branch")
     if args.everything and args.branch:
         parser.error("-a picks; it takes no branch")
+    if args.everything:
+        from cli.overview import cmd_overview
+        return cmd_overview()
     from cli.worktrees import cmd_open, cmd_pick
-    return cmd_open(args.branch, args.base) if args.branch else cmd_pick(args.everything)
+    return cmd_open(args.branch, args.base) if args.branch else cmd_pick()
 
 
 def start():

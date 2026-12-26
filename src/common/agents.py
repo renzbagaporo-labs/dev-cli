@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -202,6 +203,15 @@ def hc_agents(timeout=5):
         return [t for t in hc_terminals(timeout=timeout) if t.get("state") == "live" and t["labels"].get("dev.session")]
     except HcDown:
         return []
+
+
+def cmd_blocked():
+    """dev __blocked: "2 blocked" when two agents are, for tmux's status line, which runs it again and again: it starts
+    nothing, prints nothing when it cannot tell, and ends in any case."""
+    signal.alarm(3)
+    with contextlib.suppress(Exception):
+        if blocked := sum(agent_word(terminal) == "blocked" for terminal in hc_agents(timeout=1)):
+            print(f"{blocked} blocked", flush=True)
 
 
 def agent_word(terminal):

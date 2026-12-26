@@ -1211,12 +1211,10 @@ class CliTests(DevCase):
         self.assertEqual({"○ proj", "○ proj/feat", "○ proj/other"},
                          {line.split("\t")[0] for line in self.saw.read_text().splitlines()})
         self.assertNotIn("--header", Path(f"{self.saw}.args").read_text())
-        # -a and outside a repository mark the same way.
-        for args, cwd in ((("-a",), self.main), ((), self.root)):
-            with self.subTest(args=args):
-                self.dev(*args, cwd=cwd, env={**picker("proj/other"), **inside}, tty=True)
-                self.assertIn("● proj/feat\t", self.saw.read_text())
-                self.assertIn("--header ● current: proj/feat", Path(f"{self.saw}.args").read_text())
+        # Outside a repository it marks the same way.
+        self.dev(cwd=self.root, env={**picker("proj/other"), **inside}, tty=True)
+        self.assertIn("● proj/feat\t", self.saw.read_text())
+        self.assertIn("--header ● current: proj/feat", Path(f"{self.saw}.args").read_text())
 
     def test_outside_a_repo_dev_works_on_open_sessions_only(self):
         for args in (("name", "x"), ("feat", "--from", "main")):
@@ -1240,7 +1238,7 @@ class CliTests(DevCase):
         self.assertIn(f"'={self.full('proj/feat')}'",
                       self.dev(cwd=self.root, env=self.base_picker()("proj/feat"), tty=True))
 
-    def test_a_lists_and_picks_every_named_repository(self):
+    def test_ls_a_lists_every_named_repository(self):
         self.dev("feat")
         self.dev("main")
         second = self.second_checkout()
@@ -1258,16 +1256,10 @@ class CliTests(DevCase):
                 self.assertEqual(first, next(iter(rows)))
         # Without -a, this repository only.
         self.assertEqual({"proj", "proj/feat"}, set(self.ls()))
-        # -la combines; -a without ls picks among the same.
+        # -la combines.
         self.type_in_new_window("proj", "sleep 300")
         self.assertIn("sleep 300", self.dev("ls", "-la", cwd=self.root))
-        picker = self.base_picker()
-        self.dev("-a", cwd=self.root, env=picker("proj@other/x"), tty=True)
-        self.assertTrue(self.has_session("proj@other/x"))
-        self.assertIn("else/y\tnot registered", self.saw.read_text())
-        self.assertIn("'=d7 else/y'", self.dev("-a", cwd=self.root, env=picker("else/y"), tty=True))
-        self.assertIn("takes no branch", self.sh(sys.executable, str(DEV), "-a", "feat", cwd=self.main,
-                                                  check=False).stderr)
+        self.dev("proj@other/x", cwd=self.root)
         # dev <repo>/<name> outside a repository opens a closed worktree of a named repository.
         self.assertFalse(self.has_session("proj/feat"))
         self.assertIn(f"{self.wt('feat')}: tmux attach", self.dev("proj/feat", cwd=self.root))
@@ -1755,7 +1747,7 @@ class CliTests(DevCase):
         self.dev("feat")
         self.git("worktree", "add", "-q", "-b", "own", str(self.root / "own"))
         picker = self.base_picker()
-        for args in ([], ["-a"], ["rm"]):
+        for args in ([], ["rm"]):
             self.dev(*args, env=picker("no such line"), tty=True)
             self.assertNotIn("own", self.saw.read_text().replace(str(self.root), ""))
             self.assertIn("feat", self.saw.read_text())

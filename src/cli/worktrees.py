@@ -24,25 +24,30 @@ def go(name, path):
     enter(made_session(name, path), path)
 
 
-def enter(full, path):
+def enter(full, path, at="", said=None):
     """Switch the clients of the session dev runs in to the session full, or attach from outside tmux;
-    start the share server first. From a session no client is on, as an agent's, no one's is moved."""
+    start the share server first. From a session no client is on, as an agent's, no one's is moved.
+
+    at is the window and pane to go to, as live_agents has them, and said what to tell there, by default which agents
+    run in the session without a pane."""
     start_server()
-    said = unseen(full[3:])
+    said = unseen(full[3:]) if said is None else said
+    target = f"={full}:{at}" if at and not tmux("display-message", "-p", "-t", f"={full}:{at}", "", check=False).returncode \
+        else f"={full}"
     if os.environ.get("TMUX") and os.environ.get("TMUX_PANE"):
         clients = clients_of(client_session() or "")
         for client in clients:
-            tmux("switch-client", "-c", client, "-t", f"={full}", check=False)
+            tmux("switch-client", "-c", client, "-t", target, check=False)
             if said:
                 command, *rest = message(said)
                 tmux(command, "-c", client, *rest, check=False)
         if clients:
             return
     elif os.environ.get("TMUX"):
-        tmux("switch-client", "-t", f"={full}", *([";", *message(said)] if said else []))
+        tmux("switch-client", "-t", target, *([";", *message(said)] if said else []))
         return
     elif sys.stdin.isatty() and sys.stdout.isatty():
-        os.execvp("tmux", ["tmux", "attach-session", "-t", f"={full}", *([";", *message(said)] if said else [])])
+        os.execvp("tmux", ["tmux", "attach-session", "-t", target, *([";", *message(said)] if said else [])])
     print(f"{path}: tmux attach -t '={full}'" + (f"\n{said}" if said else ""))
 
 
@@ -145,24 +150,8 @@ def switch_to(name):
                "dev <branch> makes one")
 
 
-def cmd_pick(everything=False):
+def cmd_pick():
     main = main_checkout()
-    if everything:
-        lines, covered = [], set()
-        for repo_main, entry in everywhere(main):
-            if os.path.isdir(entry["worktree"]):
-                name = session(repo_main, entry["worktree"])
-                covered.add(name)
-                lines.append(f"{name}\t{label(entry)}\t{entry['worktree']}")
-        # Open sessions of repositories dev has not named, reachable all the same.
-        lines += [f"{name}\tnot registered\t{path}\t{full}" for full, name, path in dev_sessions()
-                  if name not in covered]
-        choice = pick(lines, marked=True)
-        if choice and len(choice) > 3:
-            enter(choice[3], choice[2])
-        elif choice:
-            go(choice[0], Path(choice[2]))
-        return
     if not main:
         choice = pick([f"{name}\t{path}\t{full}" for full, name, path in dev_sessions()], "sessions", marked=True)
         if choice:

@@ -22,7 +22,7 @@ Switch to another worktree in the repository later:
 dev
 ```
 
-Or pick across every repository `dev` has named, including closed sessions:
+Or see the worktrees of every repository `dev` has named, with their agents and what each does, those that wait for you first. Type to search, and Enter goes to the worktree or to the agent's window:
 
 ```bash
 dev -a
@@ -62,7 +62,7 @@ dev rm feat/login
 
 ## Requirements and install
 
-`dev` runs on Linux and macOS. It requires `git`, `tmux`, and Python 3.9 or later (standard library only), plus `fzf` for interactive pickers (`dev`, `dev -a`, base selection, and `dev rm` without a branch name). Shell integration and tab completion are for `bash`.
+`dev` runs on Linux and macOS. It requires `git`, `tmux`, and Python 3.9 or later (standard library only), plus `fzf` for interactive pickers (`dev`, base selection, and `dev rm` without a branch name). Shell integration and tab completion are for `bash`.
 
 Install for the current user from GitHub Releases:
 
@@ -96,7 +96,8 @@ dev update
 | Command | Purpose |
 | --- | --- |
 | `dev <branch> [--from <ref>]` | Open or create a branch's worktree and switch to its tmux session |
-| `dev [-a]` | Pick a worktree with `fzf` (`-a` includes all named repositories) |
+| `dev` | Pick one of the repository's worktrees with `fzf` |
+| `dev -a` | List every named repository's worktrees and agents, kept up to date, and go to one |
 | `dev ls [-l] [-a]` | Show worktrees, status, and busy sessions (`-l` adds disk usage, links, and commands) |
 | `dev close [<branch>] [-f]` | End the tmux session and keep the worktree (`-f` ends busy sessions) |
 | `dev rm [<branch>] [-D] [--keep-tmp]` | Archive `.dev/` and agent sessions, remove worktree, session, and merged branch |
@@ -164,7 +165,7 @@ Then it copies the Claude Code, Codex, Grok, Antigravity and OpenCode sessions r
 `src/` matches the layout of an installed release, so `src/dev` runs directly from a checkout:
 
 - `src/dev`: entry point
-- `src/cli/`: command implementations (`main.py`, `worktrees.py`, `branches.py`, `ls.py`, `remove.py`, `share.py`, `tell.py`, `mcp.py`, `archive.py`)
+- `src/cli/`: command implementations (`main.py`, `worktrees.py`, `overview.py`, `branches.py`, `ls.py`, `remove.py`, `share.py`, `tell.py`, `mcp.py`, `archive.py`)
 - `src/common/`: shared code (`runtime.py`, `repositories.py`, `sessions.py`, `agents.py`, `names.py`, `caller.py`, `sharing.py`, `tree.py`, `units.py`); `cli/` and `web/` import from `common/` and not from each other
 - `src/web/`: HTTP and WebSocket server (`server.py`, `terminal.py`) and frontend (`index.html`, `style.css`, `app.js`)
 - `src/dev-install`: the installer, a file that needs none of the others, and `src/install/`, what it copies out of a release
