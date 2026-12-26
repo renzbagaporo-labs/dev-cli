@@ -8,12 +8,13 @@ import textwrap
 import threading
 import time
 import unicodedata
+from pathlib import Path
 
 from cli.worktrees import enter, exclude_dev, open_worktree
 from common.agents import HcDown, hc_call
 from common.names import cmd_attach
 from common.repositories import configured_name, find, main_checkout, owner, repo, worktree_lock, worktrees
-from common.runtime import ENTRY, Fail, ident, slug, tmux
+from common.runtime import ENTRY, Fail, slug, tmux
 from common.sessions import client_session, is_dev_session, keyed, made_session
 from common.tree import Tree
 
@@ -389,7 +390,7 @@ def opened(one):
     main, folder = owner(one["repo"]), one["folder"]
     if main and one["listed"] and not one["main"] and not one["label"].startswith("detached "):
         exclude_dev(main)
-        with worktree_lock(main, ident(one["label"])):
+        with worktree_lock(main, Path(folder).name):
             if find(worktrees(main), folder) and os.path.isdir(folder):  # Else it would be made again.
                 return made_session(one["name"], open_worktree(main, one["label"], None))
     elif os.path.isdir(folder):
