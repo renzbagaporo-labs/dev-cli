@@ -326,6 +326,17 @@ class Overview(DevCase):
             self.assertIn("proj/feat is there no more", opened(**other).stderr)
         self.assertFalse(self.wt("feat").exists() or self.has_session("proj/feat"))
 
+    def test_looking_repairs_no_worktree(self):
+        self.dev("feat")
+        moved = self.root / "moved"
+        self.main.rename(moved)
+        link = (self.wt("feat") / ".git").read_text()
+        self.start(cwd=moved)
+        self.see(">", "proj")
+        self.press("Escape")
+        self.see("ended 0")
+        self.assertEqual(link, (self.wt("feat") / ".git").read_text())
+
     def test_it_opens_anywhere_and_names_no_repository(self):
         self.dev("feat")
         self.sh("git", "clone", "-q", "origin.git", "fresh")

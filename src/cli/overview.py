@@ -400,7 +400,7 @@ def opened(one):
 def cmd_overview():
     ours = ""
     with contextlib.suppress(Fail, OSError):  # The list opens anywhere, also where dev <branch> would refuse.
-        if (main := main_checkout()) and configured_name(main):  # Looking gives a repository no name.
+        if (main := main_checkout(repair=False)) and configured_name(main):  # Looking names and repairs nothing.
             ours = repo(main)
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise Fail("dev -a needs a terminal; dev ls -a lists the same, and dev <repo>/<name> outside a repository opens one")
