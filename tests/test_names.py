@@ -347,6 +347,8 @@ class NameTests(DevCase):
             self.assertIn("proj-claude-one-1  idle", self.dev(command, "one", ok=False))
         self.dev("close", "-f", "two")
         self.assertEqual([agent], [t["name"] for t in self.hc_live()])
+        log = self.home / ".local/share/dev-cli/agents.jsonl"
+        self.assertEqual({"proj/one"}, {json.loads(line)["worktree"] for line in log.read_text().splitlines()})
         # What it shares is on its own page, wherever it runs dev.
         self.say(agent, f"run {sys.executable} {DEV} share .dev/agent_env.txt")
         self.wait_for((self.wt("one") / ".dev/ran_0.txt").exists, "dev share")
