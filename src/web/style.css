@@ -84,8 +84,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #back { margin-left: -8px; }
 body.alone #side { display: none; }
 body.alone #show-side { display: inline-flex; }
-/* Three or four agents are cut short to stay on two lines; of more the logos stand alone, named on hover and in the sidebar. */
-#about.many .who { max-width: 200px; } #about.lots .who { min-width: 0; } #about.lots .is :is(.cut, .word) { display: none; } #about.lots .num { margin: 0; } #about.lots .num::before { content: none; }
+/* Three or four agents share the rows, each cut short only where its row is full; of more the logos stand alone, named on hover and in the sidebar. */
+#about.many .who { flex: 1 1 200px; max-width: max-content; } #about.lots .who { flex: 0 1 auto; min-width: 0; } #about.lots .is :is(.cut, .word) { display: none; } #about.lots .num { margin: 0; } #about.lots .num::before { content: none; }
 body.at-tree #hide-side, body.at-tree #head { display: none; }
 body.at-tree .void { height: 100%; display: grid; place-content: center; }
 body.at-tree .void h2 { color: inherit; font-weight: 500; }
@@ -209,7 +209,7 @@ body.drag #drop { display: grid; }
   #hide-side, body.alone #show-side { display: none; }
   .tools strong { flex-basis: auto; max-width: calc(100% - 52px); }  /* A long name keeps the first row, beside the close button. */
   .tools .btn { padding: 0 9px; }
-  #about.many .who { min-width: 0; } #about.many .word { display: none; } #about.many .is .cut { display: none; } #about.many .num { margin: 0; } #about.many .num::before { content: none; }
+  #about.many .who { flex: 0 1 auto; min-width: 0; } #about.many .word { display: none; } #about.many .is .cut { display: none; } #about.many .num { margin: 0; } #about.many .num::before { content: none; }
   #about .who { gap: 1px; } #about .copy-name { width: 32px; height: 32px; margin: -5px 0; }
   #about.many { gap: 0 6px; } #about.many .is { gap: 2px; }
 }

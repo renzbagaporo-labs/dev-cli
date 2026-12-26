@@ -1081,6 +1081,16 @@ x = 1
         self.dev("feat")
         for n, name in enumerate(("codex", "codex-b", "cursor-agent", "agy", "opencode", "grok", "codex-c")):
             self.fake_program(name, "proj/feat", f"A task with a rather long name, number {n}")
+            if n < 4:  # A name is cut only where its row has no room left.
+                for width in (1000, 1280, 1920):
+                    window = self.window("proj/feat/", width=width)
+                    window.click("#show-side")
+                    window.until(f"document.querySelectorAll('.who').length === {n + 1}")
+                    self.assertEqual([], window.js("""(() => { const all = [...document.querySelectorAll('#about .who')], end = $('about').getBoundingClientRect().right;
+                        return all.filter(e => { const cut = e.querySelector('.cut'), row = all.filter(o => o.offsetTop === e.offsetTop);
+                          return cut.scrollWidth > cut.clientWidth && end - Math.max(...row.map(o => o.getBoundingClientRect().right)) > 2; }).map(e => e.innerText); })()"""), (n, width))
+                    self.assertLessEqual(window.js("$('about').getBoundingClientRect().height"), 45, (n, width))
+                    window.shot(f"room_{n + 1}_agents_{width}")
             if n in (3, 6):
                 for width in (390, 900, 1280):
                     window = self.window("proj/feat/", width=width)
