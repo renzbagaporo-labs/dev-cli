@@ -162,6 +162,7 @@ class List:
         import curses
         self.curses, self.window, self.feed, self.here, self.ours = curses, window, feed, here, ours
         self.typed, self.chosen, self.at, self.top, self.rows = "", None, 0, 0, []
+        self.drawn = None  # The choice shown, as [key], once there is a list.
         self.styles = {"": 0, "bold": curses.A_BOLD, "dim": curses.A_DIM, "chosen": curses.A_REVERSE}
         colours = {"yellow": curses.COLOR_YELLOW, "cyan": curses.COLOR_CYAN, "red": curses.COLOR_RED}
         coloured = curses.has_colors() and not os.environ.get("NO_COLOR")
@@ -193,9 +194,11 @@ class List:
             if not fresh and not waiting or self.feed.worktrees is None:
                 continue
             self.arrange()
+            # Its row went, and another has been chosen that nobody has seen chosen: Enter was not meant for that.
+            moved = self.drawn and self.drawn != [self.chosen]
             for key in waiting:
                 if key in ("\r", "\n", self.curses.KEY_ENTER):
-                    if self.rows and self.rows[self.at]["key"]:
+                    if not moved and self.rows and self.rows[self.at]["key"]:
                         return self.rows[self.at]["worktree"], self.rows[self.at]["agent"]
                 else:
                     self.press(key)
@@ -283,6 +286,7 @@ class List:
         lines, columns = self.window.getmaxyx()
         self.window.erase()
         worktrees = self.feed.worktrees
+        self.drawn = None if worktrees is None else [self.chosen]
         for line, row in enumerate(self.rows[self.top:self.top + height], 1):
             self.draw_row(line, width, row, line - 1 + self.top == self.at)
         if not self.rows:

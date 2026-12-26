@@ -4,10 +4,66 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
+import types
 import unittest
+from unittest import mock
 
 from support import DEV, DevCase
+
+sys.path.insert(0, str(DEV.parent))
+from cli import overview  # noqa: E402
+
+
+class Choice(unittest.TestCase):
+    """The list without a terminal, where what is there changes at a known moment."""
+
+    def setUp(self):
+        curses = mock.MagicMock(error=type("error", (Exception,), {}), KEY_ENTER=343, KEY_UP=259, KEY_DOWN=258)
+        patched = mock.patch.dict(sys.modules, curses=curses)
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.window = mock.MagicMock()
+        self.window.getmaxyx.return_value = 40, 120
+        self.feed = types.SimpleNamespace(worktrees=None, unsure="", screen=(None, []), fresh=threading.Event(), show=lambda wanted: None,
+                                          tree=types.SimpleNamespace(failed={}))
+        self.list = overview.List(self.window, self.feed, "", "")
+
+    def there(self, *names, agents=()):
+        """Have the feed bring open worktrees with these names, each with agents."""
+        self.feed.worktrees = [{"repo": "proj", "name": f"proj/{name}", "label": name, "main": False, "folder": "/", "listed": True,
+                                "failed": False, "open": True, "gone": False, "rank": 1, "agents": [
+                                    {"ref": ref, "at": "", "pane": "", "kind": "claude", "name": ref, "short": ref, "title": "", "state": "idle"}
+                                    for ref in agents]} for name in names]
+        self.feed.fresh.set()
+
+    def choose(self, *steps):
+        """The label chosen, None for none, with each step (what happens until, the next key or None)."""
+        left = iter(steps)
+
+        def key():
+            happens, pressed = next(left, (None, "\x1b"))
+            if happens:
+                happens()
+            if pressed is None:
+                raise self.list.curses.error
+            return pressed
+
+        self.window.get_wch.side_effect = key
+        self.feed.worktrees = None
+        chosen = overview.List(self.window, self.feed, "", "").choose()
+        return chosen and chosen[0]["label"]
+
+    def test_enter_as_the_choice_goes_takes_nothing_that_was_not_shown_chosen(self):
+        three, two = lambda: self.there("one", "two", "three"), lambda: self.there("two", "three")
+        self.assertEqual("one", self.choose((three, None), (None, "\r")))
+        self.assertIsNone(self.choose((three, None), (two, "\r")))
+        self.assertEqual("two", self.choose((three, None), (two, "\r"), (None, "\r")))
+        self.assertEqual("three", self.choose((three, None), (two, None), (None, 258), (None, "\r")))
+        self.assertIsNone(self.choose((lambda: self.there("one"), "n"), (None, "x"), (lambda: self.there("one", "nx"), "\r")))
+        # What was typed before there was a list counts once it is there.
+        self.assertEqual("three", self.choose((None, "h"), (None, "\r"), (three, None)))
 
 
 class Overview(DevCase):
