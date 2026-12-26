@@ -177,16 +177,13 @@ def cmd_name(name):
 def rename(main, name):
     # Not repo(main), which refuses a clashing or invalid name: this is how it is fixed.
     current = configured_name(main)
-    if name == current:
-        if [old for old in names_of(main) if old != name]:
-            hc_agents()
-            move_names(main, name)
+    if name == current and not [old for old in names_of(main) if old != name]:
         return
     valid_name(name, "the name given is")
     if holder := claimed(main, name, unless_gone=True):
         raise Fail(f"{name} is the name of another checkout, {holder}, or gives its sessions the same names")
     # Not those another repository owns, the original's in a copy of its main checkout.
-    made = [e["worktree"] for e in dev_worktrees(main)[1:]]
+    made = [e["worktree"] for e in dev_worktrees(main)[1:]] if name != current else []
     refuse("\n".join(made), "this checkout has worktrees dev made, whose folders and sessions carry the "
            "current name; dev rm each first:")
     hc_agents()  # Fails before anything is changed when herdr-core, which has the agents' session, gives no answer.
@@ -196,8 +193,8 @@ def rename(main, name):
         # A copy of a main checkout carries the original's name: the original keeps its archive and hook.
         if holder is None or not os.path.isdir(holder):
             record(main, current)  # It stays recorded until all is moved from it.
+    record(main, name)  # First, as nothing would tell that it is missing.
     git(main, "config", "--local", "dev.name", name)
-    record(main, name)
     repo.cache_clear()
     move_names(main, name)
 
@@ -220,10 +217,13 @@ def move_name(main, old, name):
     if before != after:
         renamed = lambda own: own == before or own.startswith(f"{before}/")
         other = claimed(main, old, unless_gone=True)  # Whose sessions have the same names, as those of my.app and my-app.
+        inside = lambda folder: Path(os.path.realpath(folder)).is_relative_to(os.path.realpath(main))
         ours, stay = [], []
         with held("agents", "another agent to start"):  # Which would start under the old name.
             for full, own, at in dev_sessions():
-                if renamed(own) and not foreign(main, at):
+                if renamed(own) and other and not os.path.isdir(at) and not inside(at):
+                    left.append(f"tmux session {full} may be of {other}, which gives its sessions the same names, as its folder is gone")
+                elif renamed(own) and not foreign(main, at):
                     if tmux("rename-session", "-t", f"={full}", f"{full[:3]}{after}{own[len(before):]}", check=False).returncode \
                             and keyed(own, main):
                         left.append(f"tmux session {full} could not be renamed")
@@ -231,11 +231,14 @@ def move_name(main, old, name):
                         ours.append(own)
 
             def new_session(terminal):
-                own, folder = terminal["labels"]["dev.session"], Path(os.path.realpath(terminal.get("cwd") or "/"))
+                own, folder = terminal["labels"]["dev.session"], terminal.get("cwd") or "/"
                 if not renamed(own):
                     return None
-                if other and own not in ours and not folder.is_relative_to(os.path.realpath(main)):
-                    stay.append(terminal["name"])
+                if other and own not in ours and not inside(folder):
+                    if os.path.isdir(folder):
+                        stay.append(terminal["name"])
+                    else:
+                        left.append(f"the agent {terminal['name']} may be of {other}, as its folder is gone")
                     return None
                 return after + own[len(before):]
 

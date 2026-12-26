@@ -411,6 +411,48 @@ class NameTests(DevCase):
         self.assertEqual("", self.dev("name", "other"))
         self.assertIn("is now proj", self.dev("name", "proj", cwd=self.root / "second/proj"))
 
+    def test_a_session_that_may_be_of_another_checkout_with_the_same_names_is_left(self):
+        self.git("config", "dev.name", "my-app")
+        self.dev("main")
+        self.dev("feat")
+        folder = self.home / ".local/share/dev-cli/worktrees/my-app/feat"
+        agent = self.start_agent(self.pane_of("my-app/feat"))
+        self.git("worktree", "remove", "-f", "-f", str(folder))
+        second = self.root / "second"
+        self.sh("git", "clone", "-q", "origin.git", "second")
+        self.git("config", "dev.name", "my.app", where=second)  # By hand, as dev gives no two such names.
+        (self.home / ".local/share/dev-cli/names/my.app").write_text(f"{second}\n")
+        for _ in range(2):
+            said = self.dev("name", "third", cwd=second, ok=False)
+            self.assertIn(f"{self.full('my-app/feat')} may be of {self.main}", said)
+            self.assertIn(f"the agent {agent} may be of {self.main}", said)
+            self.assertEqual("my-app/feat", self.hc_live()[0]["labels"]["dev.session"])
+            self.assertTrue((self.home / ".local/share/dev-cli/names/my.app").exists())
+        self.dev("close", "-f", "feat")
+        self.assertIn("is now third", self.dev("name", "third", cwd=second))
+        self.assertFalse((self.home / ".local/share/dev-cli/names/my.app").exists())
+
+    def test_a_name_that_could_not_be_recorded_is_the_next_time(self):
+        self.dev("main")
+        names = self.home / ".local/share/dev-cli/names"
+        code = """if True:
+            import sys
+            from cli import main, worktrees
+            real = worktrees.record
+            def record(checkout, name):
+                if name == "other":
+                    raise OSError(28, "No space left on device")
+                real(checkout, name)
+            worktrees.record = record
+            sys.argv = ["dev", "name", "other"]
+            main.start()
+            """
+        failed = self.sh(sys.executable, "-c", code, cwd=self.main, env={"PYTHONPATH": str(DEV.parent)}, check=False)
+        self.assertIn("No space left", failed.stderr)
+        self.assertIn("is now other", self.dev("name", "other"))
+        self.assertEqual(["other"], [file.name for file in names.iterdir()])
+        self.assertEqual("other\n", self.dev("name"))
+
     def test_the_last_title_of_an_agent_is_kept_but_not_each_of_many(self):
         self.start("one")
         log = self.home / ".local/share/dev-cli/agents.jsonl"
