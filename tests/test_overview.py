@@ -314,6 +314,18 @@ class Overview(DevCase):
                          {one["repo"]: (one["open"], len(one["agents"])) for one in overview.worktrees_of(tree)})
         self.assertEqual(["my-app"], [row["worktree"]["repo"] for row in rows() if row["agent"]])
 
+    def test_a_worktree_removed_meanwhile_is_not_made_again(self):
+        self.dev("feat")
+        self.dev("close", "feat")
+        one = {"repo": "proj", "name": "proj/feat", "label": "feat", "main": False, "folder": str(self.wt("feat")), "listed": True}
+        opened = lambda **other: self.sh(sys.executable, "-c", f"from cli.overview import opened; print(opened({({**one, **other})!r}))",
+                                         env={"PYTHONPATH": str(DEV.parent)}, check=False)
+        self.assertIn("proj/feat", opened().stdout)
+        self.dev("rm", "feat")
+        for other in ({}, {"label": "detached 1234"}):
+            self.assertIn("proj/feat is there no more", opened(**other).stderr)
+        self.assertFalse(self.wt("feat").exists() or self.has_session("proj/feat"))
+
     def test_it_opens_anywhere_and_names_no_repository(self):
         self.dev("feat")
         self.sh("git", "clone", "-q", "origin.git", "fresh")
