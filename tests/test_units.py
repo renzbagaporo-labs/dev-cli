@@ -81,11 +81,17 @@ class UnitTests(unittest.TestCase):
         _, _, asked = self.ran(first=1, memory=1 << 30)
         self.assertEqual([True, False], ["OOMPolicy" in line for line in asked])
         self.assertTrue(all("MemoryMax" in line for line in asked), asked)
-        for given, said in (({"first": 1, "second": 1}, "no such thing\nno such thing\n"), ({"moved": False}, "\n")):
+        for given, said in (({"first": 1, "second": 1, "moved": False}, "no such thing\nno such thing\n"), ({"moved": False}, "\n")):
             moved = given.pop("moved", True)
             process, printed = self.run_words(self.words(memory=1 << 30, **given), moved)
             self.assertEqual((1, "", said), (process.returncode, printed, (self.folder / "refused").read_text()))
             (self.folder / "refused").unlink()
+        # The scope is made without OOMPolicy but not joined: what the first call said is not why.
+        process, _ = self.run_words(self.words(first=1, memory=1 << 30), moved=False)
+        self.assertEqual((1, "\n"), (process.returncode, (self.folder / "refused").read_text()))
+        (self.folder / "refused").unlink()
+        # A call can have made the scope although it failed, as when the answer took too long: then there is one already.
+        self.ran(first=1, second=1, memory=1 << 30)
         # Without a manager there is no limit, and that is no reason not to run.
         self.assertEqual([], self.ran(lasts=False, memory=1 << 30)[2])
 
@@ -119,7 +125,7 @@ class LimitTests(DevCase):
         pane = self.pane_of("proj/feat")
         self.sh("tmux", "send-keys", "-t", pane, f"PATH={self.root / 'bin'}:$PATH {sys.executable} {DEV} __agent claude; echo ended $?", "Enter")
         shown = lambda: " ".join(self.sh("tmux", "capture-pane", "-p", "-J", "-t", pane).stdout.split())
-        self.wait_for(lambda: "ended 1" in shown() or self.hc_live(), "the refusal")
+        self.wait_for(lambda: "ended 1" in shown(), "the refusal")
         self.assertIn("claude was not started, as systemd did not put it under the limit that git config dev.agentMemory sets: "
                       "no such thing ended 1", shown())
         self.assertEqual([], self.hc_live())

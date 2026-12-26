@@ -29,11 +29,14 @@ def in_unit(name, command, memory=0, refused=None):
 
     # A systemd before 253 has no OOMPolicy for a scope, and ends none for memory. The process is moved after the answer.
     within = f"grep -qF {unit} /proc/$$/cgroup"
-    joined = (f"({{ {scope('OOMPolicy', 's', 'continue')} || {scope()}; }} && n=0 && until {within} || "
-              f"[ $((n += 1)) -gt 50 ]; do sleep 0.02; done && {within}) </dev/null")
-    script = f'{joined} >/dev/null 2>&1; exec "$@"'
+    moved = f"n=0; until {within} || [ $((n += 1)) -gt 50 ]; do sleep 0.02; done; {within}"
+    first, second = scope("OOMPolicy", "s", "continue"), scope()
+    script = f'({{ {first} || {second}; }} && {{ {moved}; }}) </dev/null >/dev/null 2>&1; exec "$@"'
     if memory:
-        script = f'dev_cli_said=$( {joined} 2>&1 >/dev/null) && exec "$@"; echo "$dev_cli_said" > {shlex.quote(str(refused))}; exit 1'
+        # Whatever the calls said, where the process is counts: one can make the scope and fail for want of an answer in time.
+        # The words are those of the calls when both failed.
+        script = (f"dev_cli_said=$( {{ a=$({first} 2>&1 >/dev/null) || b=$({second} 2>&1 >/dev/null) || printf '%s\\n' \"$a\" \"$b\"; "
+                  f'{moved}; }} </dev/null ) && exec "$@"; echo "$dev_cli_said" > {shlex.quote(str(refused))}; exit 1')
     return ["/bin/sh", "-c", script, "dev", *command]
 
 
