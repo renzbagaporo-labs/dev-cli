@@ -10,6 +10,7 @@ Rules, configuration, and edge cases for `dev`. See [README.md](../README.md) fo
 - [Repository names, moves, and copies](#repository-names-moves-and-copies)
 - [Listing worktrees and sessions (`dev ls`)](#listing-worktrees-and-sessions-dev-ls)
 - [Which agents there are](#which-agents-there-are)
+- [Memory](#memory)
 - [Agent names](#agent-names)
 - [Messages to agents (`dev tell`)](#messages-to-agents-dev-tell)
 - [Tools for agents (`dev mcp`)](#tools-for-agents-dev-mcp)
@@ -185,6 +186,25 @@ dev ls -la
 - `claude`, `codex`, and `agy` typed in a dev session run in `herdr-core` by the same rule: with a screen they do, without one they run as they are.
 - While `herdr-core` runs and gives no answer, nobody knows which agents there are: `dev ls` prints its rows and a line that says so, `dev close`, `dev rm`, and `dev tell` refuse, and the page keeps the agents it saw last and says so.
 - An agent belongs to the session it was started in, also while another session's pane shows it with `dev __attach`.
+
+## Memory
+
+Where your systemd user manager answers, one program that runs out of memory ends alone: not its agent, unless the kernel picks that itself, and no other agent.
+
+- Each agent runs with all it starts in a scope of its own, `dev-cli-agent-<id>.scope`. `herdr-core` and the page's server have theirs too, `dev-cli-core-…` and `dev-cli-page-…`, so they do not end with the tmux pane they were started from. `systemctl --user status 'dev-cli-*'` shows them.
+- A scope ends with the last process in it. What an agent leaves running in the background keeps the agent's scope until it ends, as `dev close` does not end it.
+- `dev.agentMemory` limits the memory of each agent together with all it starts. There is no limit unless you set one, for all repositories or, without `--global`, for one:
+
+  ```sh
+  git config --global dev.agentMemory 8g
+  ```
+
+  - What goes past it is ended, the largest process first, and does not go to swap instead. It counts for agents started from then on. With a value that is no amount, or under 64 MB, no agent starts, and `dev` says why.
+- Without a user manager, as on macOS and in most containers, all runs as part of what started it, and no limit holds. The same goes for a `dev` outside the user manager, as in a tmux without systemd support, unless you let the manager run on after you log out: it would else take the agents with it.
+
+  ```sh
+  loginctl enable-linger
+  ```
 
 ## Agent names
 
@@ -646,12 +666,13 @@ scripts/build_release.py v1.0.0 /tmp/dev-release
 
 ### Git config keys
 
-All keys are stored in the repository's local git config (`--local`), which worktrees share.
+`dev` stores its keys in the repository's local git config (`--local`), which worktrees share.
 
 | Key | Set by | Meaning |
 | --- | --- | --- |
 | `dev.name` | First `dev` run or `dev name <name>` | Repository name `<repo>` used for worktree, archive, and hook folders and session names |
 | `dev.base` | `dev init [<ref>]` | Default base ref for new branches |
+| `dev.agentMemory` | you, also with `--global` | [Memory limit](#memory) of each agent, such as `8g`; none when unset |
 | `branch.<branch>.devBase` | `dev <branch>` (when creating a new branch) | Full ref or commit ID the branch started from; used by `dev ls` and `dev rm` |
 | `branch.<branch>.pushRemote` | `dev <branch>` (remote branch only on non-`origin` remote) | Set to `origin` when checking out a branch from another remote such as `upstream` |
 

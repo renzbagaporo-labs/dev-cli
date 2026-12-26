@@ -14,8 +14,9 @@ import sys
 import time
 from pathlib import Path
 
-from common.runtime import DATA, HERE, Fail, held, read_lines, run, unmarked
+from common.runtime import DATA, HERE, Fail, git, held, read_lines, run, unmarked
 from common.sessions import client_session, is_dev_session
+from common.units import in_unit
 
 AGENTS = r"(claude|codex|agy|cursor|opencode|grok)"
 LASTING = rf"dev-{AGENTS}-([0-9]{{1,9}})"  # An agent's name in herdr-core.
@@ -165,15 +166,15 @@ def hc_running():
 
 
 def hc_start():
-    """Start dev's hc server unless it runs, from a clean environment."""
+    """Start dev's hc server unless it runs, from a clean environment, in a unit of its own."""
     if hc_running():
         return
     run_dir = HC_HOME / "run"
     run_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(run_dir, 0o700)
     clean = hc_env({k: os.environ[k] for k in HC_KEEP if k in os.environ})
-    result = subprocess.run([hc_binary(), "server", "start"], env=clean, cwd="/", stdin=subprocess.DEVNULL,
-                            capture_output=True, text=True)
+    result = subprocess.run(in_unit(f"core-{secrets.token_hex(4)}", [hc_binary(), "server", "start"]), env=clean, cwd="/",
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
     deadline = time.monotonic() + 15
     while not hc_running():
         if time.monotonic() > deadline:
@@ -279,6 +280,15 @@ def own_process(real, args):
     return ["--no-daemon"] if "--no-daemon" in run(real, "--help", check=False).stdout else []
 
 
+def memory_limit():
+    """The most memory an agent may have with all it starts, in bytes: git config dev.agentMemory, 8g say; 0 for no limit."""
+    said = git(os.getcwd(), "config", "--type=int", "--get", "dev.agentMemory", check=False)
+    limit = int(said.stdout) if said.returncode == 0 else 0
+    if said.returncode > 1 or limit < 0 or 0 < limit < 1 << 26:
+        raise Fail(f"git config dev.agentMemory is no amount of memory, such as 8g: {said.stderr.strip() or f'{limit} bytes'}")
+    return limit
+
+
 def cmd_agent(kind, args):
     """dev __agent <kind> [args]: the agent in an hc terminal, this pane on it; as it is outside a dev
     session, off a terminal, for a headless run, or without herdr-core."""
@@ -290,6 +300,7 @@ def cmd_agent(kind, args):
             and not headless(kind, args))
     if not wrap:
         os.execv(real, [kind, *args])
+    memory = memory_limit()
     hc_start()
     if kind == "codex":
         args = [*own_process(real, args), *args]
@@ -300,7 +311,7 @@ def cmd_agent(kind, args):
         name, first = names_for(kind, full[3:], hc_terminals())
         # The id tells it from any other for good, also should NAMED get lost and its number be given again.
         own = secrets.token_hex(8)
-        start = lambda name: hc_call("terminal.run", argv=[real, *args], cwd=os.getcwd(), name=name, env=env, no_parent=True,
+        start = lambda name: hc_call("terminal.run", argv=in_unit(f"agent-{own}", [real, *args], memory), cwd=os.getcwd(), name=name, env=env, no_parent=True,
                                      no_notify=True, rm=True, labels={
                                          "dev.session": full[3:], "dev.kind": kind, "dev.pane": os.environ.get("TMUX_PANE", ""),
                                          "dev.id": own, "dev.first": first})

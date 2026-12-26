@@ -9,6 +9,7 @@ import itertools
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import stat
@@ -20,6 +21,7 @@ from urllib.parse import urlsplit
 
 from common.runtime import CONFIG, ENTRY, SHARE, Fail, objects_in, tmux, unmarked
 from common.sessions import pane_session
+from common.units import in_unit
 
 def terminal_on():
     """Whether the page has a terminal: unless "terminal" is false in share.json."""
@@ -274,10 +276,10 @@ def server_running():
 
 def start_server():
     """Start the share server unless one runs: detached, in a session of its own outside tmux, so no pane
-    counts it as busy. One that cannot start is reported, and the session opens all the same."""
+    counts it as busy, and in a unit of its own. One that cannot start is reported, and the session opens all the same."""
     if server_running():
         return
-    result = subprocess.run([sys.executable, str(ENTRY), "__serve"], cwd="/", text=True, env=unmarked(),
+    result = subprocess.run(in_unit(f"page-{secrets.token_hex(4)}", [sys.executable, str(ENTRY), "__serve"]), cwd="/", text=True, env=unmarked(),
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                             start_new_session=True)
     if result.returncode and not server_running():

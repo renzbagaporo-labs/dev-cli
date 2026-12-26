@@ -164,7 +164,7 @@ Then it copies the Claude Code, Codex, Grok, Antigravity and OpenCode sessions r
 
 - `src/dev`: entry point
 - `src/cli/`: command implementations (`main.py`, `worktrees.py`, `branches.py`, `ls.py`, `remove.py`, `share.py`, `tell.py`, `mcp.py`, `archive.py`)
-- `src/common/`: shared code (`runtime.py`, `repositories.py`, `sessions.py`, `agents.py`, `names.py`, `caller.py`, `sharing.py`); `cli/` and `web/` import from `common/` and not from each other
+- `src/common/`: shared code (`runtime.py`, `repositories.py`, `sessions.py`, `agents.py`, `names.py`, `caller.py`, `sharing.py`, `units.py`); `cli/` and `web/` import from `common/` and not from each other
 - `src/web/`: HTTP and WebSocket server (`server.py`, `tree.py`, `terminal.py`) and frontend (`index.html`, `style.css`, `app.js`)
 - `src/dev-install`: the installer, a file that needs none of the others, and `src/install/`, what it copies out of a release
 
