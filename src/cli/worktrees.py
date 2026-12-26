@@ -14,7 +14,7 @@ from common.repositories import (
     claimed, configured_name, dev_worktrees, everywhere, foreign, label, main_checkout, named, names_of, owner, record, repo, repo_lock,
     require_repo, valid_name, worktree_lock, worktrees,
 )
-from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, held, ident, refuse, run, slug, tmux
+from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, held, ident, refuse, run, same, slug, tmux
 from common.sessions import (
     client_session, clients_of, dev_sessions, keyed, kill_session, made_session, message, one_name, pick, session,
     session_for,
@@ -217,12 +217,11 @@ def move_name(main, old, name):
     if before != after:
         renamed = lambda own: own == before or own.startswith(f"{before}/")
         other = claimed(main, old)  # Whose sessions have the same names, as those of my.app and my-app.
-        inside = lambda folder: Path(os.path.realpath(folder)).is_relative_to(os.path.realpath(main))
         ours, stay = [], []
         with held("agents", "another agent to start"):  # Which would start under the old name.
             for full, own, at in dev_sessions():
                 if renamed(own) and not foreign(main, at):
-                    if other and not inside(at):  # Its folder is gone, or no longer finds its repository.
+                    if other and not same(at, main):  # Its folder is gone, or no longer finds its repository.
                         left.append(f"tmux session {full} may be of {other}, which gives its sessions the same names")
                     elif tmux("rename-session", "-t", f"={full}", f"{full[:3]}{after}{own[len(before):]}", check=False).returncode \
                             and keyed(own, main):
@@ -234,11 +233,12 @@ def move_name(main, old, name):
                 own, folder = terminal["labels"]["dev.session"], terminal.get("cwd") or "/"
                 if not renamed(own):
                     return None
-                if other and own not in ours and not inside(folder):
-                    if os.path.isdir(folder):
+                if other and own not in ours and not same(folder, main):
+                    inside = Path(os.path.realpath(folder)).is_relative_to(os.path.realpath(main))
+                    if os.path.isdir(folder) and (not inside or foreign(main, folder)):
                         stay.append(terminal["name"])
                     else:
-                        left.append(f"the agent {terminal['name']} may be of {other}, as its folder is gone")
+                        left.append(f"the agent {terminal['name']} may be of {other}, which gives its sessions the same names")
                     return None
                 return after + own[len(before):]
 

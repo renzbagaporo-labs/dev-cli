@@ -447,6 +447,18 @@ class NameTests(DevCase):
         self.assertTrue(self.has_session("my-app") and self.has_session("my-app/feat"))
         self.assertEqual("my-app/feat", self.hc_live()[0]["labels"]["dev.session"])
 
+    def test_a_session_of_a_checkout_that_was_inside_this_one_is_left(self):
+        self.sh("git", "clone", "-q", str(self.root / "origin.git"), str(self.main / "my-app"))
+        (self.main / "my-app/.dev").mkdir()
+        self.dev("main", cwd=self.main / "my-app")
+        self.start_agent(self.pane_of("my-app"))
+        (self.main / "my-app").rename(self.root / "moved")
+        self.git("config", "dev.name", "my.app")
+        (self.home / ".local/share/dev-cli/names/my.app").write_text(f"{self.main}\n")
+        self.assertIn(f"{self.full('my-app')} may be of {self.main / 'my-app'}", self.dev("name", "third", ok=False))
+        self.assertTrue(self.has_session("my-app"))
+        self.assertEqual("my-app", self.hc_live()[0]["labels"]["dev.session"])
+
     def test_a_name_that_could_not_be_recorded_is_the_next_time(self):
         self.dev("main")
         names = self.home / ".local/share/dev-cli/names"
