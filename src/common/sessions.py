@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from common.repositories import repo
-from common.runtime import SHELLS, WEB, WORKTREES, Fail, held, ident, run, same, slug, tmux, unmarked
+from common.runtime import SHELLS, WEB, WORKTREES, Fail, held, ident, parents, run, same, slug, tmux, unmarked
 
 def session(main, path):
     """<repo> for the main checkout, whose branch changes; <repo>/<name> otherwise."""
@@ -168,14 +168,9 @@ def busy_panes(full, commands=False):
 
 @functools.cache
 def ancestors():
-    """dev's process and those it runs under, up to the pane's shell: in its own pane, what else runs
+    """The pids of dev's process and those it runs under: in its own pane, what else runs
     there, a job in the background say, is what counts."""
-    pids, pid = set(), os.getpid()
-    while pid > 1 and pid not in pids:
-        pids.add(pid)
-        parent = run("ps", "-o", "ppid=", "-p", str(pid), check=False).stdout.strip()
-        pid = int(parent) if parent.isdigit() else 1
-    return pids
+    return {str(os.getpid()), *(pid for pid, _ in parents())}
 
 
 def busy(full):
@@ -200,7 +195,7 @@ def running(pid, command, commands=False, skip=None):
     children = run("pgrep", "-lP", pid, check=False).stdout.splitlines()
     if skip is not None:
         # dev's own pane: what runs dev is never counted.
-        children = [line for line in children if int(line.partition(" ")[0]) not in skip]
+        children = [line for line in children if line.partition(" ")[0] not in skip]
         if not children:
             return []
     if not children and command.lstrip("-") in SHELLS:

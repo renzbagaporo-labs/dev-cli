@@ -10,7 +10,8 @@ import subprocess
 import sys
 import threading
 
-from cli.tell import MAYBE, agents, caller, checked
+from cli.tell import MAYBE, checked
+from common.caller import agents, caller
 from common.runtime import ENTRY, Fail, version
 
 MODERN, LEGACY = ["2026-07-28"], ["2025-11-25", "2025-06-18"]
@@ -195,10 +196,9 @@ class Server:
     def dev(self, number, me, *args):
         """(what dev says, whether it failed) of a dev command, run where the agent me works."""
         own = (me or {}).get("terminal")
-        # Its worktree's session, though Codex gives a server none of the variables that say so.
-        env = {**os.environ, "DEV_MCP": "1", **({"TMUX_PANE": pane} if own and (pane := own["labels"].get("dev.pane")) else {})}
-        process = subprocess.Popen([sys.executable, str(ENTRY), *args], cwd=own["cwd"] if own else None, env=env, text=True,
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        process = subprocess.Popen([sys.executable, str(ENTRY), *args], cwd=own["cwd"] if own else None,
+                                   env={**os.environ, "DEV_MCP": "1"}, text=True, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         with self.lock:
             if number not in self.running:
                 process.terminate()
@@ -229,9 +229,7 @@ class Server:
                         agent, message)
 
     def share(self, number, file, note=""):
-        me = caller(agents())
-        known = [f"--session={me['session']}"] if me and me.get("session") else []
-        return self.dev(number, me, "share", f"-m={note}", *known, "--", file)
+        return self.dev(number, caller(), "share", f"-m={note}", "--", file)
 
 
 def cmd_mcp():

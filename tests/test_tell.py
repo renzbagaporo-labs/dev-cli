@@ -563,6 +563,11 @@ class TellTests(DevCase):
         # In a sandbox that hides the processes around it, the environment still says that it is an agent's.
         for env in ({"CLAUDECODE": "1"}, {**self.hc_env(), "HC_TERMINAL_ID": "t1"}):
             self.assertIn("nothing is sent", self.dev("tell", "claude", "sandboxed", env=env, cwd=self.wt("one"), ok=False))
+        (self.wt("one") / "a.txt").write_text("a")
+        for env, sender in (({"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "c1aude00"}, ("claude", "c1aude00")),
+                            ({**self.hc_env(), "HC_TERMINAL_ID": "t1"}, ("agent", None))):
+            self.dev("share", "a.txt", env=env, cwd=self.wt("one"))
+            self.assertEqual(sender, tuple(map(self.shared(self.wt("one"))[-1].get, ("from", "session"))))
 
     def test_no_answer_from_herdr_core_is_said_in_a_line(self):
         self.started("one")

@@ -11,11 +11,10 @@ import time
 import unicodedata
 from pathlib import Path
 
-from cli.share import agent as sender
-from cli.share import for_agent, here, session_id, within
-from common.agents import AGENTS, HC_SOCKET, LASTING, HcBarred, HcDown, hc_agents, recorded
-from common.names import Titles, claude_session, codex_loaded, codex_log, live_agents, places, program_at
-from common.runtime import Fail, objects_in, run, unmarked
+from common.agents import AGENTS, LASTING, recorded
+from common.caller import agents, caller, for_agent, here, shared_by, terminals, within
+from common.names import Titles, claude_session, codex_loaded, codex_log, program_at
+from common.runtime import Fail, commandline, objects_in, run, unmarked
 from common.sessions import dev_sessions
 from common.sharing import open_file, share_file
 
@@ -23,37 +22,6 @@ MESSAGE_MAX = 20000  # Characters; more is for a file.
 NOTE_MAX = 4000  # Of the message, as the note its files are shown with.
 SEEN = 6  # Seconds Claude Code has to take a message in.
 KINDS = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
-
-
-def terminals():
-    """hc_agents, none while herdr-core does not run."""
-    try:
-        return hc_agents()
-    except HcBarred:
-        raise Fail("this process may not connect to herdr-core, as in Codex's sandbox: use the tools of the MCP server "
-                   "dev-cli, which dev mcp is, instead")
-    except HcDown:
-        return []
-
-
-def agents():
-    """The running agents dev started, as live_agents has them, with their session (worktree)."""
-    running = terminals()
-    return [{**a, "worktree": name} for name, found in (live_agents(Titles(), places(), running) if running else {}).items()
-            for a in found if a["ref"]]
-
-
-def caller(others):
-    """Who runs dev: the one of others it runs under, or {kind, worktree} of an agent that is none of them or that
-    nothing tells for certain; None for you."""
-    kind, pid, labels = sender()
-    if found := next((a for a in others if a["id"] and a["id"] == labels.get("dev.id")), None):
-        return {**found, "via": pid}
-    if kind in ("me", "agent"):
-        kind = "claude" if os.environ.get("CLAUDECODE") else "codex" if os.environ.get("CODEX_THREAD_ID") else ""
-    # What dev mcp runs is an agent's, also when nothing tells of what kind; and a sandbox can hide the processes outside.
-    in_hc = os.environ.get("HC_TERMINAL_ID") and os.environ.get("HC_SOCKET") == str(HC_SOCKET)
-    return {"kind": kind, "worktree": here()[0], "via": pid} if kind or in_hc or for_agent() else None
 
 
 def former():
@@ -250,14 +218,6 @@ def to_claude(agent, who):
     return send
 
 
-def commandline(pid):
-    """The words of the process's command line, [""] where the system does not tell."""
-    try:
-        return Path(f"/proc/{pid}/cmdline").read_text(errors="replace").split("\0")
-    except OSError:
-        return [""]
-
-
 def to_codex(agent, who):
     """What queues a text from a name in the session of the Codex agent, with codex queue. Which one that is, Titles.of_codex
     tells, or why it is not certain."""
@@ -338,10 +298,8 @@ def send_files(files, message, me, agent):
     folder = next((Path(path) for _, name, path in dev_sessions() if name == agent["worktree"]), None)
     if not folder:
         raise Fail(f"the session {agent['worktree']} is closed, so there is no folder for the files; nothing is sent")
-    me = me or {"kind": "me"}
-    pid = me.get("via", "")
     with contextlib.ExitStack() as opened_files:
-        allowed = within(me["worktree"] if me.get("ref") else "")
+        allowed = within(me)
         try:
             sources = [opened_files.enter_context(open_file(file, allowed)) for file in files]  # All, before the first is sent.
         except Fail as error:
@@ -351,9 +309,8 @@ def send_files(files, message, me, agent):
         sent = []
         for file, src in zip(files, sources):
             try:
-                entry = share_file(folder, src, file.name, message[:NOTE_MAX], me["kind"] or "agent",
-                                   me.get("session") or (session_id(pid) if pid else ""), agent=me.get("id", ""), by=me.get("name", ""),
-                                   to=agent["id"], to_name=agent["name"], linked=not for_agent())
+                entry = share_file(folder, src, file.name, message[:NOTE_MAX], **shared_by(me), to=agent["id"], to_name=agent["name"],
+                                   linked=not for_agent())
             except (OSError, Fail) as error:
                 raise Fail(f"cannot send {file}: {getattr(error, 'strerror', '') or error}; no message is sent{kept(sent)}")
             sent.append(str(folder / ".dev/share" / entry["file"]))

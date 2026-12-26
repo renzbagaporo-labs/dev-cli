@@ -152,7 +152,7 @@ def share_folder(root, linked):
         yield folder, path
 
 
-def share_file(root, src, name, note, sender, session_id="", pane="", upload="", agent="", by="", to="", to_name="", linked=True):
+def share_file(root, src, name, note, sender, session="", pane="", upload="", agent="", by="", to="", to_name="", linked=True):
     """Write src, a file object, into .dev/share of the folder root as a new file named for now and name, and log it; its
     entry. linked is as for share_folder.
 
@@ -163,7 +163,7 @@ def share_file(root, src, name, note, sender, session_id="", pane="", upload="",
     the entry is the one there.
     """
     entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "from": sender, "file": "", "name": safe_name(name[-100:]), "size": 0,
-             "note": note, **({"session": session_id} if session_id else {}),
+             "note": note, **({"session": session} if session else {}),
              **({"pane": pane} if pane else {}), **({"upload": upload} if upload else {}),
              **({"agent": agent, "by": by} if agent else {}), **({"to": to, "to_name": to_name} if to_name else {})}
     with share_folder(root, linked) as (share, path):

@@ -64,6 +64,32 @@ def run(*command, check=True, timeout=None, env=None):
     return result
 
 
+def processes():
+    """{pid: (its parent's, the words of its command line)} of all that run."""
+    found = {}
+    for line in run("ps", "-A", "-ww", "-o", "pid=,ppid=,command=", check=False).stdout.splitlines():
+        pid, parent, *command = line.split(None, 2)
+        found[pid] = parent, command[0].split() if command else []
+    return found
+
+
+def commandline(pid):
+    """The words of the process's command line. Where only ps tells, as on macOS, one with a space in it is several."""
+    with contextlib.suppress(OSError):
+        return Path(f"/proc/{pid}/cmdline").read_text(errors="replace").rstrip("\0").split("\0")
+    return run("ps", "-ww", "-o", "command=", "-p", str(pid), check=False).stdout.split()
+
+
+def parents():
+    """(pid, the words of its command line) of the processes dev runs under, the nearest first. The first process counts:
+    in Codex's sandbox it is Codex's."""
+    all_, pid = processes(), str(os.getppid())
+    while pid in all_:
+        parent, words = all_.pop(pid)
+        yield pid, words
+        pid = parent
+
+
 # Every git command names its repository: dev rm may delete the directory
 # dev was started in, after which git run from there fails.
 def git(where, *args, check=True, timeout=None):

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from common.agents import AGENTS, LASTING, NAMED, HcDown, agent_word, agents_of, attach, hc_agents, hc_binary, named, record
 from common.repositories import configured_name
-from common.runtime import Fail, git, read_lines, run, tmux
+from common.runtime import Fail, git, processes, read_lines, tmux
 from common.sessions import dev_sessions, is_dev_session
 
 # An agent's names, and what else its terminal title says besides the task, when a part of the title is only that.
@@ -404,15 +404,6 @@ def names_now():
     return {agent["ref"]: agent["name"] for agents in live_agents(Titles(), places()).values() for agent in agents}
 
 
-def name_of(agent):
-    """The name the agent with this id is shown by now, else the last recorded for it, else ""."""
-    with contextlib.suppress(Exception):  # No reason for what it is told with to fail.
-        for one in itertools.chain(*live_agents(Titles(), places()).values()):
-            if one["id"] == agent:
-                return one["name"]
-    return named().get(agent, "")
-
-
 def cmd_attach(name):
     """dev __attach <name>: this terminal on the running agent of this name, the one shown or the one in herdr-core."""
     refs = {shown: ref for ref, shown in names_now().items()}
@@ -441,9 +432,8 @@ def live_agents(titles, places, terminals=None):
         terminals = []
     hc = {t["name"]: t for t in terminals}
     children, commands = {}, {}
-    for line in run("ps", "-A", "-ww", "-o", "pid=,ppid=,command=", check=False).stdout.splitlines():
-        pid, parent, *command = line.split(None, 2)
-        commands[pid] = command[0].split() if command else []
+    for pid, (parent, words) in processes().items():
+        commands[pid] = words
         children.setdefault(parent, []).append(pid)
 
     def agents_in(pid):
