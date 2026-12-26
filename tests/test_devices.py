@@ -24,7 +24,13 @@ from web.tailnet import DOUBTS, device_of, tailnet_address  # noqa: E402
 
 PC, LAPTOP, PHONE = "100.100.0.1", "100.100.0.5", "100.100.0.6"
 # Read by every Python the test starts, before its program.
-SEEN = """import socket
+SEEN = """import os, socket, time
+def later(real=time.monotonic):  # The file later has the seconds that seem to have passed.
+    try:
+        return real() + float(open(os.environ["HOME"] + "/later").read() or 0)
+    except (OSError, KeyError):
+        return real()
+time.monotonic = later
 def seen(real, of):
     def name(self):
         host, *rest = real(self)
@@ -250,6 +256,61 @@ class DeviceTests(DevCase):
         (self.root / "bin/tailscale").unlink()
         self.assertEqual((401, False), (lambda got: (got[0], b"Don't ask" in got[2]))(self.ask("GET", "/", self.PAGE)))
         self.assertTrue(self.sign_in(tick=False))
+
+    def later(self, seconds):
+        """Have the server take it that so much time passed, and more than before."""
+        file = self.home / "later"
+        file.write_text(str(seconds + float(file.read_text() if file.exists() else 0)))
+
+    @real_server
+    def test_a_device_that_is_no_longer_the_one_approved_is_out_and_one_in_doubt_stays(self):
+        self.dev("feat")
+        self.login("correct horse")
+        signed, by_password = self.sign_in(), self.sign_in(tick=False)
+        state = lambda: self.ask("GET", "/state", signed)[0]
+        good = whois(LAPTOP, "laptop")
+        no_answer = {"no JSON": lambda: self.say(LAPTOP, "{"), "silent": (self.root / "silent").touch, "stopped": lambda: (
+            self.say(LAPTOP, whois(LAPTOP, "newer")), (self.root / "status").write_text(json.dumps({**STATUS, "BackendState": "Stopped"})))}
+        told = {"another device": lambda: self.say(LAPTOP, whois(LAPTOP, "newer")), "another's": lambda: self.say(LAPTOP, whois(LAPTOP, "laptop", User=8)),
+                "tagged": lambda: self.say(LAPTOP, whois(LAPTOP, "laptop", Tags=["tag:x"])), "shared": lambda: self.say(LAPTOP, whois(LAPTOP, "laptop", Sharer=9)),
+                "expired": lambda: self.say(LAPTOP, whois(LAPTOP, "laptop", KeyExpiry="2020-01-01T00:00:00Z")),
+                "gone": (self.root / "whois" / LAPTOP).unlink}
+        for why, happens in {**no_answer, **told}.items():
+            with self.subTest(why):
+                (self.root / "silent").unlink(missing_ok=True)
+                (self.root / "status").write_text(json.dumps(STATUS))
+                self.say(LAPTOP, good)
+                self.later(200)
+                self.assertEqual(200, state())
+                opened = self.terminal(signed), self.terminal(by_password)
+                self.assertNotIn(None, opened)
+                self.wait_for(lambda: len(self.web_sessions()) == 2, "the terminals")
+                self.asked.unlink(missing_ok=True)
+                happens()
+                self.assertEqual(200, state())  # Asked about a minute after the last time, and no request waits for it.
+                self.assertFalse(self.asked.exists())
+                self.later(70)
+                self.wait_for(self.asked.exists, "Tailscale to be asked")
+                if why in told:
+                    self.wait_for(lambda: len(self.web_sessions()) == 1, "the device's terminal to end")
+                    self.assertEqual([401, 401], [state(), self.ask("GET", "/", {**self.PAGE, **signed})[0]])
+                else:
+                    time.sleep(3.5)
+                    self.assertEqual((2, 200), (len(self.web_sessions()), state()))
+                self.assertLessEqual(len(self.asked.read_text().splitlines()), 4)
+                self.assertEqual(200, self.ask("GET", "/state", by_password)[0])
+                for terminal in opened:
+                    terminal.close()
+                self.wait_for(lambda: not self.web_sessions(), "the terminals to end")
+        # After a while without a visit, or a restart, the first request waits for the answer.
+        self.say(LAPTOP, good)
+        self.later(200)
+        self.assertEqual(200, state())
+        self.say(LAPTOP, whois(LAPTOP, "newer"))
+        self.later(200)
+        self.assertEqual(401, state())
+        self.restart()
+        self.assertEqual(401, state())
 
     def restart(self):
         self.stop_server()

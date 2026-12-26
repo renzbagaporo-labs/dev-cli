@@ -613,6 +613,7 @@ dev login --forget laptop
 - `dev login --devices` lists the approved devices, each with the time it was approved and its id. `dev login --forget <device>` takes the name or the id, ends the device's open terminals within a few seconds, and signs out every browser on it that got in as that device, the one that gave the password with the tick included.
 - Another password and `dev login --off` forget every device. The same password again changes nothing.
 - `dev` runs `tailscale whois` and `tailscale status` on this machine to learn which device a visit comes from, and keeps the device's id, not its name or address. A device removed from your network and added again is another one, and so is one that now belongs to another user.
+- While an approved device is let in, `dev` asks Tailscale about its address again, about once a minute. When Tailscale tells that another device or nobody has the address now, or that the device may not be approved any more (tagged, shared, expired, and the like, as below), its cookie is refused and its open terminals end. While Tailscale is off or gives no answer, what it told last counts.
 - The tick is there only when Tailscale tells for certain. There is none, and the password is asked for:
   - on any other network, and through a proxy, `tailscale serve` included;
   - when you open the page by a name rather than by the address, as somebody else's network can have a name lead anywhere;

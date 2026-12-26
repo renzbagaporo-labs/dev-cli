@@ -186,11 +186,13 @@ def stands(admission):
 
 
 def watch(server):
-    """End the terminals whose password or device is no longer the one they were opened by."""
+    """End the terminals whose password or device is no longer the one they were opened by, or whose device has gone from its
+    address or may not be approved any more."""
     while True:
         time.sleep(1)
         try:
-            end_terminals(server, lambda terminal: not stands(terminal.admission))
+            end_terminals(server, lambda terminal: not stands(terminal.admission) or (device := terminal.admission[1])
+                          and not server.tailnet.still(device, terminal.handler.visit))
         except Exception as error:
             print(f"dev: a terminal was not ended: {error!r}", file=sys.stderr, flush=True)
 
@@ -400,7 +402,8 @@ class Handler(BaseHTTPRequestHandler):
         for name, _, value in (part.strip().partition("=") for part in self.headers.get("Cookie", "").split(";")):
             if name == COOKIE and valid(found, value):
                 return found, None
-            if name == COOKIE and self.visit and (device := valid_device(found, value, self.visit[0])):
+            if name == COOKIE and self.visit and (device := valid_device(found, value, self.visit[0])) \
+                    and self.server.tailnet.still(device, self.visit):
                 return found, device
         return None
 
