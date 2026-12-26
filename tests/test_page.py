@@ -276,7 +276,7 @@ class PageTests(DevCase):
         two = '#tree a[href$="/proj/two/"]'
         window.until(f"document.querySelectorAll('{two} .agent').length === 4")
         self.assertEqual("page", window.js("document.querySelector('#tree [aria-current]')?.getAttribute('aria-current') || 'page'"))
-        self.assertEqual([f"Sort the <i>parser</i> {LONG}", "Codex", "2", "Codex", "3", "Review the plan"],
+        self.assertEqual([f"Sort the <i>parser</i> {LONG}", "Codex", "1", "Codex", "2", "Review the plan"],
                          window.text(f"{two} .agent :is(.cut, .num)"))
         window.until(f"document.querySelector('{two.replace('two', 'one')} .agent .named')?.textContent === 'one1'")
         self.assertEqual(["Codex", "Codex", "Codex", "Cursor"],
@@ -340,6 +340,54 @@ class PageTests(DevCase):
         phone.until("document.querySelectorAll('#tree .num').length === 3")
         self.assertEqual(["1", "2", "3"], numbers(phone, "#tree"))
         phone.shot("agents_alike_phone_tree")
+
+    @real_server
+    def test_an_agent_goes_by_its_short_name_wherever_it_is_shown(self):
+        self.agent_setup()
+        self.dev("rev3_layout")
+        self.dev("thermal")
+        where, wt, title = "proj/rev3_layout", self.wt("rev3_layout"), "Move the gauge connector to the left side"
+        opened = lambda: self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full(where)}:", "-c", str(wt)).stdout.strip()
+        say = lambda agent, text: self.sh("herdr-core", "send", agent, text, env=self.hc_env())
+        (wt / "plot.txt").write_text("x")
+        first, other = self.start_agent(self.pane_of(where)), self.start_agent(opened(), kind="agy")
+        self.start_agent(opened())
+        self.start_agent(self.pane_of("proj/thermal"))
+        # By their logos the two are told apart.
+        for agent in (first, other):
+            say(agent, "title " + title)
+        full = "proj-claude-move-the-gauge-connector-to"
+        self.wait_for(lambda: self.dev("ls", "-l").count("-move-the-gauge-connector-to") == 2, "the names")
+        # One shared before agents had names, and one for the other agent.
+        self.write(".codex/session_index.jsonl", {"id": "aaaaaaaa-1", "thread_name": "An older session"})
+        own = next(t for t in self.hc_live() if t["name"] == other)["labels"]["dev.id"]
+        self.log_of(wt, ("01:00:00", "old.txt", "codex", "aaaaaaaa-1", {}), ("02:00:00", "asked.txt", "me", "", {"to": own, "to_name": "x"}))
+        say(first, f"run {sys.executable} {self.program} share plot.txt -m 'the gauge'")
+        self.wait_for(lambda: (wt / ".dev/ran_0.txt").exists(), "the file")
+        shown = lambda at, window: window.js(f"[...document.querySelectorAll('{at} .named')].map(e => e.innerText.replace(/\\s+/g, ''))")
+        named = ["move-the-gauge-connector-to", "move-the-gauge-connector-to", "rev3_layout2"]
+        for width in (1280, 390):
+            window = self.window(where + "/", width=width)
+            window.until("document.querySelectorAll('.set').length === 3 && document.querySelectorAll('.who').length === 3")
+            if width > 390:
+                window.click("#show-side")
+                self.assertEqual(named, shown("#about", window))
+            self.assertEqual([["move-the-gauge-connector-to"], ["you", "move-the-gauge-connector-to"], ["Anoldersession"]],
+                             window.js("[...document.querySelectorAll('.set h2')].map(h => [...h.querySelectorAll('.named')].map(e => e.innerText.replace(/\\s+/g, '')))"))
+            self.assertEqual(f"{title}, {full}", window.js("document.querySelector('.set h2 .cut').title"))
+            self.assertEqual(f"{title}, proj-agy-move-the-gauge-connector-to", window.js("document.querySelectorAll('.set h2')[1].querySelectorAll('.cut')[1].title"))
+            self.assertTrue(window.js("(e => e.scrollWidth <= e.clientWidth)(document.querySelectorAll('.set h2')[1].querySelector('.cut'))"))  # All of "you".
+            self.assertEqual([], window.fits())
+            window.shot(f"names_{width}")
+            if width == 390:
+                window = self.window(width=width)
+                window.until("document.querySelectorAll('#tree .agent').length === 4")
+                window.shot("names_390_tree")
+            self.assertEqual([*named, "thermal1"], shown("#tree", window))
+            self.assertEqual(f"{title}, {full}, Claude, tmux pane 0.0", window.js("document.querySelector('#tree .agent .cut').title"))
+            self.assertEqual("Copy name: " + full, window.js("document.querySelector('#tree .copy-name').title"))
+            self.assertEqual([], window.fits())
+        self.no_errors()
 
     @real_server
     def test_each_window_keeps_its_own_worktree_and_sidebar(self):
@@ -886,7 +934,7 @@ x = 1
         window.until("document.querySelectorAll('.set').length === 7 && !!document.querySelector('.who')")
         window.until("document.querySelectorAll('.set h2 .cut')[4].innerText === 'Write the release notes'")  # Told no session.
         self.assertEqual(["Claude", "its-last name", "you", "Codex", "Write the release notes", "opencode, session B", "opencode, session A"], window.text(".set h2 .cut"))
-        self.assertEqual("opencode, session B: session 4343, tmux pane 1.0", window.js("document.querySelectorAll('.set h2 .cut')[5].title"))
+        self.assertEqual("opencode, session B, session 4343, tmux pane 1.0", window.js("document.querySelectorAll('.set h2 .cut')[5].title"))
 
     @real_server
     def test_who_sent_a_file_follows_the_names_and_leaves_what_is_open_as_it_is(self):
@@ -1041,7 +1089,7 @@ x = 1
                     self.assertEqual([], window.fits())
                     window.shot(f"header_{n + 1}_agents_{width}")
                     # With a button to copy each one's name.
-                    height = window.js("""(() => { current().agents.forEach((a, i) => { a.name = a.ref = 'dev-codex-' + i; });
+                    height = window.js("""(() => { current().agents.forEach((a, i) => { a.name = a.ref = 'dev-codex-' + i; a.short = 'a-task-with-a-long-name'; });
                         renderHead(here(), current()); return $('about').getBoundingClientRect().height; })()""")
                     self.assertEqual(n + 1, window.js("[...document.querySelectorAll('#about .copy-name')].filter(e => e.checkVisibility()).length"))
                     self.assertLessEqual(height, 70 if (n, width) == (6, 390) else 45, (n, width))

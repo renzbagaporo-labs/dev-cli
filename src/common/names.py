@@ -420,6 +420,13 @@ def shown_names(agents):
     return names
 
 
+def short_name(name, kind, session):
+    """An agent's name for a view of the session's repository in which a heading says that and a logo the kind: without the
+    two. That of an agent of another repository stays whole."""
+    rest = name.removeprefix(f"{session.partition('/')[0]}-{kind}-")
+    return name if not rest or re.fullmatch(LASTING, name) else rest
+
+
 @functools.cache
 def names_now():
     """{an agent's name in herdr-core: the name it is shown by}, as a dev command needs it once."""
@@ -477,9 +484,9 @@ def live_agents(titles):
     herdr-core that none shows, whose session may be closed. An agent is one you open to work with: neither what an agent
     itself runs nor a headless run is one.
 
-    Each is {kind, title, state, session, pane, name, ref, id, first, pid, under, folder, worktree, terminal}. title is what
+    Each is {kind, title, state, session, pane, name, short, ref, id, first, pid, under, folder, worktree, terminal}. title is what
     its session is about, session its id and pane the tmux window.pane, each "" when nothing tells it for certain. state is
-    as agent_word has it. name is the one shown, by shown_names, ref the one in herdr-core, id what tells it from any other
+    as agent_word has it. name is the one shown, by shown_names, short that by short_name, ref the one in herdr-core, id what tells it from any other
     for good and first its name until it has a title; all are "" for an agent outside herdr-core. pid is its process's,
     under has those of the panes that show it, worktree is the session's name, folder where that works, terminal what
     herdr-core has of the agent, {} outside."""
@@ -527,7 +534,7 @@ def live_agents(titles):
             session, recorded = titles.of_process(kind, pid) if pid else ("", "")
         found.setdefault(name, []).append({
             "kind": kind, "title": recorded or task_in(title or "", places_of(name, folder)), "session": session, "pane": pane_at,
-            "state": agent_word(terminal), "name": ref, "ref": ref, "id": own,
+            "state": agent_word(terminal), "name": ref, "short": "", "ref": ref, "id": own,
             "first": first, "pid": pid, "under": {under} - {""}, "folder": folder, "worktree": name, "terminal": terminal})
 
     found, host = {}, socket.gethostname()
@@ -547,7 +554,8 @@ def live_agents(titles):
     known = titles.read(NAMED, lambda path: named(), {})
     for agent in ours:
         agent["name"] = names[agent["ref"]]
+        agent["short"] = short_name(agent["name"], agent["kind"], agent["worktree"])
     if fresh := [{key: agent[key] for key in ("id", "name", "ref", "kind", "worktree")}
-                 for agent in ours if agent["id"] and agent["name"] != known.get(agent["id"])]:
+                 for agent in ours if agent["id"] and agent["name"] != known.get(agent["id"], {}).get("name")]:
         record(fresh)
     return found

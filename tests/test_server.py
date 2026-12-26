@@ -378,7 +378,7 @@ class ServerTests(DevCase):
         pane = self.pane_of("proj/feat1")
         self.start_agent(pane)
         agents = lambda: self.tree()["proj/feat1"]["agents"]
-        claude = {"kind": "claude", "title": "", "state": "idle", "session": "", "pane": "0.0", "name": "proj-claude-feat1-1", "ref": "dev-claude-1"}
+        claude = {"kind": "claude", "title": "", "state": "idle", "session": "", "pane": "0.0", "name": "proj-claude-feat1-1", "short": "feat1-1", "ref": "dev-claude-1"}
         self.wait_for(lambda: agents(), "the agent")
         claude["id"] = agents()[0]["id"]
         self.assertRegex(claude["id"], "^[0-9a-f]{16}$")
@@ -387,7 +387,7 @@ class ServerTests(DevCase):
         [terminal] = self.hc_live()
         self.write(f".claude/sessions/{terminal['pid']}.json",
                    {"pid": terminal["pid"], "sessionId": "11111111-aaaa", "name": "a recorded task", "nameSource": "user"})
-        claude |= {"session": "11111111-aaaa", "title": "a recorded task", "name": "proj-claude-a-recorded-task"}
+        claude |= {"session": "11111111-aaaa", "title": "a recorded task", "name": "proj-claude-a-recorded-task", "short": "a-recorded-task"}
         self.wait_for(lambda: agents() == [claude], "the recorded name")
         # One of another process is no one's.
         self.write(f".claude/sessions/{terminal['pid']}.json", {"pid": 1, "sessionId": "2" * 8, "name": "not this one"})
@@ -395,7 +395,7 @@ class ServerTests(DevCase):
         # One dev did not start tells no state, and its title is its pane's.
         shutil.copy(shutil.which("sleep"), self.root / "codex-linux")
         self.type_in_new_window("proj/feat1", f"{self.root}/codex-linux 300")
-        codex = {"kind": "codex", "title": "", "state": "running", "session": "", "pane": "1.0", "name": "", "ref": "", "id": ""}
+        codex = {"kind": "codex", "title": "", "state": "running", "session": "", "pane": "1.0", "name": "", "short": "", "ref": "", "id": ""}
         self.wait_for(lambda: agents()[1:] == [codex], "the other agent")
         self.write(".codex/session_index.jsonl", {"id": "a", "thread_name": "<b>Sort</b> the parser"})
         self.sh("tmux", "select-pane", "-t", f"={self.full('proj/feat1')}:1.0", "-T", "\u280b <b>Sort</b> the parser | proj")
@@ -451,6 +451,8 @@ class ServerTests(DevCase):
         self.wait_for(lambda: self.tree()["proj/feat"]["agents"][0]["title"], "the title")
         now = ["proj-claude-sort-the-parser", "proj-codex-of-another-machine", "proj-claude-feat-1"]
         self.assertEqual(now, names())
+        self.assertEqual(["sort-the-parser", "proj-codex-of-another-machine", "feat-1"],
+                         [e.get("by_short") for e in json.loads(self.request("GET", "/proj/feat/log")[2])])
         self.sh("herdr-core", "kill", name, env=self.hc_env(), check=False)
         self.wait_for(lambda: not self.hc_live(), "it to end")
         self.assertEqual(now, names())

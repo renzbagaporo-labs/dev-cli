@@ -16,7 +16,7 @@ from support import DEV, DevCase
 
 sys.path.insert(0, str(DEV.parent))
 from common.agents import headless  # noqa: E402
-from common.names import Titles, codex_loaded, codex_on_screen, kind_in, lock_device, serves, shown_names, title_slug  # noqa: E402
+from common.names import Titles, codex_loaded, codex_on_screen, kind_in, lock_device, serves, short_name, shown_names, title_slug  # noqa: E402
 
 CODEX_ID, AGY_ID = "01a2adb5-f9ca-76f3-aa2f-b7d8be237895", "8c0f1d6e-0000-4000-8000-000000000001"
 
@@ -379,6 +379,13 @@ class NameTests(DevCase):
                             ("naming_test-1", "naming-test-1"), ("\U0001f680 !?", ""), ("one two three four five six", "one-two-three-four-five"),
                             ("x" * 90, "x" * 40)):
             self.assertEqual(slug, title_slug(title))
+
+    def test_a_name_is_short_where_its_repository_and_kind_are_said(self):
+        for name, short in (("proj-codex-fix-it", "fix-it"), ("proj-codex-v2_probes-1", "v2_probes-1"), ("proj-claude-fix-it", "proj-claude-fix-it"),
+                            ("other-codex-fix-it", "other-codex-fix-it"), ("dev-codex-7", "dev-codex-7")):
+            self.assertEqual(short, short_name(name, "codex", "proj/v2_probes"))
+        self.assertEqual("dev-codex-7", short_name("dev-codex-7", "codex", "dev/a"))  # That in herdr-core.
+        self.assertEqual("a-1", short_name("dev-codex-a-1", "codex", "dev/a"))
 
     def test_no_two_agents_are_shown_alike(self):
         def shown(*agents):

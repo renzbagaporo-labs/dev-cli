@@ -227,24 +227,25 @@ function logo(kind) {
   e.classList.add('logo');
   return mark(e, { role: 'img', 'aria-label': kindName(kind), title: kindName(kind) });
 }
-// A name without its repository and kind, which stand beside it: <repo>-<kind>-<rest>.
-const shortName = (name, repo, kind) => name.startsWith(`${repo}-${kind}-`) ? name.slice(repo.length + kind.length + 2) : name;
-// What an agent is called: what its session is about, else the rest of its name, else, without one, its kind. As {text,
-// sep, num}: num, a number told apart by, stays in sight where the text is cut short. A name ends in one; a kind or a
-// title has one when several here have the same.
+// What an agent is called: its name without the repository and kind, which stand beside it, as the server makes it short; one
+// outside herdr-core, which has no name, by its terminal's title, else its kind. As {text, sep, num}: num, a number told
+// apart by, stays in sight where the text is cut short. A name may end in one; a kind or a title has one when several here
+// have the same.
 const parted = name => { const [, text, num] = /^(.*?)(?:-(\d{1,9}))?$/s.exec(name); return { text, sep: num ? '-' : '', num: num || '' }; };
 const plain = text => ({ text, sep: '', num: '' });
 const whole = n => n.text + n.sep + n.num;
 function agentNames(w) {
   return w.agents.map(a => {
-    const kin = w.agents.filter(b => b.kind === a.kind), same = kin.filter(b => b.title.toLowerCase() === a.title.toLowerCase());
-    if (!a.title && a.name) return parted(shortName(a.name, w.name.split('/')[0], a.kind));
-    const num = (a.title ? same : kin).length < 2 ? '' : a.title && same.every(b => b.ref) ? a.ref.split('-').at(-1).slice(-4) : kin.indexOf(a) + 1;
-    return { text: a.title || kindName(a.kind), sep: num && ' ', num: String(num) };
+    if (a.name) return parted(a.short);
+    const alike = w.agents.filter(b => !b.name && b.kind === a.kind && b.title.toLowerCase() === a.title.toLowerCase());
+    const num = alike.length < 2 ? '' : String(alike.indexOf(a) + 1);
+    return { text: a.title || kindName(a.kind), sep: num && ' ', num };
   });
 }
+// A tooltip: what its session is about, then its whole name, and more.
+const tipOf = (...said) => said.filter((x, i) => x && said.indexOf(x) === i).join(', ');
 const named = (n, tip) => el('span', { className: 'named' }, el('span', { className: 'cut', textContent: n.text, title: tip }), ...(n.num ? [el('span', { className: 'num' + (n.sep === '-' ? ' dash' : ''), textContent: n.num, title: tip })] : []));
-const agentTip = (a, n) => [whole(n), a.name, kindName(a.kind), a.pane && 'tmux pane ' + a.pane].filter((x, i, l) => x && l.indexOf(x) === i).join(', ');
+const agentTip = (a, n) => tipOf(a.title || !a.name && whole(n), a.name, kindName(a.kind), a.pane && 'tmux pane ' + a.pane);
 // Copies the agent's name, which one outside herdr-core has not. In the sidebar it is inside a link.
 function copyName(a) {
   if (!a.name) return [];
@@ -351,7 +352,7 @@ function digest() {
 }
 const copiesOf = e => copies.get(nameOf(e)) || [e];
 
-// Who sent it: {kind, name, as agentNames has it, tip}. An agent dev started by the name it has now, or had last. Any
+// Who sent it: {kind, name, as agentNames has it, tip}, the title in the tip being that of the session it came from. An agent dev started by the name it has now, or had last. Any
 // other by its session's title when it has one, or, for an entry that tells no session, by the agent now in its pane.
 // Else the agent's kind, and a letter when several unnamed sessions of the kind have sent files: which of the agents
 // running here it was, if any, is not known, and the numbers in the sidebar would say it is.
@@ -359,22 +360,24 @@ function sender(e) {
   if (e.from === 'me') return { name: plain('you') };
   const w = current(), kind = e.from, names = w ? agentNames(w) : [];
   const by = test => w ? w.agents.findIndex(a => a.kind === kind && test(a)) : -1;
-  const now = e.agent && (w?.agents.find(a => a.id === e.agent)?.name || e.by);
-  if (now) return { kind, name: parted(shortName(now, here().split('/')[0], kind)), tip: now };
+  const now = e.agent && w?.agents.find(a => a.id === e.agent);
+  if (now?.name || e.agent && e.by) return { kind, name: parted(now?.short || e.by_short), tip: tipOf(e.title || now?.title, now?.name || e.by) };
   const own = by(a => a.session && a.session === e.session);
-  if (own >= 0 || e.title) return { kind, name: own >= 0 ? names[own] : plain(e.title) };
+  const running = i => ({ kind, name: names[i], tip: agentTip(w.agents[i], names[i]) });
+  if (own >= 0) return running(own);
+  if (e.title) return { kind, name: plain(e.title), tip: e.title };
   const at = e.pane && !e.session ? by(a => a.pane === e.pane) : -1, of = sessions.get(kind) || [], n = of.indexOf(e.session || e.pane || '');
-  if (at >= 0) return { kind, name: names[at] };
-  return { kind, name: plain(kindName(kind) + (of.length > 1 ? ', session ' + (n < 26 ? String.fromCharCode(65 + n) : n + 1) : '')),
-    tip: [e.session && 'session ' + e.session, e.pane && 'tmux pane ' + e.pane].filter(Boolean).join(', ') };
+  if (at >= 0) return running(at);
+  const name = kindName(kind) + (of.length > 1 ? ', session ' + (n < 26 ? String.fromCharCode(65 + n) : n + 1) : '');
+  return { kind, name: plain(name), tip: tipOf(name, e.session && 'session ' + e.session, e.pane && 'tmux pane ' + e.pane) };
 }
 // The one agent a file is for, sent with dev tell, by the name it has now or had last.
 function sentTo(e) {
-  const to = e.to && current()?.agents.find(a => a.id === e.to), name = to?.name || e.to_name, kind = to?.kind || /-(claude|codex)-/.exec(name)?.[1] || '';
-  return name ? [el('span', { className: 'mut', textContent: 'for' }), ...(kind ? [logo(kind)] : []), named(parted(shortName(name, here().split('/')[0], kind)), name)] : [];
+  const to = e.to && current()?.agents.find(a => a.id === e.to), kind = to?.kind || e.to_kind, name = to?.name || e.to_name;
+  return name ? [el('span', { className: 'mut', textContent: 'for' }), ...(kind ? [logo(kind)] : []), named(parted(to?.short || e.to_short), tipOf(to?.title, name))] : [];
 }
 // The logo and name; the name alone for you.
-const from = e => { const s = sender(e); return mark(el('span', { className: 'from' }, ...(s.kind ? [logo(s.kind)] : []), named(s.name, whole(s.name) + (s.tip ? ': ' + s.tip : '')), ...sentTo(e)), { 'data-from': e.file }); };
+const from = e => { const s = sender(e); return mark(el('span', { className: 'from' }, ...(s.kind ? [logo(s.kind)] : []), named(s.name, s.tip || whole(s.name)), ...sentTo(e)), { 'data-from': e.file }); };
 // The senders on the page by what they are called now, with nothing around them drawn again.
 let painted = [];
 function paintSenders() {
@@ -576,7 +579,7 @@ async function load(name) {
     const got = await ask(urlOf(name) + 'log');
     if (here() !== name || got === raw && logOf === name && looked === file) return;
     raw = got;
-    log = got.filter(e => typeof e?.file === 'string' && typeof e.time === 'string').map(e => ({ ...e, size: Number(e.size) || 0, from: String(e.from || 'me'), ...Object.fromEntries(['agent', 'by', 'to', 'to_name'].map(k => [k, typeof e[k] === 'string' ? e[k] : ''])), note: typeof e.note === 'string' ? e.note : '' }));
+    log = got.filter(e => typeof e?.file === 'string' && typeof e.time === 'string').map(e => ({ ...e, size: Number(e.size) || 0, from: String(e.from || 'me'), ...Object.fromEntries(['agent', 'by', 'by_short', 'to', 'to_name', 'to_short', 'to_kind'].map(k => [k, typeof e[k] === 'string' ? e[k] : ''])), note: typeof e.note === 'string' ? e.note : '' }));
     digest(); logOf = name; looked = file; route();
   } catch { /* The next poll asks again. */ } finally { if (loading === name) loading = ''; }
 }

@@ -231,8 +231,8 @@ def name_process(name):
 
 
 def named():
-    """{an agent's id: the last name recorded for it}, of every agent dev started, those that ended too."""
-    return {entry["id"]: entry["name"] for entry in recorded() if isinstance(entry.get("id"), str)
+    """{an agent's id: {its last name, kind and more, as record has it}}, of every agent dev started, those that ended too."""
+    return {entry["id"]: entry for entry in recorded() if isinstance(entry.get("id"), str)
             and isinstance(entry.get("name"), str)}
 
 

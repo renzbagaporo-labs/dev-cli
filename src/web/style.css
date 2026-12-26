@@ -23,7 +23,7 @@ a { color: var(--acc); }
 .mut { color: var(--mut); }
 .grow { flex: 1; min-width: 0; }
 /* Who sent a file, in place of the logo and the name in it. */
-.from { display: contents; }
+.from { display: contents; } .from > .named:first-child { flex: none; }  /* you */
 /* What an agent is called, its number in sight however short the rest is cut. */
 .named { display: flex; min-width: 0; } .agent > .named { flex: 1; }
 .num { flex: none; } .num.dash::before { content: '-'; } .num:not(.dash) { margin-left: 5px; }

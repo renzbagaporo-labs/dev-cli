@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from common.agents import NAMED, named
-from common.names import Titles, live_agents
+from common.names import Titles, live_agents, short_name
 from common.repositories import configured_name, dev_worktrees, label
 from common.runtime import NAMES, Fail, same, slug
 from common.sessions import dev_sessions
@@ -19,7 +19,7 @@ class Tree:
     seconds. git is asked for the worktrees by a thread of its own, every GIT seconds while a page asks or when a
     session opens that is not among them, so a slow one keeps no answer waiting: the last list stands meanwhile."""
     LIVE, GIT, PATIENCE = 1.5, 10, 10
-    SHOWN = "kind", "title", "state", "session", "pane", "name", "ref", "id"  # What the page has of an agent.
+    SHOWN = "kind", "title", "state", "session", "pane", "name", "short", "ref", "id"  # What the page has of an agent.
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -113,9 +113,10 @@ class Tree:
             self.looked = time.monotonic()
             return self.state
 
-    def entries(self, folder):
-        """The folder's log, an agent's entries with the title of the session they came from, where it has one, and by
-        the name the agent has now, or had last; "gone": true with one whose file is there no more."""
+    def entries(self, name, folder):
+        """The log of the worktree name in folder: an agent's entries with the title of the session they came from, where it
+        has one, and by the name the agent has now, or had last, that by short_name in by_short; to_name and to_short are the
+        same of whom one is for, and to_kind its kind. "gone": true with one whose file is there no more."""
         share, there = Path(folder) / ".dev/share", set()
         entries = read_log(share)
         with contextlib.suppress(OSError):
@@ -125,9 +126,15 @@ class Tree:
             for entry in entries:
                 if entry.get("file") not in there:
                     entry["gone"] = True
-                for who, name in (("agent", "by"), ("to", "to_name")):
-                    if isinstance(entry.get(who), str) and entry[who] in names:
-                        entry[name] = names[entry[who]]
+                for who, named_by, short in (("agent", "by", "by_short"), ("to", "to_name", "to_short")):
+                    last = names.get(entry[who], {}) if isinstance(entry.get(who), str) else {}
+                    kind = last.get("kind", entry.get("from") if who == "agent" else "")
+                    if last:
+                        entry[named_by] = last["name"]
+                    if isinstance(entry.get(named_by), str):
+                        entry[short] = short_name(entry[named_by], kind, name)
+                    if last and who == "to":
+                        entry["to_kind"] = kind
                 if title := self.titles.of_session(entry.get("from"), entry.get("session")):
                     entry["title"] = title
         return entries

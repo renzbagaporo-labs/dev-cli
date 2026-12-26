@@ -439,7 +439,7 @@ class Handler(BaseHTTPRequestHandler):
         if rest == [""]:
             return self.send_page(200, f"{name} \N{MIDDLE DOT} dev-cli", name.count("/") + 1)
         if rest == ["log"]:
-            return self.send_json(self.server.tree.entries(folder))
+            return self.send_json(self.server.tree.entries(name, folder))
         if rest == ["terminal"]:
             return self.open_terminal(found[0], folder)
         self.send_file(share, rest[1])

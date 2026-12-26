@@ -67,7 +67,7 @@ def caller(others=None):
     if not (me or kind or in_hc or for_agent()):
         return None
     me = me or {"kind": kind, "worktree": labels.get("dev.session") or here()[0], "session": "",
-                **({"id": own, "name": named().get(own, "")} if own else {})}
+                **({"id": own, "name": named().get(own, {}).get("name", "")} if own else {})}
     return {**me, "session": me["session"] or session_id(kind, pid), "pane": me.get("pane") or pane()}
 
 

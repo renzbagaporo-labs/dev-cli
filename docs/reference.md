@@ -188,7 +188,7 @@ dev ls -la
 
 ## Agent names
 
-`dev` names each agent it starts in `herdr-core`. `dev ls -l`, the browser page and its copy button show the name.
+`dev` names each agent it starts in `herdr-core`. `dev ls -l`, messages, and the page's copy button have the whole name. The page shows it without the repository and the kind, which its heading and the logo say: `move-the-gauge-connector`, or `rev3_layout-1` for an agent without a title. The name of an agent of another repository stays whole.
 
 | Name | Example | Meaning |
 | --- | --- | --- |
@@ -196,7 +196,7 @@ dev ls -la
 | `<repo>-<kind>-<worktree>-<n>` | `power-board-codex-rev3_layout-1` | The name shown until then, and in a new session again: `n` is the lowest number no running agent of that kind in the worktree has; `<worktree>` is `main` for the main checkout |
 | `dev-<kind>-<n>` | `dev-codex-7` | The agent's name in `herdr-core`, the same for as long as it runs |
 
-- The title is the one you gave the session (`/rename`), else the one the agent made. When two agents would be shown by the same name, each gets its number from `dev-<kind>-<n>` added, as in `…-move-the-gauge-connector-7`. The page shows that number behind the title when agents of one kind in a worktree have the same.
+- The title is the one you gave the session (`/rename`), else the one the agent made. When two agents would be shown by the same name, each gets its number from `dev-<kind>-<n>` added, as in `…-move-the-gauge-connector-7`. Two of different kinds can have the same name on the page, where their logos tell them apart.
 - `dev` does not name anything inside the agent, and reads the title where the agent keeps it:
   - Claude Code: the name you gave, by `sessions/<pid>.json` in its configuration folder, else the title in its session's transcript, else its terminal title. Claude Code keeps a name you gave for the session `/clear` starts, so the agent keeps it too.
   - Codex: the field of its terminal title that is a name `session_index.jsonl` has, whatever else a `terminal_title` setting puts there and in which order. One field with the project's name is left out, so a session may be named like its repository. With two names there, the agent keeps its first name. When the title has no such name and the process has one session loaded, it is that session's.
@@ -397,8 +397,8 @@ When a dev session is open, `dev` serves a web page showing every named reposito
 - Only the main checkout and worktrees managed by `dev` are listed (not manual git worktrees); when two checkouts share a slugged address (such as `my.app` and `my-app`), the open session's folder takes that address.
 - Closed worktrees remain viewable while their folder exists, but uploads and the browser terminal are off; the sidebar folds closed worktrees under a count per repository and folds repositories with nothing open under a count at the bottom.
 - The search box at the top of the sidebar (focused with `/`) matches repositories and worktrees, closed ones included; Enter opens the first match.
-- Each agent shows its logo and its session's title, else its name without the repository and kind, such as `rev3_layout-1`; an agent `dev` did not start shows its terminal title, else its kind (numbered when several of the same kind run in one worktree).
-- The copy button beside an agent in the header copies its [name](#agent-names); in the sidebar it appears when you point at the agent or move the focus to it. An agent `dev` did not start in `herdr-core` has no such name and no button.
+- The sidebar, the header, and the files show an agent by its logo and its [name without the repository and kind](#agent-names), such as `move-the-gauge-connector`. Its tooltip has its session's whole title and its whole name. An agent outside `herdr-core` has no name and shows its terminal title, else its kind (numbered when several of the same kind in one worktree show the same).
+- The copy button beside an agent in the header copies its whole name, such as `power-board-codex-move-the-gauge-connector`; in the sidebar it appears when you point at the agent or move the focus to it. An agent `dev` did not start in `herdr-core` has no such name and no button.
 - `idle`, `working`, and `blocked` states appear for agents `dev` started in `herdr-core`; other agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`) are detected from the tmux session's pane processes and are only `running`.
 - On slow links, image thumbnails lazy-load as cards enter view, two at a time, skipping images over 3 MB, and each image is cached immutably; unchanged `/state` polls return HTTP 304 (a few hundred bytes) and pause while the tab is hidden.
 - If `dev` stops answering, the page displays an offline banner and resumes automatically once `dev` responds again.
@@ -437,7 +437,7 @@ Sending files from a worktree (`dev share`):
 - `dev share <file> [-m <note>]` copies `<file>` into `.dev/share/`, appends to `.dev/share/log.jsonl`, and prints `<base>/<repo>[/<name>]/#<file>`.
 - `dev share` without a file prints the worktree's page link.
 - `dev` detects the sender by walking parent processes for `claude`, `codex`, `agy`, `cursor`, `opencode`, or `grok`, records its session ID (`CLAUDE_CODE_SESSION_ID`, or a `CODEX_`/`CURSOR_`/`OPENCODE_`/`ANTIGRAVITY_` `*_SESSION_ID`, `*_THREAD_ID`, or `*_CONVERSATION_ID` variable, else its PID) and tmux `window.pane`, and uses `me` when run from your shell; `--from` and `--session` override sender and session ID.
-- A file shared by an agent `dev` started in `herdr-core` has the agent's id (`agent`) and its name then (`by`) in `log.jsonl`. The page shows the name the agent has now, or had last, also on a file that is open.
+- A file shared by an agent `dev` started in `herdr-core` has the agent's id (`agent`) and its name then (`by`) in `log.jsonl`. The page shows the name the agent has now, or had last, also on a file that is open, with the title of the session the file came from in the tooltip.
 - A file sent to an agent with `dev tell --file` also has whom it is for in `log.jsonl`: the agent's id (`to`) and its name then (`to_name`). The page shows both names, the sender's and the receiver's.
 - Files from a Codex or an Antigravity on the background server several of them share have neither, as nothing tells which one runs the command. The page shows them, and those of other agents, by the title of their session, or else the kind name (with a letter such as `session A` when multiple unnamed sessions of that kind have shared files).
 
