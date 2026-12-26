@@ -107,6 +107,13 @@ class LimitTests(DevCase):
         self.assertEqual("['a']\n", self.sh(sys.executable, "-c", code, env={"PYTHONPATH": str(DEV.parent)}).stdout)
         self.assertEqual(["a"], fresh("common.units", lasts=lambda: True).in_unit("x", ["a"]))
 
+    def test_an_agent_with_a_limit_starts_where_no_user_manager_answers(self):
+        self.agent_setup()
+        self.dev("feat")
+        self.git("config", "dev.agentMemory", "1g")
+        self.assertEqual("dev-claude-1", self.start_agent(self.pane_of("proj/feat")))
+
+    @unittest.skipUnless(os.path.exists("/proc/self/cgroup"), "needs /proc, as systemd does")
     def test_an_agent_that_cannot_be_limited_does_not_start_and_dev_says_why(self):
         # A user manager that takes nothing: a stand-in for busctl, a bus, and a user who lets the manager run on.
         (self.root / "seen").mkdir()
