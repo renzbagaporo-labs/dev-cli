@@ -188,13 +188,16 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
     try:
         with repo_lock(main):
             git(main, "worktree", "remove", "-f", "-f", str(path))
-    except (Fail, OSError):
-        for message in messages:  # Where .dev/ went, all the same.
-            print(f"dev: {message}")
-        raise
-    messages.append(f"removed {path}")
-    failed = None
-    if "branch" in entry:
+        messages.append(f"removed {path}")
+        failed = None
+    except (Fail, OSError) as error:
+        if os.path.lexists(path):
+            for message in messages:  # Where .dev/ went, all the same.
+                print(f"dev: {message}")
+            raise
+        failed = f"{path} is gone, but git failed on the way, so what else it has of the worktree, and its branch, may be left: {error}"
+        messages.append(failed)
+    if "branch" in entry and not failed:
         try:
             messages.append(remove_branch(main, label(entry), delete_branch))
         except (Fail, OSError) as error:  # The worktree is gone, so the rest is done.

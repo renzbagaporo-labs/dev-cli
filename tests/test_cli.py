@@ -601,6 +601,21 @@ class CliTests(DevCase):
         self.assertIn("tmux could not make the session d0 proj/feat: no server here", out)
         self.assertNotIn("tmux attach", out)
 
+    def test_rm_ends_the_session_also_when_git_fails_with_the_folder_gone(self):
+        self.dev("feat")
+        git = self.root / "bin/git"
+        git.write_text('#!/bin/sh\ncase "$*" in *"worktree remove"*) for last; do :; done; rm -rf "$last"; echo "git is out of order" >&2; exit 128;; '
+                       f'esac\nexec {shutil.which("git")} "$@"\n')
+        git.chmod(0o755)
+        said = self.dev("rm", "feat", ok=False)
+        git.unlink()
+        for part in ("git is out of order", str(self.archives()[-1]), f"{self.wt('feat')} is gone"):
+            self.assertIn(part, said)
+        self.assertFalse(self.has_session("proj/feat"))
+        self.assertTrue(self.branch_exists("feat"))
+        self.dev("rm", "feat")  # What is left.
+        self.assertFalse(self.branch_exists("feat"))
+
     def test_a_tracked_dev_link_to_nothing_is_left_with_a_word(self):
         (self.main / ".dev").symlink_to("../shared-dev")
         self.git("add", "-f", ".dev")
