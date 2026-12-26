@@ -518,7 +518,7 @@ def live_agents(titles, timeout=5):
         ref, own, first = "", "", ""
         if terminal:
             ref, labels = terminal["name"], terminal["labels"]
-            if labels["dev.session"] != name and labels["dev.session"] in folders:  # Its own, wherever it is shown.
+            if labels["dev.session"] != name:  # Its own, open or not, wherever it is shown.
                 name, pane_at, at, under = labels["dev.session"], "", "", ""
             if shown := next((agent for agent in found.get(name, []) if agent["ref"] == ref), None):
                 shown["under"] |= {under} - {""}

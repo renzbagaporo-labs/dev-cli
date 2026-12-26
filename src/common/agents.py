@@ -214,6 +214,13 @@ def cmd_blocked():
             print(f"{blocked} blocked", flush=True)
 
 
+def move_agents(old, new):
+    """Have the agents of the session old belong to new, as it is called from now on."""
+    for terminal in hc_agents():
+        if terminal["labels"]["dev.session"] == old:
+            hc_call("terminal.label", terminal=terminal["name"], labels={"dev.session": new})
+
+
 def agent_word(terminal):
     """An agent's state as dev has it everywhere: idle, working, blocked, or running when hc tells none of them, or for an
     agent outside hc, {}. done counts as idle, as hc reports it after every turn."""

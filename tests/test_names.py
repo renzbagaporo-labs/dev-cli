@@ -334,6 +334,36 @@ class NameTests(DevCase):
         (self.root / "attach.sh").write_text(f"PATH={self.root / 'bin'}:$PATH; export PATH; {sys.executable} {DEV} __attach {name}; true\n")
         return f"sh {self.root}/attach.sh"
 
+    def test_an_agent_shown_in_another_session_is_its_own_sessions_also_once_that_is_closed(self):
+        agent = self.start("one")
+        self.dev("two")
+        self.sh("tmux", "kill-session", "-t", f"={self.full('proj/one')}")
+        self.type_in_new_window("proj/two", self.attaching(agent))
+        self.wait_for(lambda: "herdr-core attach" in self.sh("pgrep", "-af", f"attach {agent}").stdout, "the attachment")
+        rows = self.ls()
+        self.assertEqual("no session claude: idle", rows["proj/one"]["state"])
+        self.assertNotIn("claude: idle", rows["proj/two"]["state"])
+        for command in ("rm", "close"):
+            self.assertIn("proj-claude-one-1  idle", self.dev(command, "one", ok=False))
+        self.dev("close", "-f", "two")
+        self.assertEqual([agent], [t["name"] for t in self.hc_live()])
+        # What it shares is on its own page, wherever it runs dev.
+        self.say(agent, f"run {sys.executable} {DEV} share .dev/agent_env.txt")
+        self.wait_for((self.wt("one") / ".dev/ran_0.txt").exists, "dev share")
+        self.assertEqual("claude", self.shared(self.wt("one"))[0]["from"])
+        self.dev("close", "-f", "one")
+        self.assertEqual([], self.hc_live())
+
+    def test_the_agents_of_a_renamed_repository_go_with_its_session(self):
+        self.dev("main")
+        (self.main / ".dev").mkdir(exist_ok=True)
+        self.start_agent(self.pane_of("proj"))
+        self.dev("name", "other")
+        self.assertIn("claude: idle", self.ls()["other"]["state"])
+        self.assertIn("claude", self.dev("close", "main", ok=False))
+        self.sh("tmux", "kill-session", "-t", f"={self.full('other')}")
+        self.assertEqual("no session claude: idle", self.ls()["other"]["state"].replace("changed ", ""))
+
     def test_only_agents_you_opened_are_listed_and_each_once(self):
         self.start("one")
         shutil.copy(shutil.which("sleep"), self.root / "codex-linux")

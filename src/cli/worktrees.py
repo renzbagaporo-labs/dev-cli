@@ -7,6 +7,7 @@ from pathlib import Path
 
 from cli.archive import set_up_dev
 from cli.branches import add, full
+from common.agents import hc_agents, move_agents
 from common.names import refuse_running, unseen
 from common.repositories import (
     claimed, configured_name, dev_worktrees, everywhere, foreign, label, main_checkout, named, owner, record, repo, repo_lock,
@@ -184,6 +185,7 @@ def rename(main, name):
     made = [e["worktree"] for e in dev_worktrees(main)[1:]]
     refuse("\n".join(made), "this checkout has worktrees dev made, whose folders and sessions carry the "
            "current name; dev rm each first:")
+    hc_agents()  # Fails before anything is changed when herdr-core, which has the agents' session, gives no answer.
     git(main, "config", "--local", "dev.name", name)
     record(main, name)
     repo.cache_clear()
@@ -200,6 +202,8 @@ def rename(main, name):
         old_session = keyed(slug(current), main)
         if old_session:
             tmux("rename-session", "-t", f"={old_session}", f"{old_session[:3]}{slug(name)}", check=False)
+        if old_session or not keyed(slug(current)):  # Else the session is another repository's.
+            move_agents(slug(current), slug(name))
         # The archive, which dev <branch> restores from, and the hook go with the name.
         for old, new in ((ARCHIVE / current, ARCHIVE / name), (HOOKS / current, HOOKS / name)):
             if os.path.lexists(old):
