@@ -7,13 +7,13 @@ import sys
 from pathlib import Path
 
 from cli.archive import set_up_dev
-from cli.branches import add, full
+from cli.branches import add, full as full_ref
 from common.agents import hc_agents, move_agents
 from common.names import refuse_running, unseen
-from common.renames import refuse_unfinished
+from common.renames import settled, take_over
 from common.repositories import (
     claimed, configured_name, dev_worktrees, everywhere, foreign, label, main_checkout, named, names_of, owner, record, repo, repo_lock,
-    require_repo, valid_name, worktree_lock, worktrees,
+    require_repo, valid_name, worktrees,
 )
 from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, held, ident, refuse, run, same, slug, tmux
 from common.sessions import (
@@ -22,9 +22,12 @@ from common.sessions import (
 )
 from common.sharing import start_server
 
-def go(name, path):
-    """Create the session "<key> <name>" when missing, then switch to it, or attach from outside tmux."""
-    enter(made_session(name, path), path)
+def reopened(main, name, path):
+    """The session name of the checkout at path, one of main's, which is there, made when missing."""
+    with contextlib.nullcontext() if same(main, path) else settled(main, Path(path).name):
+        if not os.path.isdir(path):
+            raise Fail(f"{name} is there no more: {path} was removed or renamed meanwhile")
+        return made_session(name, path)
 
 
 def enter(full, path, at="", said=None):
@@ -82,18 +85,18 @@ def cmd_open(branch, base):
     exclude_dev(main)
     if base:
         # As git would read it here: HEAD and what is relative to it name this worktree's.
-        base = full(Path(run("git", "rev-parse", "--show-toplevel").stdout.strip()), base)
+        base = full_ref(Path(run("git", "rev-parse", "--show-toplevel").stdout.strip()), base)
     if not base and worktrees(main)[0].get("branch") == f"refs/heads/{branch}":
-        return go(session(main, main), main)
+        return enter(reopened(main, session(main, main), main), main)
     # One dev of this worktree at a time, picker, fetches and hook included; others go on.
-    with worktree_lock(main, ident(branch)):
+    with settled(main, branch):
         path = open_worktree(main, branch, base)
-    go(session(main, path), path)
+        full = made_session(session(main, path), path)
+    enter(full, path)
 
 
 def open_worktree(main, branch, base):
     """The worktree of branch, made, with its .dev/, when there is none; its path."""
-    refuse_unfinished(main, branch)
     entries = worktrees(main)
     entry = named(entries, branch)
     if entry and entry.get("locked") == LOCK and not os.path.isdir(entry["worktree"]):
@@ -135,6 +138,7 @@ def open_worktree(main, branch, base):
         print(f"dev: {dev} is a link to {os.readlink(dev)}, which is not there; dev leaves it", file=sys.stderr)
     elif not dev.exists():
         set_up_dev(main, path)
+    take_over(path)
     return path
 
 
@@ -144,12 +148,13 @@ def switch_to(name):
     for full, session_name, path in dev_sessions():
         if session_name == name:
             return enter(full, path)
-    found = [entry["worktree"] for main, entry in everywhere()
+    found = [(main, entry["worktree"]) for main, entry in everywhere()
              if os.path.isdir(entry["worktree"]) and session(main, entry["worktree"]) == name]
     if len(found) > 1:
-        raise Fail(f"several worktrees are called {name}, {', '.join(found)}: run dev <branch> in the repository of the one you mean")
+        raise Fail(f"several worktrees are called {name}, {', '.join(path for _, path in found)}: run dev <branch> in the repository of the one you mean")
     if found:
-        return go(name, Path(found[0]))
+        [(main, path)] = found
+        return enter(reopened(main, name, path), path)
     raise Fail(f"no open session or worktree {name}; dev ls -a lists them, and in the repository "
                "dev <branch> makes one")
 
@@ -165,7 +170,7 @@ def cmd_pick():
              for e in dev_worktrees(main) if os.path.isdir(e["worktree"])]
     choice = pick(lines, marked=True)
     if choice:
-        go(choice[0], choice[2])
+        enter(reopened(main, choice[0], choice[2]), choice[2])
 
 
 def cmd_name(name):

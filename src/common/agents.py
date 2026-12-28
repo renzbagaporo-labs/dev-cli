@@ -16,8 +16,8 @@ import sys
 import time
 from pathlib import Path
 
-from common.renames import notes_of, read_notes, write_notes
-from common.runtime import DATA, HERE, Fail, git, held, read_lines, run, unmarked
+from common.renames import notes_of, read_notes, take_agent
+from common.runtime import DATA, HERE, Fail, git, held, read_lines, run, same, unmarked
 from common.sessions import client_session, dev_sessions, is_dev_session
 from common.units import in_unit
 
@@ -99,6 +99,14 @@ class HcBarred(Fail):
     def __init__(self):
         super().__init__("this process may not connect to herdr-core, as in Codex's sandbox: use the tools of the MCP server "
                          "dev-cli, which dev mcp is, instead")
+
+
+class HcRefused(Fail):
+    """dev's hc server says that it does not do what it was asked, and why: kind."""
+
+    def __init__(self, method, error):
+        self.kind = (error.get("data") or {}).get("kind", "")
+        super().__init__(f"hc {method}: {error.get('message')} ({self.kind})")
 
 
 class HcSilent(Fail):
@@ -192,8 +200,7 @@ def hc_call(method, timeout=30, **params):
                     message = json.loads(line)
                     if message.get("id") == 1:
                         if "error" in message:
-                            error = message["error"]
-                            raise Fail(f"hc {method}: {error.get('message')} ({(error.get('data') or {}).get('kind', '')})")
+                            raise HcRefused(method, message["error"])
                         return message["result"]
     except PermissionError:
         raise HcBarred()
@@ -282,9 +289,14 @@ def agent_word(terminal):
 
 
 def kill_agents(agents):
-    """End those of agents, as live_agents has them, that run in hc; HcSilent when it does not say that they ended."""
+    """End those of agents, as live_agents has them, that run in hc, for good, also when dev rename noted one to start again;
+    HcSilent when hc does not say that they ended."""
     for agent in agents:
         if agent["ref"]:
+            again = agent["terminal"]["labels"].get("dev.again")
+            if again and agent["id"] in read_notes(file := Path(json.loads(again)["notes"])).get("agents", {}):
+                with held("agents", "dev rename"):
+                    take_agent(file, agent["id"])
             try:
                 hc_call("terminal.kill", terminal=agent["ref"])
             except HcSilent:
@@ -346,7 +358,7 @@ def own_process(real, args):
     environment of the codex that started it."""
     if any(arg.split("=")[0] in ("--no-daemon", "--remote") for arg in args):
         return []
-    return ["--no-daemon"] if "--no-daemon" in run(real, "--help", check=False).stdout else []
+    return ["--no-daemon"] if "--no-daemon" in run(real, "--help", check=False, timeout=20).stdout else []
 
 
 def memory_limit():
@@ -374,30 +386,42 @@ def cmd_agent(kind, args):
     hc_start()
     env = {k: v for k, v in unmarked().items() if not k.startswith("HC_")}
     # The id tells it from any other for good, also should NAMED get lost and its number be given again.
-    own, name, first = secrets.token_hex(8), "", ""
-    notes = notes_of(next((path for one, _, path in dev_sessions() if one == full), ""))
+    own, name, first, notes = secrets.token_hex(8), "", "", None
+    besides = own_process(real, args) if kind == "codex" else []
 
-    def start(args):
-        """Start the agent, under its name when it has one; the lock is held."""
-        nonlocal full, name, first
+    def start(words):
+        """Start the agent with words, under its name when it has one; the lock is held."""
+        nonlocal full, name, first, notes
         full = client_session() or full  # dev name or dev rename can have renamed it while this waited.
+        if not same(env.get("PWD", ""), os.getcwd()):
+            env["PWD"] = os.getcwd()  # So it can the folder.
         if not name:
             name, first = names_for(kind, full[3:], hc_terminals())
-        if kind == "codex":
-            args = [*own_process(real, args), *args]
+        if kind in RESUMED:
+            notes = notes or notes_of(next((path for one, _, path in dev_sessions() if one == full), ""))
+        # What dev rename goes by to end the agent and have this start it again: ps would not tell all arguments apart on macOS.
+        returns = {"dev.again": json.dumps({"pid": os.getpid(), "args": args, "notes": str(notes)})} if notes else {}
         unit = secrets.token_hex(8)
         refused = HC_HOME / f"refused-{unit}"
-        run_as = lambda name: hc_call("terminal.run", argv=in_unit(f"agent-{unit}", [real, *args], memory, refused), cwd=os.getcwd(),
+        run_as = lambda name: hc_call("terminal.run", argv=in_unit(f"agent-{unit}", [real, *besides, *words], memory, refused), cwd=os.getcwd(),
                                       name=name, env=env, no_parent=True, no_notify=True, rm=True, labels={
                                           "dev.session": full[3:], "dev.kind": kind, "dev.pane": os.environ.get("TMUX_PANE", ""),
-                                          "dev.id": own, "dev.first": first, "dev.again": str(os.getpid())})
+                                          "dev.id": own, "dev.first": first, **returns})
         try:
             run_as(name)
-        except Fail:  # Its number is taken after all.
-            name = f"dev-{kind}-{own}"
+        except HcRefused as error:
+            if error.kind != "name_taken":
+                raise
+            name = f"dev-{kind}-{own}"  # Its number is taken after all.
             run_as(name)
+        except HcSilent:
+            if not runs():  # Else it answered too late.
+                raise
         record([{"id": own, "name": first, "ref": name, "kind": kind, "worktree": full[3:]}])
         return refused
+
+    def runs():
+        return any(terminal["labels"].get("dev.id") == own for terminal in hc_agents())
 
     def show(refused):
         """Put the pane on the agent until it ends."""
@@ -411,20 +435,20 @@ def cmd_agent(kind, args):
     with starting("another agent to start"):  # Until it runs, so that no other takes its names.
         refused = start(args)
     show(refused)
-    while notes and own in read_notes(notes).get("agents", {}):
-        by_hand = kind
+    while notes and (session := read_notes(notes).get("agents", {}).get(own)) is not None:
+        by_hand = shlex.join([kind, *(RESUMED[kind](session, ".") if session else [])])
         try:
             with starting("dev rename"):
-                ended = read_notes(notes)
-                session = ended.get("agents", {}).pop(own)
-                write_notes(notes, ended)
-                env["PWD"] = os.getcwd()  # Where the folder is by now, whatever it was called.
-                more, _ = again(kind, args, session, env["PWD"])
-                by_hand = f"cd {shlex.quote(env['PWD'])} && {shlex.join([kind, *more])}"
+                if take_agent(notes, own) is None or runs():
+                    return  # dev close ended it, or only the pane left it.
+                folder = os.getcwd()  # Where that is by now, whatever it was called.
+                more, _ = again(kind, args, session, folder)
+                by_hand = f"cd {shlex.quote(folder)} && {shlex.join([kind, *more])}"
                 refused, begun = start(more), time.monotonic()
             show(refused)
-        except (Fail, HcDown, OSError, KeyError) as error:
-            raise Fail(f"{kind} was not started again after dev rename: {error or type(error).__name__}; by hand:\n\n  {by_hand}\n")
+        except (Fail, HcDown, OSError) as error:
+            raise Fail(f"{kind} was not started again after dev rename: {error or type(error).__name__}; by hand, unless "
+                       f"dev ls -l has it running:\n\n  {by_hand}\n")
         if time.monotonic() - begun < SOON:
             print(f"dev: {kind} ended soon after dev rename had started it again; by hand:\n\n  {by_hand}\n", file=sys.stderr)
 

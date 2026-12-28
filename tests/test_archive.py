@@ -27,6 +27,18 @@ class ArchiveTests(DevCase):
         self.assertFalse(archived.is_symlink())
         self.assertEqual("keep", (archived / "notes/draft.md").read_text())
 
+    def test_a_session_kept_in_two_folders_is_listed_once_with_the_later_copy(self):
+        self.dev("feat")
+        wt = self.wt("feat")
+        name = re.sub("[^A-Za-z0-9]", "-", str(wt))
+        for folder, text, when in ((name, "later", 2e9), (f"{name}-sub", "earlier", 1e9)):
+            self.write(f".claude/projects/{folder}/c9.jsonl", {"cwd": str(wt), "said": text})
+            os.utime(self.home / f".claude/projects/{folder}/c9.jsonl", (when, when))
+        self.dev("rm", "feat")
+        sessions = self.archives()[0] / "sessions"
+        self.assertEqual(1, (sessions / "index.txt").read_text().count("claude --resume c9"))
+        self.assertIn("later", (sessions / "claude/c9.jsonl").read_text())
+
     def test_rm_leaves_the_folder_a_dev_link_names(self):
         shared = self.root / "shared-dev"
         (shared / "tmp/build").mkdir(parents=True)

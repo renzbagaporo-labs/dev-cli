@@ -116,13 +116,19 @@ def same(a, b):
     return os.path.realpath(a) == os.path.realpath(b)
 
 
+def lock_file(name):
+    """The file of dev's own lock name, $XDG_DATA_HOME/dev-cli/locks/<name>, made when missing."""
+    file = DATA / "locks" / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.touch()
+    return file
+
+
 @contextlib.contextmanager
 def held(name, waiting=None):
-    """An exclusive lock of dev's own, $XDG_DATA_HOME/dev-cli/locks/<name>, held for the with block;
-    waiting, when given, says what a dev that has to wait for it waits for."""
-    folder = DATA / "locks"
-    folder.mkdir(parents=True, exist_ok=True)
-    with open(folder / name, "a") as lock:
+    """An exclusive lock of dev's own held for the with block; waiting, when given, says what a dev that has to wait for it
+    waits for."""
+    with open(lock_file(name), "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

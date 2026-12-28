@@ -1,5 +1,6 @@
 """dev rm and dev close: removing a worktree once its .dev/ is archived, and ending a session."""
 
+import contextlib
 import os
 import shutil
 import sys
@@ -9,9 +10,9 @@ from cli.archive import archive_sessions, latest_archive, new_archive
 from cli.branches import born, remove_branch
 from common.agents import kill_agents
 from common.names import refuse_running, still_running
-from common.renames import refuse_unfinished
+from common.renames import settled
 from common.repositories import (
-    called, dev_worktrees, find, foreign, label, main_checkout, owner, repo, repo_lock, within, worktree_lock, worktrees,
+    called, common_dir, dev_worktrees, find, foreign, label, main_checkout, named, owner, repo, repo_lock, within, worktrees,
 )
 from common.runtime import ARCHIVE, LOCK, NAMES, Fail, git, refuse, slug, tmux
 from common.sessions import (
@@ -54,16 +55,18 @@ def cmd_rm(name, delete_branch, keep_tmp):
             return
         entry = find(entries, choice[2])
     else:
-        refuse_unfinished(main, name)
-        entry = called(main, entries, name, "rm")
-        if not entry:
-            gone = session_for(main, None, name)
-            stale = keyed(gone, main)
-            refuse_running(gone, name, stale, f"tmux session {stale} is still running, window.pane and command; dev close -f "
-                                              f"{name} ends it anyway:")
-            if not stale:
-                raise Fail(f"no worktree for {name}")
-            return end_session([], stale, main, f"ended session {stale}, whose worktree is gone")
+        with settled(main, name):
+            entry = called(main, worktrees(main), name, "rm")
+            if not entry:
+                if had := named(entries, name):
+                    raise Fail(f"{had['worktree']} was removed meanwhile, by another dev")
+                gone = session_for(main, None, name)
+                stale = keyed(gone, main)
+                refuse_running(gone, name, stale, f"tmux session {stale} is still running, window.pane and command; dev close -f "
+                                                  f"{name} ends it anyway:")
+                if not stale:
+                    raise Fail(f"no worktree for {name}")
+                return end_session([], stale, main, f"ended session {stale}, whose worktree is gone")
     if entry.get("locked") != LOCK:
         raise Fail(f"{entry['worktree']} is a worktree dev did not make; dev rm leaves it alone")
     if foreign(main, entry["worktree"]):
@@ -97,17 +100,16 @@ def refusals(path, present, name, full):
 def remove(main, entry, delete_branch, keep_tmp):
     """Archive .dev/, remove the worktree entry of main, its session and, when merged, its branch."""
     path = Path(entry["worktree"])
-    with worktree_lock(main, path.name):
+    with settled(main, path.name):
         current = find(worktrees(main), path)
-        if not current:
-            raise Fail(f"{path} was removed meanwhile, by another dev rm")
+        if not current or label(current) != label(entry):
+            raise Fail(f"{path} was removed meanwhile, or has another branch now")
         locked_remove(main, current, delete_branch, keep_tmp)
 
 
 def locked_remove(main, entry, delete_branch, keep_tmp):
     path = Path(entry["worktree"])
     name = session(main, path)
-    refuse_unfinished(main, path.name)
 
     # Every refusal first; nothing has changed yet when one fires.
     present = path.is_dir()
@@ -233,8 +235,6 @@ def end_session(agents, full, main, message):
 
 def cmd_close(name, force):
     main = main_checkout()
-    if main and name:
-        refuse_unfinished(main, name)
     if name is None:
         full = client_session()
         if not full or not is_dev_session(full):
@@ -249,20 +249,28 @@ def cmd_close(name, force):
                 return
             full = choice[2]
     elif main:
-        entries = worktrees(main)
-        if entries[0].get("branch") == f"refs/heads/{name}":
-            open_name = session(main, main)
-        else:
-            open_name = session_for(main, called(main, entries, name, "close"), name)
-        full = keyed(open_name, main)
+        with settled(main, name):
+            entries = worktrees(main)
+            if entries[0].get("branch") == f"refs/heads/{name}":
+                open_name = session(main, main)
+            else:
+                open_name = session_for(main, called(main, entries, name, "close"), name)
     else:
-        open_name, full = name, keyed(name)
+        open_name = name
+    ours = main if name else None
     if name is None:
         name = open_name = full[3:]
     repo_name, _, folder = open_name.partition("/")
-    for one in [file.name for file in NAMES.iterdir() if slug(file.name) == repo_name] if folder and NAMES.is_dir() else []:
-        if os.path.isdir(holder := owner(one) or ""):
-            refuse_unfinished(Path(holder), folder)
+    holders = {common_dir(holder): Path(holder) for file in (NAMES.iterdir() if folder and NAMES.is_dir() else ())
+               if slug(file.name) == repo_name and (holder := owner(file.name))}
+    with contextlib.ExitStack() as locks:
+        for _, holder in sorted(one for one in holders.items() if one[0]):
+            locks.enter_context(settled(holder, folder))
+        close(main, name, open_name, keyed(open_name, ours), force)
+
+
+def close(main, name, open_name, full, force):
+    """End the session open_name, that is full or None, which you called name, with force also what runs in it."""
     if not force:
         refuse_running(open_name, name, full, f"tmux session {full} is still running, window.pane and command; dev close -f "
                                               "ends it anyway:")

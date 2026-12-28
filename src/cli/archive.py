@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from common.names import claude_home, codex_home, codex_meta
-from common.renames import FILE, conversations, notes_of, write_notes
+from common.renames import FILE, conversations, write_notes
 from common.repositories import repo
 from common.runtime import ARCHIVE, DATA
 
@@ -40,8 +40,6 @@ def set_up_dev(main, path):
     latest = latest_archive(ARCHIVE / repo(main) / path.name)
     if latest:
         shutil.move(str(latest), dev)
-        if (dev / "sessions" / FILE).is_file():
-            shutil.move(str(dev / "sessions" / FILE), notes_of(path))
         print(f"dev: restored .dev/ from {latest}", file=sys.stderr)
     # An archive holds what .dev/ held, or only sessions/ when the worktree had no .dev/.
     for name in ("notes", "resources", "outputs", "tmp"):
@@ -173,6 +171,8 @@ def claude_sessions(whose):
     starts = {f"{n}-" for n in names} | {n[:200] for n in names if len(n) > 200}
     for folder in sorted(projects.iterdir()) if projects.is_dir() else []:
         near = folder.name in names or any(folder.name.startswith(start) for start in starts)
+        if not near and not whose.own:
+            continue
         for log in sorted(folder.glob("*.jsonl")):
             if not near and log.stem not in whose.own:
                 continue
@@ -210,7 +210,7 @@ def grok_sessions(whose):
     root = Path(os.environ.get("GROK_HOME") or Path.home() / ".grok") / "sessions"
     for folder in sorted(root.iterdir() if root.is_dir() else []):
         cwd = unquote(folder.name)
-        if folder.is_dir():
+        if folder.is_dir() and (whose.own or under(cwd, whose.paths)):
             for one in sorted(f for f in folder.iterdir() if f.is_dir() and whose.has(f.name, cwd)):
                 try:
                     when = one.stat().st_mtime
@@ -364,7 +364,7 @@ def archive_sessions(main, path, target):
 
 
 def copy_sessions(main, path, target):
-    found = agent_sessions(main, path)
+    found = sorted(agent_sessions(main, path), key=lambda one: one["when"])
     if not found:
         return [], 0
     # All exports together get five minutes, so a hung opencode holds dev rm up that long at most.
@@ -382,7 +382,7 @@ def copy_sessions(main, path, target):
     own, folders, _ = conversations(main, path)
     if own:
         write_notes(sessions / FILE, {"conversations": sorted(own), "folders": folders})
-    copied = []
+    copied = {}  # Of a session kept in two places the later one, as its copy.
     for found_one in found:
         folder = sessions / found_one["cli"]
         done = False
@@ -407,9 +407,10 @@ def copy_sessions(main, path, target):
                 print(f"dev: warning: {found_one['cli']}: could not archive part of a session: {error}",
                       file=sys.stderr)
         if done:
-            copied.append(found_one)
+            copied[found_one["cli"], found_one["id"]] = found_one
     if not copied:
         return [], 0
+    copied = copied.values()
     index = sessions / "index.txt"
     # A .dev/ restored from the archive brings the sessions archived before; they stay listed.
     lines = [line for line in (index.read_text(encoding="utf-8", errors="replace").splitlines() if index.is_file() else [])

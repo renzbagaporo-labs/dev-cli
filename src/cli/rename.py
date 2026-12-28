@@ -1,6 +1,7 @@
 """dev rename: a worktree's folder, session and branch by another name, with its .dev/, its archive and its agents."""
 
 import contextlib
+import json
 import os
 import re
 import shlex
@@ -9,15 +10,15 @@ import time
 from pathlib import Path
 
 from cli.archive import agent_sessions, drop_snapshots
-from common.agents import RESUMED, HcDown, again, hc_agents, hc_call, kill_agents, move_agents
+from common.agents import RESUMED, HcDown, HcRefused, again, hc_agents, hc_call, move_agents
 from common.caller import caller
 from common.names import Titles, clean, live_agents, shown_by, what_runs
-from common.renames import all_notes, notes_of, read_notes, refuse_unfinished, to_finish, unfinished, write_notes
+from common.renames import all_notes, notes_of, read_notes, refuse_unfinished, take_agent, to_finish, unfinished, write_notes
 from common.repositories import (
-    called, common_dir, find, foreign, label, named, repo, repo_lock, require_repo, within, worktree_lock, worktrees,
+    called, common_dir, find, foreign, label, named, repo, repo_lock, require_repo, within, worktree_locks, worktrees,
 )
-from common.runtime import ARCHIVE, LOCK, Fail, commandline, git, held, ident, processes, refuse, same
-from common.sessions import busy_lines, client_session, keyed, rename_session, session
+from common.runtime import ARCHIVE, LOCK, Fail, git, held, ident, processes, refuse, same
+from common.sessions import busy_lines, client_session, is_dev_session, keyed, rename_session, session
 
 # What git has in its folder for a worktree while it is in the middle of something, whose end needs the branch as it was.
 UNDER_WAY = {"rebase-merge": "rebase", "rebase-apply": "rebase", "MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick",
@@ -30,39 +31,36 @@ def cmd_rename(names, yes):
         raise Fail("dev rename is for the developer to run in a shell, as it ends the worktree's agents and starts them again")
     main = require_repo("dev rename")
     file, doing = which(main, names[0] if len(names) == 2 else "", names[-1])
-    with contextlib.ExitStack() as locks:
-        for folder in sorted({Path(doing["old"]).name, Path(doing["new"]).name}):
-            locks.enter_context(worktree_lock(main, folder))
-        stopped = read_notes(file).get("doing")
-        if stopped and stopped != doing:
-            raise Fail(f"another dev rename of it was stopped on the way; this finishes it:\n\n  {to_finish(stopped)}\n")
-        moved = stopped and same(notes_of(doing["new"]) or "", file)
-        if not moved:
-            refusals(main, file, doing)
-        moves = doing["old"] != doing["new"]
-        asked = returning(main, doing) if moves and not moved else []
-        if asked and not (yes or agreed(main, doing, asked)):
+    stopped, moves, asked, ended = "commit" in doing, doing["old"] != doing["new"], [], []
+    if moves and not stopped:
+        refusals(main, file, doing)
+        asked = returning(main, doing)
+        if asked and not (yes or agreed(main, doing, asked)):  # Without a lock, as you may take your time.
             raise Fail("nothing is renamed")
+    with contextlib.ExitStack() as locks:
+        for lock in worktree_locks(main, {Path(doing["old"]).name, Path(doing["new"]).name}):
+            locks.enter_context(lock)
+        if dict(unfinished(main)).get(file) != (doing if stopped else None):
+            raise Fail("another dev rename of it ran meanwhile; try again")
         locks.enter_context(repo_lock(main))
         # No agent starts from here on, also none that this ends, whose pane waits for the lock; a dev rename that is killed frees it.
         locks.enter_context(held("agents", "an agent to start"))
-        if not moved:
+        if not stopped:
             refusals(main, file, doing)
             if moves:
                 ended = end(main, doing, file, asked)
                 note(main, doing, file)
-            write_notes(file, {**read_notes(file), "doing": doing})
+            write_notes(file, {**read_notes(file), "doing": {**doing, "commit": commit_of(main, doing["from"])}})
         try:
-            finish(main, doing, file)
+            finish(main, read_notes(file)["doing"], file)
         except (Fail, OSError) as error:
-            if not moved and moves and same(notes_of(doing["old"]) or "", file):
-                write_notes(file, {**read_notes(file), "doing": None})
+            if not dict(unfinished(main)).get(file):
                 raise Fail(f"nothing is renamed: {error}")
             raise Fail(f"not all is renamed: {error}\nWhen that is put right, this does the rest:\n\n  {to_finish(doing)}\n")
     print(f"dev: {session(main, doing['old'])} is now {session(main, doing['new'])}, in {doing['new']}, on branch {doing['to']}"
           if moves else f"dev: the branch of {doing['new']} is now {doing['to']}")
-    if asked:
-        print(f"dev: {', '.join(agent['name'] for agent, _, _ in asked if agent['id'] in ended)} start again in their panes")
+    if ended:
+        print(f"dev: {', '.join(ended)} start again in their panes")
     if moves:
         advise(main, doing, file)
     remote(main, doing)
@@ -72,7 +70,7 @@ def which(main, old, new):
     """(the file for its notes, what is to be done) for the worktree called old, by default that of the session dev runs in:
     that of a dev rename to new that was stopped on the way, else a new one."""
     entries = worktrees(main)
-    here = (client_session() or "")[3:]
+    here = full[3:] if is_dev_session(full := client_session() or "") else ""
     for file, doing in unfinished(main):
         if doing["to"] == new and (old in (doing["from"], doing["to"]) if old else
                                    here in (session(main, doing["old"]), session(main, doing["new"]))):
@@ -152,7 +150,7 @@ def returning(main, doing, waiting=()):
             found.append((agent, *comes_back(agent, running, doing)))
         except Fail as error:
             stay.append(f"{agent['name'] or agent['kind']}, {agent['pane'] or 'no pane'}: {error}")
-    refuse("\n".join(stay), "nothing is renamed, as these agents cannot be ended and started again; quit them, or see to what is said:")
+    refuse("\n".join(stay), "these agents cannot be ended and started again; quit them, or see to what is said:")
     return found
 
 
@@ -167,21 +165,24 @@ def comes_back(agent, running, doing):
     if not own:
         raise Fail("nothing tells for certain which conversation it has; when it is quit it says how to resume it"
                    + (f", to which -C {shlex.quote(doing['new'])} is to be added after dev rename" if kind == "codex" else ""))
-    pid = agent["terminal"].get("labels", {}).get("dev.again", "")
-    words = running.get(pid, ("", []))[1]
-    if "__agent" not in words or not any(parent == pid and words[1:] == ["attach", agent["ref"]] for parent, words in running.values()):
-        raise Fail(f"the dev that started it is not in a pane any more, or of before dev rename{how}")
+    returns = json.loads(agent["terminal"]["labels"].get("dev.again", "{}"))
+    if not returns:
+        raise Fail(f"the dev that started it could not tell its worktree, or was of before dev rename{how}")
+    if not any(parent == str(returns["pid"]) and words[1:] == ["attach", agent["ref"]] for parent, words in running.values()):
+        raise Fail(f"the dev that started it is not in a pane any more{how}")
     if kind == "claude" and not Titles().claude_log(own):
         own = ""  # Nothing was said in it yet.
-    args = commandline(pid)
-    args = args[args.index("__agent") + 2:]
     try:
-        given, folder = again(kind, args, own, "")
+        given, folder = again(kind, returns["args"], own, "")
     except Fail as error:
         raise Fail(f"{error}{how}")
-    if any(re.search(re.escape(doing["old"]) + r"(?![\w.-])", word) for word in [*given, folder]):
-        raise Fail(f"it was started with an option that names {doing['old']}{how}")
-    return own, [kind, *again(kind, args, own, in_new(agent["terminal"].get("cwd") or doing["old"], doing))[0]]
+    here = agent["terminal"].get("cwd") or doing["old"]
+    for word in [*given, folder]:
+        for path in (word, word.partition("=")[2]):  # In the new folder ../old is what it was no more.
+            at = lambda base: os.path.normpath(os.path.join(base, path))
+            if in_new(at(here), doing) != at(in_new(here, doing)) or re.search(re.escape(doing["old"]) + r"(?![\w.-])", path):
+                raise Fail(f"it was started with an option that names {doing['old']}{how}")
+    return own, [kind, *again(kind, returns["args"], own, in_new(here, doing))[0]]
 
 
 def in_new(folder, doing):
@@ -203,38 +204,45 @@ def agreed(main, doing, agents):
         for line in [clean(line) for line in text.splitlines() if re.search(r"\w", line)][-5:]:
             print(f"    | {line}")
     print("\nWhat is typed there and not sent is lost, and so are commands they run in the background. Claude Code also loses what "
-          "arrow up offers, and /rewind for the edits up to now.")
+          "arrow up offers, and /rewind for the edits up to now. A model or mode chosen in an agent goes back to what it was "
+          "started with.")
     with contextlib.suppress(EOFError):
         return input(f"Rename {session(main, doing['old'])} to {session(main, doing['new'])}? [y/N] ").strip().lower() in ("y", "yes")
     return False
 
 
 def end(main, doing, file, asked):
-    """End the agents of asked, each noted first, which is what has the dev in its pane start it again; the ids of those that
+    """End the agents of asked, each noted first, which is what has the dev in its pane start it again; the names of those that
     had not ended by themselves. Fail when it is no longer as it was when you were asked, before each and after the last."""
-    ended, waiting, left = [], set(), asked
+    ended, waiting = [], set()
     known = {agent["id"]: own for agent, own, _ in asked}
-    while True:
-        now = {agent["id"]: own for agent, own, _ in returning(main, doing, waiting)}
-        if any(known.get(one) != own for one, own in now.items()):
-            raise Fail("nothing is renamed, as an agent was started or went to another conversation meanwhile")
-        left = [one for one in left if one[0]["id"] in now]
-        if not left:
-            return ended
-        (agent, own, _), *left = left
-        noted = read_notes(file)
-        write_notes(file, {**noted, "agents": {**noted.get("agents", {}), agent["id"]: own}})
-        try:
-            kill_agents([agent])
+    try:
+        while True:
+            now = returning(main, doing, waiting)
+            if any(known.get(agent["id"]) != own for agent, own, _ in now):
+                raise Fail("an agent was started or went to another conversation meanwhile")
+            if not now:
+                return ended
+            agent, own, _ = now[0]
+            waiting |= agent["under"]  # What is in its pane stays there, the dev that starts it again and a shell that ran it.
+            noted = read_notes(file)
+            write_notes(file, {**noted, "agents": {**noted.get("agents", {}), agent["id"]: own}})
+            ended.append(agent["name"])
+            try:
+                hc_call("terminal.kill", terminal=agent["ref"])
+            except HcRefused as error:
+                if error.kind != "not_found":  # Else it ended meanwhile.
+                    take_agent(file, agent["id"])
+                    ended.pop()
+                    raise
             wait_for_end(agent)
-        except Fail:
-            write_notes(file, noted)
-            raise
-        ended.append(agent["id"])
-        waiting.add(agent["terminal"]["labels"]["dev.again"])
+    except (Fail, HcDown) as error:
+        raise Fail(f"nothing is renamed: {error or 'herdr-core, which the agents run in, is gone'}" + (
+            f"\n\nThese start again in their panes, with their conversations, as soon as they have ended: {', '.join(ended)}" if ended else ""))
 
 
 def wait_for_end(agent):
+    """Fail when the agent, which was told to end, does not soon. Its note stays, as it may end later."""
     deadline = time.monotonic() + ENDS
     while time.monotonic() < deadline:
         try:
@@ -243,7 +251,7 @@ def wait_for_end(agent):
             if not any(one["name"] == agent["ref"] for one in hc_agents()):
                 return
         time.sleep(0.05)
-    raise Fail(f"nothing is renamed, as {agent['name']} does not end")
+    raise Fail(f"{agent['name']} has not ended in {ENDS} s")
 
 
 def note(main, doing, file):
@@ -277,19 +285,28 @@ def finish(main, doing, file):
     write_notes(file, {**read_notes(file), "doing": None})
 
 
+def commit_of(main, branch):
+    """The commit of the branch, "" for none, also of one without a commit yet."""
+    return git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).stdout.strip()
+
+
 def rename_branch(main, doing):
     """Rename the branch, with its settings, and have what names it as a base name the new one."""
     old, new, where = doing["from"], doing["to"], doing["new"]
-    is_there = lambda name: not git(main, "show-ref", "--verify", "--quiet", f"refs/heads/{name}", check=False).returncode
     if old == new:
         return
-    if git(where, "symbolic-ref", "--quiet", "HEAD").stdout.strip() == f"refs/heads/{old}":
-        if is_there(new):  # git was stopped after the first of the three things it does.
-            git(where, "symbolic-ref", "HEAD", f"refs/heads/{new}")
-        else:
+    had, has, head = commit_of(main, old), commit_of(main, new), git(where, "symbolic-ref", "--quiet", "HEAD", check=False).stdout.strip()
+    # git removes the one, makes the other and then changes HEAD and the settings, and may have been stopped between any two.
+    if head != f"refs/heads/{new}" and (had or head == f"refs/heads/{old}"):
+        if has and (had or has != doing["commit"]):
+            raise Fail(f"a branch {new} was made meanwhile; rename or delete that one")
+        if had or not doing["commit"]:
             git(where, "branch", "-m", old, new)
+        else:
+            git(where, "update-ref", f"refs/heads/{new}", doing["commit"])
+            git(where, "symbolic-ref", "HEAD", f"refs/heads/{new}")
     settings = git(main, "config", "--local", "--null", "--list").stdout.split("\0")
-    if any(line.startswith(f"branch.{old}.") for line in settings) and not is_there(old):
+    if any(line.startswith(f"branch.{old}.") for line in settings) and not commit_of(main, old):
         git(main, "config", "--local", "--rename-section", f"branch.{old}", f"branch.{new}")
         settings = git(main, "config", "--local", "--null", "--list").stdout.split("\0")
     for key, _, value in (line.partition("\n") for line in settings):

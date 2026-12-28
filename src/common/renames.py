@@ -4,8 +4,9 @@ worktree. JSON, each key only when there is something:
   conversations  the ids of those the worktree had by the time it was renamed. They are its own whatever folder they name, and
                  no other worktree's, also not one that has the old name since.
   folders        those the worktree had.
-  agents         {the id of an agent dev rename ended: its conversation, "" for none yet}, until its pane has started it again.
-  doing          {from, to: the branch, old, new: the folder} from before the folder moves until all has the new name."""
+  agents         {the id of an agent dev rename ends: its conversation, "" for none yet}, until its pane starts it again.
+  doing          {from, to: the branch, old, new: the folder, commit: the branch's, "" for none yet} from before the folder
+                 moves until all has the new name."""
 
 import contextlib
 import json
@@ -13,7 +14,7 @@ import os
 import shlex
 from pathlib import Path
 
-from common.repositories import common_dir, repo
+from common.repositories import common_dir, repo, worktree_lock
 from common.runtime import ARCHIVE, Fail, ident, same
 
 FILE = "dev-rename"
@@ -30,8 +31,8 @@ def notes_of(path):
 
 def all_notes(main):
     """[(the file for a worktree of the repository, there or not, the folder git has for it)]."""
-    found = []
-    for gitdir in sorted(Path(common_dir(main)).glob("worktrees/*/gitdir")):
+    found, common = [], common_dir(main)
+    for gitdir in sorted(Path(common).glob("worktrees/*/gitdir")) if common else []:
         with contextlib.suppress(OSError):
             found.append((gitdir.with_name(FILE), str((gitdir.parent / gitdir.read_text().strip()).parent)))
     return found
@@ -51,9 +52,29 @@ def write_notes(file, notes):
     os.replace(new, file)
 
 
+def take_agent(file, own):
+    """The conversation noted for the agent of the id own, None without one, and no more noted; the lock on the agents is held."""
+    notes = read_notes(file)
+    session = notes.get("agents", {}).pop(own, None)
+    if session is not None:
+        write_notes(file, notes)
+    return session
+
+
+def take_over(path):
+    """Put what the archive that .dev/ of the worktree at path was restored from has of dev rename in the worktree's own file."""
+    archived = Path(path) / ".dev/sessions" / FILE
+    if archived.is_file() and not (Path(path) / ".dev").is_symlink():
+        notes, more = read_notes(notes_of(path)), read_notes(archived)
+        write_notes(notes_of(path), {**notes, **{key: list(dict.fromkeys([*notes.get(key, []), *more.get(key, [])])) for key in more}})
+        archived.unlink()
+
+
 def unfinished(main):
-    """[(the file, its doing)] of each dev rename in the repository that was stopped on the way."""
-    return [(file, doing) for file, _ in all_notes(main) if (doing := read_notes(file).get("doing"))]
+    """[(the file, its doing)] of each dev rename in the repository that was stopped once the folder had the new name. One
+    stopped before has changed nothing."""
+    return [(file, doing) for file, _ in all_notes(main) if (doing := read_notes(file).get("doing"))
+            and same(notes_of(doing["new"]) or "", file)]
 
 
 def to_finish(doing):
@@ -67,11 +88,22 @@ def refuse_unfinished(main, name):
             raise Fail(f"dev rename was stopped on the way; this finishes it:\n\n  {to_finish(doing)}\n")
 
 
+@contextlib.contextmanager
+def settled(main, name):
+    """The lock of the worktree called name, a branch or a worktree's folder, held for the with block; Fail while a dev rename
+    of it was stopped on the way."""
+    with worktree_lock(main, ident(name)):
+        refuse_unfinished(main, name)
+        yield
+
+
 def conversations(main, path):
     """(the ids noted as those of the worktree at path, the folders it had, the ids that are another worktree's, one that is in
     the archive counted)."""
     own, folders, others = set(), [], set()
-    noted = [(read_notes(file), same(folder, path)) for file, folder in all_notes(main)]
+    # That of a worktree is in its .dev/ still when dev was stopped as it restored that.
+    noted = [(read_notes(one), same(folder, path)) for file, folder in all_notes(main)
+             for one in (file, Path(folder) / ".dev/sessions" / FILE)]
     noted += [(read_notes(file), False) for file in (ARCHIVE / repo(main)).glob(f"*/*/sessions/{FILE}")]
     for notes, ours in noted:
         (own if ours else others).update(notes.get("conversations", []))

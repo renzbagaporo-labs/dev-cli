@@ -413,9 +413,9 @@ dev rename --yes feat/my-fix feat/login
 Agents:
 
 - Idle Claude Code and Codex agents end, and the `dev` in their panes starts them again, in the new folder or the same folder in it, with the environment and the options they were first started with, without the prompt, and with their conversation. A model or mode you chose later in the agent is not among those options. The agent keeps the name `dev` shows, so [`dev tell`](#messages-to-agents-dev-tell) finds it as before.
-- `dev rename` first shows each agent, what it will be started with, and the end of its screen, and asks once. `--yes` skips the question; without a terminal and without `--yes`, it refuses. What is typed in an agent and not sent is lost, and so are the commands it runs in the background; in Claude Code also what arrow up offers and `/rewind` for the edits up to then.
+- `dev rename` first shows each agent, what it will be started with, and the end of its screen, and asks once. `--yes` skips the question; without a terminal and without `--yes`, it refuses. What is typed in an agent and not sent is lost, and so are the commands it runs in the background; in Claude Code also what arrow up offers and `/rewind` for the edits up to then. While it asks, other `dev` commands go on; everything is checked again after the answer.
 - `dev` writes nothing to the agents' own stores. `claude --continue` and the list of `claude --resume` leave out conversations from before the rename in the new folder; `claude --resume <id>` goes on with one. `dev rename` prints that command for the latest.
-- When an agent does not start again, its pane has the command to run by hand.
+- When an agent does not start again, its pane has the command to run by hand. When one does not end within 20 seconds or `herdr-core` gives no answer, nothing is renamed, and the agent starts again in its pane once it has ended.
 - The conversations up to the rename stay the worktree's: `dev rm` archives them with it, with commands that work in the new folder, and leaves them out of the archive of a new worktree with the old name. Two kinds do not go on fully there: Grok answers but runs its commands in the old folder, and OpenCode needs the `opencode import` in the command. A conversation that Claude Code branches off one from before the rename counts as run in the old folder.
 
 Reasons `dev rename` refuses, all before anything changes:
@@ -427,10 +427,10 @@ Reasons `dev rename` refuses, all before anything changes:
 | Something inside it | Submodules fetched there, which git cannot move, or another git worktree in the folder |
 | The name | None git takes for a branch, in the way of another branch (`feat` and `feat/x`), or taken by a branch, folder, worktree, or session, or by an agent that runs on; where the file system does not tell case apart, also in another case |
 | A program in a pane | Anything but an idle shell and the agents |
-| An agent that cannot come back | Any other than Claude Code and Codex; one that is not idle, or whose conversation is not certain, as of every Codex on macOS; one whose pane was closed or shows it by `dev __attach`; one started with an option `dev` does not know, or that names the old folder. Each is listed with the way on |
+| An agent that cannot come back | Any other than Claude Code and Codex; one that is not idle, or whose conversation is not certain, as of every Codex on macOS; one whose pane was closed or shows it by `dev __attach`; one started with an option `dev` does not know, or that names the old folder, also as `../<old>`. Each is listed with the way on |
 | Run by an agent | `dev rename` is for you to run in a shell |
 
-When `dev rename` is stopped on the way, `dev <branch>`, `dev rm`, and `dev close` refuse for both names, and the same command again does the rest. Stopped before the folder moved, it leaves everything as it was, and the agents it ended start again there.
+When `dev rename` is stopped on the way, whatever opens, closes, or removes the worktree refuses for both names (`dev <branch>`, the picker, `dev -a`, `dev <repo>/<name>` outside a repository, `dev close`, `dev rm`), and the same command again does the rest. Stopped before the folder moved, it leaves everything as it was, and the agents it ended start again there. A branch with the new name that was made in between is left alone: the command says so and waits for you to rename or delete it.
 
 ## Removing worktrees (`dev rm`)
 

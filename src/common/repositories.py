@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from common.runtime import LOCK, NAMES, Fail, git, held, ident, run, same, slug
+from common.runtime import LOCK, NAMES, Fail, git, held, ident, lock_file, run, same, slug
 
 def worktrees(where, timeout=None):
     """git worktree list --porcelain as dicts, the main checkout first.
@@ -103,6 +103,13 @@ def worktree_lock(main, folder):
     """Held for all of a dev <branch> or dev rm of the worktree whose folder is folder, hook, picker,
     fetches and archiving included; another dev of that worktree waits, others go on."""
     return held(f"worktree-{repo_key(main)}-{folder}", f"another dev of the worktree {folder}")
+
+
+def worktree_locks(main, folders):
+    """worktree_lock of each of folders, in the order every dev takes them in, and once for two names that are one file, as Old
+    and old can be."""
+    files = {lock_file(f"worktree-{repo_key(main)}-{folder}").stat().st_ino: folder for folder in folders}
+    return [worktree_lock(main, folder) for _, folder in sorted(files.items())]
 
 
 def record(main, name):
