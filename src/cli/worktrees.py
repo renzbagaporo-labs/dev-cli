@@ -10,6 +10,7 @@ from cli.archive import set_up_dev
 from cli.branches import add, full
 from common.agents import hc_agents, move_agents
 from common.names import refuse_running, unseen
+from common.renames import refuse_unfinished
 from common.repositories import (
     claimed, configured_name, dev_worktrees, everywhere, foreign, label, main_checkout, named, names_of, owner, record, repo, repo_lock,
     require_repo, valid_name, worktree_lock, worktrees,
@@ -92,6 +93,7 @@ def cmd_open(branch, base):
 
 def open_worktree(main, branch, base):
     """The worktree of branch, made, with its .dev/, when there is none; its path."""
+    refuse_unfinished(main, branch)
     entries = worktrees(main)
     entry = named(entries, branch)
     if entry and entry.get("locked") == LOCK and not os.path.isdir(entry["worktree"]):

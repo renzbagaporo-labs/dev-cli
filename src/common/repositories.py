@@ -41,6 +41,13 @@ def find(entries, path):
     return next((entry for entry in entries if same(entry["worktree"], path)), None)
 
 
+def within(path):
+    """The folders of the worktrees that lie in the one at path; by path component, never itself, and only those there."""
+    here = Path(os.path.realpath(path))
+    return [entry["worktree"] for entry in worktrees(path) if os.path.isdir(entry["worktree"])
+            and here in Path(os.path.realpath(entry["worktree"])).parents]
+
+
 def named(entries, name):
     """The repo's worktree for name, found among those git lists, wherever it is: the one with the
     branch name checked out, as after git branch -m in it, else the one in the folder named for it."""
@@ -48,9 +55,9 @@ def named(entries, name):
             or next((entry for entry in entries[1:] if Path(entry["worktree"]).name == ident(name)), None))
 
 
-def called(main, entries, name, command):
-    """named, for dev close and dev rm, the command, which go by what you see: the branch, or the folder's name. None
-    without one; Fail for one that has another branch checked out than name says."""
+def called(main, entries, name, command, more=""):
+    """named, for dev close, dev rm and dev rename, the command, with more after the name, which go by what you see: the branch,
+    or the folder's name. None without one; Fail for one that has another branch checked out than name says."""
     entry = named(entries, name)
     if not entry or "branch" not in entry or entry["branch"] == f"refs/heads/{name}":
         return entry
@@ -62,7 +69,7 @@ def called(main, entries, name, command):
         return entry
     other = label(entry) if ident(label(entry)) == folder else folder
     # The folder's own name, a branch still, is what was typed: switching back is the way.
-    hint = f"git -C {entry['worktree']} switch {name} first" if other == name else f"dev {command} {other}"
+    hint = f"git -C {entry['worktree']} switch {name} first" if other == name else f"dev {command} {other}{more}"
     raise Fail(f"{entry['worktree']} has {label(entry)} checked out, not {name}; {hint}")
 
 

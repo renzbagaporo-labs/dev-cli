@@ -9,10 +9,11 @@ from cli.archive import archive_sessions, latest_archive, new_archive
 from cli.branches import born, remove_branch
 from common.agents import kill_agents
 from common.names import refuse_running, still_running
+from common.renames import refuse_unfinished
 from common.repositories import (
-    called, dev_worktrees, find, foreign, label, main_checkout, repo, repo_lock, worktree_lock, worktrees,
+    called, dev_worktrees, find, foreign, label, main_checkout, owner, repo, repo_lock, within, worktree_lock, worktrees,
 )
-from common.runtime import ARCHIVE, LOCK, Fail, git, refuse, slug, tmux
+from common.runtime import ARCHIVE, LOCK, NAMES, Fail, git, refuse, slug, tmux
 from common.sessions import (
     client_session, clients_of, dev_sessions, is_dev_session, keyed, kill_session, made_session,
     managed_sessions, pick, plain, session, session_for,
@@ -53,6 +54,7 @@ def cmd_rm(name, delete_branch, keep_tmp):
             return
         entry = find(entries, choice[2])
     else:
+        refuse_unfinished(main, name)
         entry = called(main, entries, name, "rm")
         if not entry:
             gone = session_for(main, None, name)
@@ -76,13 +78,8 @@ def refusals(path, present, name, full):
     if present:
         refuse(git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none").stdout,
                f"{path} has uncommitted changes:")
-        # A worktree inside it, as an agent makes one under .dev/tmp/<task>/, goes with it, work and all;
-        # by path component, never the worktree itself, and only one whose folder is there.
-        here = Path(os.path.realpath(path))
-        refuse("\n".join(e["worktree"] for e in worktrees(path) if os.path.isdir(e["worktree"])
-                         and Path(os.path.realpath(e["worktree"])) != here
-                         and Path(os.path.realpath(e["worktree"])).is_relative_to(here)),
-               f"these worktrees are inside {path} and would be deleted with it; git worktree remove each first:")
+        # A worktree inside it, as an agent makes one under .dev/tmp/<task>/, goes with it, work and all.
+        refuse("\n".join(within(path)), f"these worktrees are inside {path} and would be deleted with it; git worktree remove each first:")
         # Each worktree has its own submodule clones, deleted with it.
         refuse(git(path, "submodule", "--quiet", "foreach", "--recursive",
                    'git rev-list --all --not --remotes --tags | sed "s|^|$displaypath |"').stdout,
@@ -110,6 +107,7 @@ def remove(main, entry, delete_branch, keep_tmp):
 def locked_remove(main, entry, delete_branch, keep_tmp):
     path = Path(entry["worktree"])
     name = session(main, path)
+    refuse_unfinished(main, path.name)
 
     # Every refusal first; nothing has changed yet when one fires.
     present = path.is_dir()
@@ -140,7 +138,7 @@ def locked_remove(main, entry, delete_branch, keep_tmp):
     try:
         if not real_dev and not linked:
             into = latest_archive(target.parent) or into
-        resumes, top = archive_sessions(path, into)
+        resumes, top = archive_sessions(main, path, into)
     except Exception as error:
         print(f"dev: warning: could not archive the agent sessions: {str(error) or type(error).__name__}",
               file=sys.stderr)
@@ -235,6 +233,8 @@ def end_session(agents, full, main, message):
 
 def cmd_close(name, force):
     main = main_checkout()
+    if main and name:
+        refuse_unfinished(main, name)
     if name is None:
         full = client_session()
         if not full or not is_dev_session(full):
@@ -259,6 +259,10 @@ def cmd_close(name, force):
         open_name, full = name, keyed(name)
     if name is None:
         name = open_name = full[3:]
+    repo_name, _, folder = open_name.partition("/")
+    for one in [file.name for file in NAMES.iterdir() if slug(file.name) == repo_name] if folder and NAMES.is_dir() else []:
+        if os.path.isdir(holder := owner(one) or ""):
+            refuse_unfinished(Path(holder), folder)
     if not force:
         refuse_running(open_name, name, full, f"tmux session {full} is still running, window.pane and command; dev close -f "
                                               "ends it anyway:")

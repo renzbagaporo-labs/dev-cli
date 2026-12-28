@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from common.names import claude_home, codex_home, codex_meta
+from common.renames import FILE, conversations, notes_of, write_notes
 from common.repositories import repo
 from common.runtime import ARCHIVE, DATA
 
@@ -39,6 +40,8 @@ def set_up_dev(main, path):
     latest = latest_archive(ARCHIVE / repo(main) / path.name)
     if latest:
         shutil.move(str(latest), dev)
+        if (dev / "sessions" / FILE).is_file():
+            shutil.move(str(dev / "sessions" / FILE), notes_of(path))
         print(f"dev: restored .dev/ from {latest}", file=sys.stderr)
     # An archive holds what .dev/ held, or only sessions/ when the worktree had no .dev/.
     for name in ("notes", "resources", "outputs", "tmp"):
@@ -132,39 +135,58 @@ def first_cwd(log, lines=200):
     return None
 
 
-def in_folder(cwd, paths, command):
-    """command, run from cwd when that is a folder in the worktree: Claude Code and Grok look a
-    session up by the folder they run in."""
-    if not cwd or cwd in paths:
-        return command
-    return f"cd {shlex.quote(cwd)} && {command}"
+class Whose:
+    """Which sessions are the worktree's at path: those run in it or in a folder in it, but for another worktree's, and those
+    dev rename noted as its own."""
+
+    def __init__(self, main, path):
+        # git names the worktree by the path it was given; an agent records the one getcwd() returns.
+        self.paths = list(dict.fromkeys([str(path), os.path.realpath(path)]))
+        self.own, self.folders, self.others = conversations(main, path)
+
+    def has(self, session, cwd):
+        return session in self.own or session not in self.others and under(cwd, self.paths)
+
+    def now(self, cwd):
+        """The folder cwd by the name it has since dev rename."""
+        had = next((had for had in self.folders if under(cwd, [had])), None)
+        return self.paths[0] + cwd[len(had):] if had and not under(cwd, self.paths) else cwd
+
+    def there(self, cwd, command):
+        """command, run from cwd when that is a folder in the worktree: Claude Code and Grok look a
+        session up by the folder they run in."""
+        cwd = self.now(cwd)
+        if not under(cwd, self.paths) or cwd in self.paths:
+            return command
+        return f"cd {shlex.quote(cwd)} && {command}"
 
 
-def claude_sessions(paths):
+def claude_sessions(whose):
     # Claude Code keeps a folder per directory, its path with every other character than a letter
     # or digit made -, and in it <id>.jsonl per session, beside an <id>/ holding its subagents' logs.
     # Several paths make one name, feat.1 and feat-1 alike, and a folder in the worktree makes the
     # name and more, so the cwd the transcript records decides; a transcript recording none counts
     # only in the folder named for the worktree itself.
     projects = claude_home() / "projects"
-    names = {re.sub(r"[^A-Za-z0-9]", "-", str(p)) for p in paths}
+    names = {re.sub(r"[^A-Za-z0-9]", "-", p) for p in whose.paths}
     # A name longer than 200 characters Claude Code cuts there and ends with a hash of the path.
     starts = {f"{n}-" for n in names} | {n[:200] for n in names if len(n) > 200}
-    folders = [f for f in (sorted(projects.iterdir()) if projects.is_dir() else [])
-               if f.name in names or any(f.name.startswith(start) for start in starts)]
-    for folder in folders:
+    for folder in sorted(projects.iterdir()) if projects.is_dir() else []:
+        near = folder.name in names or any(folder.name.startswith(start) for start in starts)
         for log in sorted(folder.glob("*.jsonl")):
+            if not near and log.stem not in whose.own:
+                continue
             try:
                 cwd = first_cwd(log)
                 when = log.stat().st_mtime
             except OSError:
                 continue
-            if under(cwd, paths) if cwd else folder.name in names:
-                yield {"cli": "claude", "copy": [log, folder / log.stem],
-                       "resume": in_folder(cwd, paths, f"claude --resume {log.stem}"), "when": when}
+            if whose.has(log.stem, cwd or (whose.paths[0] if folder.name in names else None)):
+                yield {"cli": "claude", "id": log.stem, "copy": [log, folder / log.stem],
+                       "resume": whose.there(cwd, f"claude --resume {log.stem}"), "when": when}
 
 
-def codex_sessions(paths):
+def codex_sessions(whose):
     # Codex files sessions by date; the first line of each names the folder it ran in and whether it is one of yours.
     codex = codex_home()
     for log in sorted(itertools.chain((codex / "sessions").glob("*/*/*/rollout-*.jsonl"),
@@ -174,28 +196,31 @@ def codex_sessions(paths):
             when = log.stat().st_mtime
         except OSError:
             continue
-        if under(meta.get("cwd"), paths) and isinstance(meta.get("id"), str):
-            yield {"cli": "codex", "copy": [log], "resume": None if meta["sub"] else f"codex resume {meta['id']}",
+        cwd, sid = meta.get("cwd"), meta.get("id")
+        if isinstance(sid, str) and whose.has(sid, cwd):
+            # Of a session from before dev rename it would ask which folder, with the one that is gone first.
+            where = f"-C {shlex.quote(whose.now(cwd))} " if sid in whose.own and isinstance(cwd, str) else ""
+            yield {"cli": "codex", "id": sid, "copy": [log], "resume": None if meta["sub"] else f"codex resume {where}{sid}",
                    "when": when}
 
 
-def grok_sessions(paths):
+def grok_sessions(whose):
     # Grok keeps a folder per directory, its path URL-encoded, holding a folder per session with its
     # subagents' sessions inside.
     root = Path(os.environ.get("GROK_HOME") or Path.home() / ".grok") / "sessions"
     for folder in sorted(root.iterdir() if root.is_dir() else []):
         cwd = unquote(folder.name)
-        if folder.is_dir() and under(cwd, paths):
-            for one in sorted(f for f in folder.iterdir() if f.is_dir()):
+        if folder.is_dir():
+            for one in sorted(f for f in folder.iterdir() if f.is_dir() and whose.has(f.name, cwd)):
                 try:
                     when = one.stat().st_mtime
                 except OSError:
                     continue
-                yield {"cli": "grok", "copy": [one], "resume": in_folder(cwd, paths, f"grok --resume {one.name}"),
+                yield {"cli": "grok", "id": one.name, "copy": [one], "resume": whose.there(cwd, f"grok --resume {one.name}"),
                        "when": when}
 
 
-def agy_sessions(paths):
+def agy_sessions(whose):
     # agy lists its conversations, each with the folders it worked in, in one database, and keeps
     # each in its own database, notes and folder.
     agy = Path.home() / ".gemini/antigravity-cli"
@@ -209,41 +234,42 @@ def agy_sessions(paths):
         except (TypeError, ValueError):
             continue
         db = agy / "conversations" / f"{cid}.db"
-        if any(under(f, paths) for f in folders):
+        if any(whose.has(cid, f) for f in folders):
             try:
                 when = max(f.stat().st_mtime for f in (db, agy / "brain" / cid) if f.exists())
             except (OSError, ValueError):
                 continue
-            yield {"cli": "agy", "copy": [db, agy / "annotations" / f"{cid}.pbtxt", agy / "brain" / cid],
+            yield {"cli": "agy", "id": cid, "copy": [db, agy / "annotations" / f"{cid}.pbtxt", agy / "brain" / cid],
                    "resume": None if parent else f"agy --conversation {cid}", "when": when}
 
 
-def opencode_sessions(paths):
+def opencode_sessions(whose):
     # opencode keeps every session in one database, so each is kept as its export, which opencode
     # makes from the copy dev reads, its data and state folders there and no plugins loaded.
     db = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "opencode/opencode.db"
     for sid, parent, directory, updated in read_db(db, "SELECT id, parent_id, directory, time_updated FROM session"):
-        if isinstance(sid, str) and re.fullmatch(r"[\w-]+", sid) and under(directory, paths):
+        if isinstance(sid, str) and re.fullmatch(r"[\w-]+", sid) and whose.has(sid, directory):
             when = updated / 1000 if isinstance(updated, (int, float)) else time.time()
             home = snapshot(db).parent.parent
+            # It goes on with a session only in the folder it has for it, which an import makes the one it runs in.
+            moved = whose.now(directory) != directory
+            resume = f"opencode import .dev/sessions/opencode/{sid}.json && opencode -s {sid}" if moved else f"opencode -s {sid}"
             yield {"cli": "opencode", "export": ["opencode", "export", "--pure", sid], "id": sid,
                    "env": {"XDG_DATA_HOME": str(home), "XDG_STATE_HOME": str(home / "state")},
-                   "resume": None if parent else f"opencode -s {sid}", "when": when}
+                   "resume": None if parent else resume, "when": when}
 
 
-def agent_sessions(path):
-    """Each claude, codex, grok, agy and opencode session run in the worktree at path, or in a folder in it.
+def agent_sessions(main, path):
+    """Each claude, codex, grok, agy and opencode session of the worktree of main at path, as Whose has it.
 
-    A dict per session: cli; copy, the files and folders to copy; export, a command printing the
+    A dict per session: cli; id; copy, the files and folders to copy; export, a command printing the
     session to keep in <id>.json; resume, the command resuming it, None for a subagent's; when.
     A store that cannot be read is skipped with a warning.
     """
-    # git names the worktree by the path it was given; an agent records the one getcwd() returns.
-    paths = list(dict.fromkeys([str(path), os.path.realpath(path)]))
-    found = []
+    whose, found = Whose(main, path), []
     for reader in (claude_sessions, codex_sessions, grok_sessions, agy_sessions, opencode_sessions):
         try:
-            found.extend(reader(paths))
+            found.extend(reader(whose))
         except Exception as error:
             print(f"dev: warning: could not read the {reader.__name__.split('_')[0]} sessions: {error}",
                   file=sys.stderr)
@@ -324,21 +350,21 @@ def stamp(when):
         return "????-??-?? ??:??"
 
 
-def archive_sessions(path, target):
-    """Copy the agent sessions run in the worktree at path to target/sessions/.
+def archive_sessions(main, path, target):
+    """Copy the agent sessions of the worktree of main at path to target/sessions/.
 
     Return the lines of its index.txt, oldest first, and how many sessions with a resume command
     this run copied. A file that fails to copy is left out with a warning; the rest of its session
     is still copied.
     """
     try:
-        return copy_sessions(path, target)
+        return copy_sessions(main, path, target)
     finally:
         drop_snapshots()
 
 
-def copy_sessions(path, target):
-    found = agent_sessions(path)
+def copy_sessions(main, path, target):
+    found = agent_sessions(main, path)
     if not found:
         return [], 0
     # All exports together get five minutes, so a hung opencode holds dev rm up that long at most.
@@ -352,6 +378,10 @@ def copy_sessions(path, target):
     sessions.mkdir(mode=0o700, parents=True, exist_ok=True)
     # A .dev/ made before dev archived sessions, which a refusal now may leave in place.
     ignore_sessions(target)
+    # What dev rename noted goes with them, for the worktree dev <branch> restores and against one with the old name.
+    own, folders, _ = conversations(main, path)
+    if own:
+        write_notes(sessions / FILE, {"conversations": sorted(own), "folders": folders})
     copied = []
     for found_one in found:
         folder = sessions / found_one["cli"]
@@ -382,13 +412,9 @@ def copy_sessions(path, target):
         return [], 0
     index = sessions / "index.txt"
     # A .dev/ restored from the archive brings the sessions archived before; they stay listed.
-    kept = {line.split("  ", 1)[1]: line for line in
-            (index.read_text(encoding="utf-8", errors="replace").splitlines() if index.is_file() else [])
-            if "  " in line and not line.startswith("#")}
-    for found_one in copied:
-        if found_one["resume"]:
-            kept[found_one["resume"]] = f"{stamp(found_one['when'])}  {found_one['resume']}"
-    lines = sorted(kept.values())
+    lines = [line for line in (index.read_text(encoding="utf-8", errors="replace").splitlines() if index.is_file() else [])
+             if "  " in line and not line.startswith("#") and not any(line.endswith(f" {one['id']}") for one in copied)]
+    lines = sorted(lines + [f"{stamp(one['when'])}  {one['resume']}" for one in copied if one["resume"]])
     try:
         index.write_text(
             f"# Agent sessions run in {path}; run a command there to resume one. Each CLI resumes from its\n"
