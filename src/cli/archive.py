@@ -365,7 +365,8 @@ def archive_sessions(main, path, target):
 
 def copy_sessions(main, path, target):
     found = sorted(agent_sessions(main, path), key=lambda one: one["when"])
-    if not found:
+    own, folders, _ = conversations(main, path)
+    if not found and not own:
         return [], 0
     # All exports together get five minutes, so a hung opencode holds dev rm up that long at most.
     deadline = time.monotonic() + 300
@@ -379,7 +380,6 @@ def copy_sessions(main, path, target):
     # A .dev/ made before dev archived sessions, which a refusal now may leave in place.
     ignore_sessions(target)
     # What dev rename noted goes with them, for the worktree dev <branch> restores and against one with the old name.
-    own, folders, _ = conversations(main, path)
     if own:
         write_notes(sessions / FILE, {"conversations": sorted(own), "folders": folders})
     copied = {}  # Of a session kept in two places the later one, as its copy.

@@ -117,6 +117,13 @@ class WordsTests(unittest.TestCase):
             self.assertIn(args.split()[0], str(refused.exception))
 
 
+    def test_what_an_agent_is_started_again_with_is_read_only_in_the_shape_it_has(self):
+        good = {"pid": 1, "args": [], "notes": "x"}
+        for said, read in ((json.dumps(good), good), ("12", {}), ("no", {}), ("[]", {}), ('{"pid": "1", "args": [], "notes": "x"}', {}), ('{"pid": 1}', {})):
+            self.assertEqual(read, agents.returns({"labels": {"dev.again": said}}))
+        self.assertEqual({}, agents.returns({"labels": {}}))
+
+
 class RenameCase(DevCase):
     def state(self):
         """All that dev rename changes, to see that it did not."""
@@ -219,6 +226,17 @@ class RenameTests(RenameCase):
         self.git("branch", "-m", "feat-x", "better", where=self.wt("feat_x"))
         self.dev("rename", "feat_x", "better")
         self.assert_named("better")
+
+    def test_a_branch_whose_name_only_begins_the_same_keeps_its_settings(self):
+        for old, new in (("v1", "v2"), ("feat", "other")):
+            near = [f"{old}.1", f"{old}-1"]
+            self.dev(old)
+            self.git("config", "--remove-section", f"branch.{old}", check=False)
+            for one in near:
+                self.git("config", f"branch.{one}.devBase", f"refs/heads/{one}")
+            self.dev("rename", old, new)
+            self.assert_named(new)
+            self.assertEqual([f"refs/heads/{one}" for one in near], [self.git("config", f"branch.{one}.devBase").stdout.strip() for one in near])
 
     def test_the_remote_branch_stays_with_the_commands_that_rename_it(self):
         self.dev("old")
@@ -375,6 +393,22 @@ class AgentTests(RenameCase):
         for kind in ("claude", "codex", "agy"):
             (self.root / "bin" / kind).write_text(KEEPS)
 
+    def silent_when(self, when, says="raise agents.HcSilent()"):
+        """The words that run dev as dev does, but herdr-core does what says says where when, of method and given, holds."""
+        file = self.root / "met.py"
+        file.write_text(MEETS.format(src=str(DEV.parent), meet=f"""def meet(method, given):
+            if {when}:
+                {says}"""))
+        return f"{sys.executable} {file}"
+
+    def noted_and_running(self):
+        """Have dev rename note the agents of old and leave them running, as when one ends late."""
+        said = self.meeting("""def meet(method, given):
+            rename.ENDS = 0.5
+            if method == "terminal.kill":
+                return {}""", "old", "new")
+        self.assertIn("has not ended in", said.stderr)
+
     def start(self, branch, line, sub="", prefix=""):
         """The agent line starts, in a window of its own; its name in herdr-core."""
         folder = self.wt(branch) / sub
@@ -523,13 +557,14 @@ class AgentTests(RenameCase):
     def test_an_agent_that_turns_to_work_meanwhile_stops_it_and_the_ended_one_comes_back(self):
         self.dev("old")
         one, two = self.start("old", "claude"), self.start("old", "claude --verbose")
+        shown = self.shown(one)
         said = self.meeting(f"""def meet(method, given):
             if method == "terminal.kill":
                 real("terminal.send", terminal={two!r}, text="work")
                 while next(t for t in agents.hc_agents() if t["name"] == {two!r})["status"]["state"] != "working":
                     time.sleep(0.05)""", "old", "new")
         self.assertEqual(1, said.returncode, said.stdout + said.stderr)
-        self.assertIn(f"as soon as they have ended: {self.shown(one)}", said.stderr)
+        self.assertIn(f"as soon as they have ended: {shown}", said.stderr)
         self.assertIn("it is working, not idle", said.stderr)
         self.wait_for(lambda: len(self.starts()) == 3 and one in self.live(), "the first to come back")
         self.assertEqual((self.starts()[0]["own"], str(self.wt("old"))), (self.starts()[2]["own"], self.starts()[2]["cwd"]))
@@ -617,6 +652,16 @@ class AgentTests(RenameCase):
             self.assertIn("a branch new was made meanwhile", self.dev("rename", "old", "new", ok=False))
             self.assertEqual("old", self.branch("new"))
         self.git("branch", "-D", "new")
+        self.git("branch", "old", commit)
+        self.git("switch", "-q", "-c", "third", where=self.wt("new"))
+        said = self.dev("rename", "old", "new", ok=False)
+        self.assertIn("has third checked out", said)
+        self.sh("sh", "-c", re.search("git -C .*", said)[0])
+        # And one of the old name, once git has renamed it.
+        self.git("branch", "-m", "old", "new")
+        self.git("branch", "old", "main")
+        self.assertIn("a branch old was made meanwhile", self.dev("rename", "old", "new", ok=False))
+        self.git("branch", "-D", "old")
         self.dev("rename", "old", "new")
         self.assert_named("new")
         self.assertEqual(commit, self.git("rev-parse", "new").stdout.strip())
@@ -681,6 +726,76 @@ class AgentTests(RenameCase):
         self.assert_named("new")
         self.assertEqual("more", self.git("show", "new:first.txt").stdout)
 
+    def test_an_agent_left_or_not_known_to_have_ended_has_its_whole_command_in_the_pane(self):
+        for leaves, silent, says in ((True, False, "was to end for dev rename"), (True, True, "gives no answer"), (False, True, "gives no answer")):
+            with self.subTest(leaves=leaves, silent=silent):
+                self.dev("old")
+                quiet = self.root / "quiet"
+                program = self.silent_when(f"os.path.exists({str(quiet)!r}) and method != 'terminal.get'")
+                pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/old')}:", "-c", str(self.wt("old"))).stdout.strip()
+                self.sh("tmux", "send-keys", "-t", pane, f"export PATH={self.root / 'bin'}:$PATH; {program} __agent codex --search", "Enter")
+                self.wait_for(lambda: any("Job" in str(t.get("title")) for t in self.hc_live()), "codex")
+                [name] = self.live()
+                self.noted_and_running()
+                own, before = self.starts()[-1]["own"], len(self.starts())
+                quiet.touch() if silent else None
+                self.sh("tmux", "send-keys", "-t", pane, "C-\\") if leaves else self.quit(name)
+                screen = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-S", "-", "-t", pane).stdout
+                self.wait_for(lambda: says in screen(), "what it says")
+                self.assertIn(f"cd {self.wt('old')} && codex resume -C {self.wt('old')} {own} --search", screen())
+                self.assertEqual(before, len(self.starts()))
+                quiet.unlink(missing_ok=True)
+                self.dev("close", "-f", "old")
+
+    def test_a_long_prompt_or_option_stops_no_agent_and_the_prompt_is_not_kept(self):
+        self.dev("old")
+        (self.root / "long").write_text("prompt " * 15000)
+        prompted = self.start("old", f"claude --verbose \"$(cat {self.root / 'long'})\"")
+        valued = self.start("old", f"claude --append-system-prompt \"$(cat {self.root / 'long'})\"")
+        self.assertEqual(["--verbose"], json.loads(self.live()[prompted]["labels"]["dev.again"])["args"])
+        self.dev("rename", "old", "new", "--yes")
+        self.back([prompted, valued], "proj/new")
+        self.assertEqual([105000], [len(one["args"][-1]) for one in self.starts()[2:] if "--append-system-prompt" in one["args"]])
+
+    def test_an_agent_started_once_a_rename_was_stopped_comes_back_too(self):
+        self.dev("old")
+        self.meeting("def meet(method, given): pass\nrename.rename_branch = lambda *given: os._exit(9)", "old", "new")
+        name = self.start_agent(self.pane_of("proj/old"))
+        self.dev("rename", "old", "new")
+        self.dev("rename", "new", "newer", "--yes")
+        self.back([name], "proj/newer")
+        self.assertEqual(2, len(self.starts()))
+
+    def test_a_name_that_the_agent_itself_has_already_starts_no_second(self):
+        self.dev("old")
+        program = self.silent_when('method == "terminal.run"', "real(method, **given); raise agents.HcRefused(method, {'data': {'kind': 'name_taken'}})")
+        self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"), f"export PATH={self.root / 'bin'}:$PATH; {program} __agent claude", "Enter")
+        self.wait_for(lambda: self.live() and self.starts(), "it")
+        time.sleep(1)
+        self.assertEqual((1, 1), (len(self.live()), len(self.starts())))
+
+    def test_what_git_began_while_the_question_was_open_stops_it(self):
+        self.dev("old")
+        self.start("old", "claude")
+        pane = self.pane_of("proj/old")
+        screen = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", pane).stdout
+        self.sh("tmux", "send-keys", "-t", pane, f"{sys.executable} {DEV} rename old new", "Enter")
+        self.wait_for(lambda: "[y/N]" in screen(), "the question")
+        self.git("bisect", "start", where=self.wt("old"))
+        self.sh("tmux", "send-keys", "-t", pane, "y", "Enter")
+        self.wait_for(lambda: "a git bisect is under way" in screen(), "the answer")
+        self.assertEqual(1, len(self.starts()))
+
+    def test_whose_the_conversations_are_is_kept_when_the_stores_have_none(self):
+        self.dev("old")
+        self.start("old", "claude")
+        self.dev("rename", "old", "new", "--yes")
+        self.wait_for(lambda: len(self.starts()) == 2, "the agent")
+        self.dev("close", "-f", "new")
+        self.sh("rm", "-r", str(self.home / ".claude"))
+        self.dev("rm", "new")
+        self.assertEqual([self.starts()[0]["own"]], renames.read_notes(self.archives("new")[-1] / "sessions/dev-rename")["conversations"])
+
     def test_a_start_whose_answer_is_late_is_not_repeated(self):
         self.dev("old")
         late = self.root / "late.py"
@@ -697,6 +812,7 @@ class AgentTests(RenameCase):
                 screen = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", pane).stdout
                 self.wait_for(lambda: len(self.live()) == len(self.starts()) == 1 if live else "\nover" in screen(), "it")
                 self.assertIn(says, screen())
+                self.assertEqual(not live, "dev __attach dev-claude-" in screen())
                 self.assertEqual(("x", live, live), ((self.root / "runs").read_text(), len(self.starts()), len(self.live())), screen())
                 self.dev("close", "-f", "old")
                 self.dev("old")

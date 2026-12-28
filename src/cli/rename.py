@@ -1,7 +1,6 @@
 """dev rename: a worktree's folder, session and branch by another name, with its .dev/, its archive and its agents."""
 
 import contextlib
-import json
 import os
 import re
 import shlex
@@ -10,7 +9,7 @@ import time
 from pathlib import Path
 
 from cli.archive import agent_sessions, drop_snapshots
-from common.agents import RESUMED, HcDown, HcRefused, again, hc_agents, hc_call, move_agents
+from common.agents import RESUMED, HcDown, HcRefused, again, hc_agents, hc_call, move_agents, returns
 from common.caller import caller
 from common.names import Titles, clean, live_agents, shown_by, what_runs
 from common.renames import all_notes, notes_of, read_notes, refuse_unfinished, take_agent, to_finish, unfinished, write_notes
@@ -45,6 +44,7 @@ def cmd_rename(names, yes):
         locks.enter_context(repo_lock(main))
         # No agent starts from here on, also none that this ends, whose pane waits for the lock; a dev rename that is killed frees it.
         locks.enter_context(held("agents", "an agent to start"))
+        at_work(file, doing["new"] if stopped else doing["old"])
         if not stopped:
             refusals(main, file, doing)
             if moves:
@@ -77,7 +77,6 @@ def which(main, old, new):
             return file, doing
     if old:
         refuse_unfinished(main, old)
-    refuse_unfinished(main, new)
     if entries[0].get("branch") == f"refs/heads/{old}" if old else here == session(main, main):
         raise Fail(f"{main} is the main checkout, which dev rename leaves alone; git branch -m renames its branch")
     entry = called(main, entries, old, "rename", f" {new}") if old else next(
@@ -91,9 +90,7 @@ def which(main, old, new):
         raise Fail(f"{path} belongs to {other}, of which this is a copy; dev rename it there")
     if not (file := notes_of(path)):
         raise Fail(f"{path} is gone or no worktree any more; dev rm {label(entry)} removes what is left of it")
-    busy = next((what for name, what in UNDER_WAY.items() if (file.parent / name).exists()), None)
-    if busy:
-        raise Fail(f"a git {busy} is under way in {path}; finish or abort it first")
+    at_work(file, path)
     if "branch" not in entry:
         raise Fail(f"{path} has no branch checked out; git switch -c <name> there makes one")
     doing = {"from": label(entry), "to": new, "old": str(path), "new": str(path.with_name(ident(new)))}
@@ -102,8 +99,16 @@ def which(main, old, new):
     return file, doing
 
 
+def at_work(file, path):
+    """Fail while git is in the middle of something in the worktree at path, whose notes are in file."""
+    if busy := next((what for name, what in UNDER_WAY.items() if (file.parent / name).exists()), None):
+        raise Fail(f"a git {busy} is under way in {path}; finish or abort it first")
+
+
 def refusals(main, file, doing):
     """Refuse to rename while something is in the way of the new name, or would not outlive the move."""
+    for name in (doing["from"], doing["to"]):
+        refuse_unfinished(main, name)
     old, new, entries = Path(doing["old"]), Path(doing["new"]), worktrees(main)
     entry = find(entries, old)
     if not entry or entry.get("branch") != f"refs/heads/{doing['from']}":
@@ -165,15 +170,15 @@ def comes_back(agent, running, doing):
     if not own:
         raise Fail("nothing tells for certain which conversation it has; when it is quit it says how to resume it"
                    + (f", to which -C {shlex.quote(doing['new'])} is to be added after dev rename" if kind == "codex" else ""))
-    returns = json.loads(agent["terminal"]["labels"].get("dev.again", "{}"))
-    if not returns:
+    back = returns(agent["terminal"])
+    if not back:
         raise Fail(f"the dev that started it could not tell its worktree, or was of before dev rename{how}")
-    if not any(parent == str(returns["pid"]) and words[1:] == ["attach", agent["ref"]] for parent, words in running.values()):
+    if not any(parent == str(back["pid"]) and words[1:] == ["attach", agent["ref"]] for parent, words in running.values()):
         raise Fail(f"the dev that started it is not in a pane any more{how}")
     if kind == "claude" and not Titles().claude_log(own):
         own = ""  # Nothing was said in it yet.
     try:
-        given, folder = again(kind, returns["args"], own, "")
+        given, folder = again(kind, back["args"], own, "")
     except Fail as error:
         raise Fail(f"{error}{how}")
     here = agent["terminal"].get("cwd") or doing["old"]
@@ -182,7 +187,7 @@ def comes_back(agent, running, doing):
             at = lambda base: os.path.normpath(os.path.join(base, path))
             if in_new(at(here), doing) != at(in_new(here, doing)) or re.search(re.escape(doing["old"]) + r"(?![\w.-])", path):
                 raise Fail(f"it was started with an option that names {doing['old']}{how}")
-    return own, [kind, *again(kind, returns["args"], own, in_new(here, doing))[0]]
+    return own, [kind, *again(kind, back["args"], own, in_new(here, doing))[0]]
 
 
 def in_new(folder, doing):
@@ -297,16 +302,20 @@ def rename_branch(main, doing):
         return
     had, has, head = commit_of(main, old), commit_of(main, new), git(where, "symbolic-ref", "--quiet", "HEAD", check=False).stdout.strip()
     # git removes the one, makes the other and then changes HEAD and the settings, and may have been stopped between any two.
-    if head != f"refs/heads/{new}" and (had or head == f"refs/heads/{old}"):
-        if has and (had or has != doing["commit"]):
-            raise Fail(f"a branch {new} was made meanwhile; rename or delete that one")
+    on = head.removeprefix("refs/heads/")
+    if on not in (old, new):
+        raise Fail(f"{where} has {on or 'no branch'} checked out; this gets it back:\n\n  "
+                   f"git -C {shlex.quote(where)} switch {shlex.quote(new) if has else shlex.quote(old) if had else f'-c {shlex.quote(new)}'}\n")
+    if has and (had or on == old and has != doing["commit"]):
+        raise Fail(f"a branch {old if on == new else new} was made meanwhile; rename or delete that one")
+    if on == old:
         if had or not doing["commit"]:
             git(where, "branch", "-m", old, new)
         else:
             git(where, "update-ref", f"refs/heads/{new}", doing["commit"])
             git(where, "symbolic-ref", "HEAD", f"refs/heads/{new}")
     settings = git(main, "config", "--local", "--null", "--list").stdout.split("\0")
-    if any(line.startswith(f"branch.{old}.") for line in settings) and not commit_of(main, old):
+    if any(line.partition("\n")[0].rpartition(".")[0] == f"branch.{old}" for line in settings) and not commit_of(main, old):
         git(main, "config", "--local", "--rename-section", f"branch.{old}", f"branch.{new}")
         settings = git(main, "config", "--local", "--null", "--list").stdout.split("\0")
     for key, _, value in (line.partition("\n") for line in settings):
