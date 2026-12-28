@@ -54,13 +54,33 @@ def pane_session(pane):
     return next((s for s in [name, *group.split(",")] if is_dev_session(s)), name) or None
 
 
-def kill_session(full):
-    """End the session full. Browsers' terminals on it, which would keep its windows running, first."""
+def end_browsers(full):
+    """End the browsers' terminals on the session full."""
     out = tmux("list-sessions", "-F", "#{session_name}\t#{session_group_list}", check=False).stdout
     for name, _, group in (line.partition("\t") for line in out.splitlines()):
         if name.startswith(WEB) and full in group.split(","):
             tmux("kill-session", "-t", f"={name}", check=False)
+
+
+def kill_session(full):
+    """End the session full. Browsers' terminals on it, which would keep its windows running, first."""
+    end_browsers(full)
     tmux("kill-session", "-t", f"={full}", check=False)
+
+
+def rename_session(full, name, path):
+    """Have the session full be called name, with its key and clients, and path its folder, in which its new windows start.
+    Browsers' terminals end, as their page is that of the old name."""
+    end_browsers(full)
+    if full[3:] != name:
+        tmux("rename-session", "-t", f"={full}", f"{full[:3]}{name}")
+    # Only attaching can set the folder: a client without a screen does, and goes as there is nothing for it to read.
+    server = ["-S", os.environ["TMUX"].rsplit(",", 2)[0]] if os.environ.get("TMUX") else []
+    subprocess.run(["tmux", *server, "-C", "attach-session", "-E", "-f", "ignore-size,no-output,read-only", "-t", f"={full[:3]}{name}",
+                    "-c", str(path)], stdin=subprocess.DEVNULL, capture_output=True,
+                   env={key: value for key, value in os.environ.items() if key not in ("TMUX", "TMUX_PANE")})
+    if not any(own == name and same(at, path) for _, own, at in dev_sessions()):
+        raise Fail(f"tmux did not take {path} as the folder of its session {name}")
 
 
 def clients_of(full):

@@ -42,6 +42,13 @@
       worktree in its sessions/ and the commands that resume them in
       sessions/index.txt, then remove the worktree, its session and, when
       merged, its branch.
+  dev rename [<old>] <new> [--yes]
+      Rename a worktree's folder, tmux session and local branch together, by
+      default those of the session dev runs in. Uncommitted changes, .dev/ and
+      the archive come along, terminals stay attached and the key stays. Idle
+      Claude Code and Codex agents end and start again in their panes with
+      their conversations, which dev asks about first, unless --yes. Refused,
+      with nothing changed, for what would not come along.
   dev name [<name>]
       Print this repository's <repo>, or set it: git config dev.name, so
       worktrees, archive and sessions of two checkouts with the same folder
@@ -109,8 +116,8 @@ Bash completes every argument: dev __complete <words> prints the candidates.
 In a repository, its main checkout or any of its worktrees, dev works on that
 repository. In the main checkout it first runs git worktree repair, which
 reconnects the worktrees after the main checkout moved.
-A branch named ls, rm, name, close, share, tell, mcp, login, init or update
-needs dev -- <branch>.
+A branch named ls, rm, rename, name, close, share, tell, mcp, login, init or
+update needs dev -- <branch>.
 """
 
 import argparse
@@ -123,8 +130,8 @@ from common.repositories import dev_worktrees, label, main_checkout
 from common.runtime import HERE, Fail, git, same, version
 from common.sessions import dev_sessions, managed_sessions
 
-SUBCOMMANDS = ("ls", "rm", "close", "name", "share", "tell", "mcp", "login", "init", "update")
-FLAGS = {"ls": ["-l", "-a"], "rm": ["-D", "--keep-tmp"], "close": ["-f"], "name": [], "init": [], "update": [], "login": ["--off", "--devices", "--forget"],
+SUBCOMMANDS = ("ls", "rm", "rename", "close", "name", "share", "tell", "mcp", "login", "init", "update")
+FLAGS = {"ls": ["-l", "-a"], "rm": ["-D", "--keep-tmp"], "rename": ["--yes"], "close": ["-f"], "name": [], "init": [], "update": [], "login": ["--off", "--devices", "--forget"],
          "share": ["-m", "--from", "--session", "--curl"], "tell": ["--file"], "mcp": [], None: ["--from", "--", "-a", "--version"]}
 
 
@@ -168,9 +175,9 @@ def cmd_complete(words):
     if sub in ("ls", "name", "share", "mcp", "login", "init", "update") or positional:  # Bash completes dev share's file itself.
         return
     if not main:
-        return out(n for _, n, _ in (managed_sessions() if sub == "rm" else dev_sessions()))
+        return out(n for _, n, _ in (managed_sessions() if sub == "rm" else [] if sub == "rename" else dev_sessions()))
     entries = dev_worktrees(main) if sub else []
-    if sub == "rm":
+    if sub in ("rm", "rename"):
         return out(label(e) if "branch" in e else Path(e["worktree"]).name for e in entries[1:])
     if sub == "close":
         paths = [p for _, _, p in dev_sessions()]
@@ -277,6 +284,17 @@ def main(argv):
         args = parser.parse_args(argv[1:])
         from cli.remove import cmd_rm
         return cmd_rm(args.branch, args.delete, args.keep_tmp)
+    if argv[:1] == ["rename"]:
+        parser = argparse.ArgumentParser(prog="dev rename", description="Rename a worktree's folder, session and branch, with "
+                                         "its .dev/, its archive and its agents.", usage="dev rename [-h] [--yes] [<old>] <new>")
+        parser.add_argument("names", nargs="+", metavar="name", help="the branch as it is, by default that of the session dev runs "
+                            "in, and as it is to be called")
+        parser.add_argument("--yes", action="store_true", help="end the agents and start them again without asking")
+        args = parser.parse_args(argv[1:])
+        if len(args.names) > 2:
+            parser.error("takes one name or two")
+        from cli.rename import cmd_rename
+        return cmd_rename(args.names, args.yes)
     if argv[:1] == ["close"]:
         parser = argparse.ArgumentParser(prog="dev close", description="End a worktree's tmux session and "
                                          "keep the worktree; dev <branch> opens the session again.")

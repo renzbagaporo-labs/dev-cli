@@ -1405,7 +1405,7 @@ class CliTests(DevCase):
         self.dev("feat")
         self.dev("main")
         # dev <Tab>: subcommands and local branches; remote-only branches once nothing local matches.
-        self.assertEqual(["close", "feat", "init", "local-only", "login", "ls", "main", "mcp", "name", "rm", "share", "tell", "update"],
+        self.assertEqual(["close", "feat", "init", "local-only", "login", "ls", "main", "mcp", "name", "rename", "rm", "share", "tell", "update"],
                          self.complete(""))
         self.assertEqual(["local-only", "login", "ls"], self.complete("l"))
         self.assertEqual(["remote-only"], self.complete("rem"))
@@ -1417,6 +1417,7 @@ class CliTests(DevCase):
         # rm: worktrees dev made; close: branches whose session is open; flags after a dash.
         self.assertEqual(["feat"], self.complete("rm", ""))
         self.assertEqual({"-D", "--keep-tmp"}, set(self.complete("rm", "-")))
+        self.assertEqual((["feat"], [], ["--yes"]), (self.complete("rename", ""), self.complete("rename", "feat", ""), self.complete("rename", "-")))
         self.assertEqual(["feat", "main"], self.complete("close", ""))
         self.dev("close", "feat")
         self.assertEqual(["main"], self.complete("close", ""))

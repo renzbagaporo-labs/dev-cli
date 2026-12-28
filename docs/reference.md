@@ -17,6 +17,7 @@ Rules, configuration, and edge cases for `dev`. See [README.md](../README.md) fo
 - [Closing and switching tmux sessions](#closing-and-switching-tmux-sessions)
 - [Working across repositories and outside one](#working-across-repositories-and-outside-one)
 - [The list of worktrees and agents (`dev -a`)](#the-list-of-worktrees-and-agents-dev--a)
+- [Renaming worktrees (`dev rename`)](#renaming-worktrees-dev-rename)
 - [Removing worktrees (`dev rm`)](#removing-worktrees-dev-rm)
 - [Archiving and resuming agent sessions](#archiving-and-resuming-agent-sessions)
 - [The browser page](#the-browser-page)
@@ -46,7 +47,7 @@ New worktrees are created at `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>` (d
 
 - `<name>` is the branch converted to a C identifier: every character outside `[A-Za-z0-9_]` becomes `_`, and a leading digit gets a `_` prefix (for example, `feat/my-fix` becomes `feat_my_fix`).
 - The git branch keeps its own name.
-- A branch named `ls`, `rm`, `name`, `close`, `share`, `tell`, `mcp`, `login`, `init`, or `update` requires `dev -- <branch>` (or `dev --from <ref> -- <branch>`).
+- A branch named `ls`, `rm`, `rename`, `name`, `close`, `share`, `tell`, `mcp`, `login`, `init`, or `update` requires `dev -- <branch>` (or `dev --from <ref> -- <branch>`).
 - If `<branch>` is currently checked out in the main checkout and `--from` is not given, `dev <branch>` opens the main checkout's session.
 - Existing worktrees are found through `git worktree list`, matching first by checked-out branch and then by folder basename equal to `<name>`, so a managed worktree located outside `worktrees/` is still found.
 - If a worktree managed by `dev` was deleted from disk outside `dev`, `dev <branch>` removes the stale git entry and creates the worktree again.
@@ -392,6 +393,45 @@ set -g status-right '#[fg=yellow,bold]#(dev __blocked)#[default]#{?#{e|<:#{clien
 
 The last line is tmux's own `status-right` after the count; below 80 columns the count stands alone.
 
+## Renaming worktrees (`dev rename`)
+
+`dev rename` gives a worktree's folder, its tmux session, and its local branch a new name together. Uncommitted changes, `.dev/`, and the [archive](#archiving-and-resuming-agent-sessions) of the old name come along.
+
+```bash
+dev rename feat/login
+dev rename feat/my-fix feat/login
+dev rename --yes feat/my-fix feat/login
+```
+
+- With one name, `dev rename` renames the worktree of the session it runs in; with two, the one `<old>` says, by the same rule as [`dev rm`](#removing-worktrees-dev-rm). The session may be closed.
+- Terminals stay attached and the session keeps its key. New windows open in the new folder, and bash with `dev-shell.bash` corrects `$PWD` at its next prompt; another shell needs `cd -P .` once. Browser terminals on the session end, as the page has another address.
+- When the new name gives the same folder, as `feat-x` for `feat/x`, only the branch is renamed. Nothing moves then, and what runs goes on.
+- `branch.<branch>.devBase` and `dev.base` that name the old branch follow. The branch on the remote stays: `dev rename` prints the commands that rename it, when there is one.
+- What has the old folder's full path in it, such as a virtualenv, has to be made again.
+- An archive the new name has already stays, and the old name's join it.
+
+Agents:
+
+- Idle Claude Code and Codex agents end, and the `dev` in their panes starts them again, in the new folder or the same folder in it, with the environment and the options they were first started with, without the prompt, and with their conversation. A model or mode you chose later in the agent is not among those options. The agent keeps the name `dev` shows, so [`dev tell`](#messages-to-agents-dev-tell) finds it as before.
+- `dev rename` first shows each agent, what it will be started with, and the end of its screen, and asks once. `--yes` skips the question; without a terminal and without `--yes`, it refuses. What is typed in an agent and not sent is lost, and so are the commands it runs in the background; in Claude Code also what arrow up offers and `/rewind` for the edits up to then.
+- `dev` writes nothing to the agents' own stores. `claude --continue` and the list of `claude --resume` leave out conversations from before the rename in the new folder; `claude --resume <id>` goes on with one. `dev rename` prints that command for the latest.
+- When an agent does not start again, its pane has the command to run by hand.
+- The conversations up to the rename stay the worktree's: `dev rm` archives them with it, with commands that work in the new folder, and leaves them out of the archive of a new worktree with the old name. Two kinds do not go on fully there: Grok answers but runs its commands in the old folder, and OpenCode needs the `opencode import` in the command. A conversation that Claude Code branches off one from before the rename counts as run in the old folder.
+
+Reasons `dev rename` refuses, all before anything changes:
+
+| Condition | Details |
+| --- | --- |
+| Not a worktree to rename | The main checkout, a worktree `dev` did not make, one of another repository in a copy, or one whose folder is gone |
+| No branch, or git at work | A detached `HEAD`, or a rebase, merge, cherry-pick, revert, or bisect under way |
+| Something inside it | Submodules fetched there, which git cannot move, or another git worktree in the folder |
+| The name | None git takes for a branch, in the way of another branch (`feat` and `feat/x`), or taken by a branch, folder, worktree, or session, or by an agent that runs on; where the file system does not tell case apart, also in another case |
+| A program in a pane | Anything but an idle shell and the agents |
+| An agent that cannot come back | Any other than Claude Code and Codex; one that is not idle, or whose conversation is not certain, as of every Codex on macOS; one whose pane was closed or shows it by `dev __attach`; one started with an option `dev` does not know, or that names the old folder. Each is listed with the way on |
+| Run by an agent | `dev rename` is for you to run in a shell |
+
+When `dev rename` is stopped on the way, `dev <branch>`, `dev rm`, and `dev close` refuse for both names, and the same command again does the rest. Stopped before the folder moved, it leaves everything as it was, and the agents it ended start again there.
+
 ## Removing worktrees (`dev rm`)
 
 `dev rm [<branch>]` checks that no work will be lost, archives `.dev/` and agent sessions, removes the worktree and its tmux session, and deletes the branch if it is merged into its base.
@@ -437,7 +477,7 @@ During `dev rm`, `dev` copies coding-agent sessions that ran in the worktree (or
 | CLI | Source store | Archived files | Resume command in `index.txt` |
 | --- | --- | --- | --- |
 | Claude Code | `$CLAUDE_CONFIG_DIR/projects/<path>/` (default `~/.claude`, non-alphanumeric chars replaced by `-`) | `<id>.jsonl` and `<id>/` (subagent logs) | `claude --resume <id>` (with `cd <folder> &&` for subdirectories) |
-| Codex | `$CODEX_HOME/sessions/` and `archived_sessions/` (default `~/.codex`) | `rollout-*.jsonl` whose first line names the worktree | `codex resume <id>` |
+| Codex | `$CODEX_HOME/sessions/` and `archived_sessions/` (default `~/.codex`) | `rollout-*.jsonl` whose first line names the worktree | `codex resume <id>`, with `-C <folder>` for one from before [`dev rename`](#renaming-worktrees-dev-rename) |
 | Grok | `$GROK_HOME/sessions/<URL-encoded path>/` (default `~/.grok`) | Session folders (including subagents inside) | `grok --resume <id>` (with `cd <folder> &&` for subdirectories) |
 | Antigravity (`agy`) | `~/.gemini/antigravity-cli/` (matched via `conversation_summaries.db`) | `conversations/<id>.db`, `annotations/<id>.pbtxt`, `brain/<id>/` | `agy --conversation <id>` |
 | OpenCode | `$XDG_DATA_HOME/opencode/opencode.db` (default `~/.local/share`) | `<id>.json` from `opencode export --pure <id>` | `opencode -s <id>` |
@@ -688,7 +728,7 @@ export PATH="$HOME/.local/bin:$PATH"
 . "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/dev"
 ```
 
-- Completion covers subcommands and local branches after `dev` (adding remote-only branches when no local candidate matches), refs after `--from` and `dev init`, managed worktrees after `dev rm`, branches with open sessions after `dev close`, open session names outside a repository, flags after `-`, the names of running agents after `dev tell`, and filenames after `dev share` and `--file`.
+- Completion covers subcommands and local branches after `dev` (adding remote-only branches when no local candidate matches), refs after `--from` and `dev init`, managed worktrees after `dev rm` and `dev rename`, branches with open sessions after `dev close`, open session names outside a repository, flags after `-`, the names of running agents after `dev tell`, and filenames after `dev share` and `--file`.
 - `dev-install` installs the `dev-share` skill (`src/install/dev-share.SKILL.md`) to `~/.agents/skills/dev-share/SKILL.md` and `~/.claude/commands/dev-share.md`, instructing agents to read `.dev/share/log.jsonl` when you send a file and run `dev share <file> -m <note>` when sharing a file with you.
 
 ## Installing, updating, pinning, and rolling back
@@ -783,6 +823,7 @@ scripts/build_release.py v1.0.0 /tmp/dev-release
 | `~/.local/bin/dev` | Symlink to the installed release's `dev` entry point |
 | `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>/` | Worktrees created by `dev` |
 | `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<time>/` | Archived `.dev/` folders and `sessions/` from `dev rm` |
+| `<git-common-dir>/worktrees/<id>/dev-rename` | What `dev rename` noted of a worktree: the conversations that are its own, the folders it had, and what is still to do. `dev rm` keeps it in the archive's `sessions/`, and `dev <branch>` restores it |
 | `$XDG_DATA_HOME/dev-cli/names/<repo>` | Main checkout path that holds the repository name `<repo>` |
 | `$XDG_DATA_HOME/dev-cli/releases/<tag>/` | Installed release files (including `dev`, `dev-install`, and `herdr-core`) |
 | `$XDG_DATA_HOME/dev-cli/share/server.json` | Share server lock file holding its PID and port |
