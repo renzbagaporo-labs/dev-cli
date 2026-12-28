@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -15,8 +16,9 @@ import sys
 import time
 from pathlib import Path
 
+from common.renames import notes_of, read_notes, write_notes
 from common.runtime import DATA, HERE, Fail, git, held, read_lines, run, unmarked
-from common.sessions import client_session, is_dev_session
+from common.sessions import client_session, dev_sessions, is_dev_session
 from common.units import in_unit
 
 AGENTS = r"(claude|codex|agy|cursor|opencode|grok)"
@@ -25,6 +27,7 @@ LASTING = rf"dev-{AGENTS}-([0-9]{{1,9}})"  # An agent's name in herdr-core.
 # worktree, title}, with the title its session has, once another, a minute or more later.
 NAMED = DATA / "agents.jsonl"
 TIME = "%Y-%m-%dT%H:%M:%S%z"
+SOON = 5  # Seconds within which an agent that ends did not start as it should have.
 
 # Agents in hc terminals. In a dev session the shell runs claude, codex and agy through
 # dev __agent, which starts each in a terminal of dev's own herdr-core (hc) server and puts the pane
@@ -62,6 +65,23 @@ MANY = {"claude": {"--add-dir", "--allowedTools", "--allowed-tools", "--betas", 
                    "--mcp-config", "--tools"}, "codex": {"-i", "--image"}}
 MAYBE = {"claude": {"--cloud", "-d", "--debug", "--from-pr", "--prompt-suggestions", "--remote-control", "-r", "--resume",
                     "--teleport", "-w", "--worktree"}, "cursor": {"--resume"}}
+# For dev rename, which starts an agent again. What it leaves out of what the agent was started with, as it picks a session or
+# a folder, or goes with the prompt; what it keeps besides the options with a value above; those of an agent that runs
+# elsewhere; and what goes on with a session in a folder.
+ONCE = {kind: set(words.split()) for kind, words in {
+    "claude": "-c --continue -r --resume --fork-session --session-id --from-pr --teleport -w --worktree -n --name",
+    "codex": "-C --cd --last --all --include-non-interactive -i --image",
+}.items()}
+PLAIN = {kind: set(words.split()) for kind, words in {
+    "claude": "--allow-account-switch --allow-dangerously-skip-permissions --ax-screen-reader --bare --brief --chrome --no-chrome "
+              "--dangerously-skip-permissions --disable-slash-commands --exclude-dynamic-system-prompt-sections --ide --restricted "
+              "--safe-mode --strict-mcp-config --verbose",
+    "codex": "--strict-config --oss --approve-for-me --dangerously-bypass-approvals-and-sandbox --yolo "
+             "--dangerously-bypass-hook-trust --search --no-alt-screen --no-daemon",
+}.items()}
+ELSEWHERE = {"--cloud", "--environment", "--env", "--remote"}
+RESUMED = {"claude": lambda session, folder: ["--resume", session],
+           "codex": lambda session, folder: ["resume", "-C", folder, session]}
 HC_HOME = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "dev-cli/hc"
 HC_SOCKET = HC_HOME / "core.sock"
 # What dev's hc server starts with: enough to run, nothing of the shell that started it, whose
@@ -88,32 +108,56 @@ class HcSilent(Fail):
         super().__init__("herdr-core, which the agents run in, gives no answer")
 
 
-def options_of(kind, args):
-    """(the options, the first argument that is none and no option's value, "" without one) of what an agent is started with."""
-    options, first, rest = set(), "", list(args)
+def parts_of(kind, args):
+    """What an agent is started with, up to a --, [(the names of an option, its words with those of its value)], and no names
+    for an argument that is neither."""
+    parts, rest = [], list(args)
     while rest:
-        name, value, _ = rest.pop(0).partition("=")
+        word = rest.pop(0)
+        name, value, _ = word.partition("=")
         if name == "--":
             break  # What follows is a prompt, whatever it looks like.
+        names, words = {name}, [word]
+        parts.append((names, words))
         if not name.startswith("-") or name == "-":
-            first = first or name
+            names.clear()
             continue
         if not name.startswith("--"):  # One letter or several, the last with its value, as in -cp or -mo3.
+            names.clear()
             for at, letter in enumerate(name[1:], 2):
-                options.add(f"-{letter}")
+                names.add(f"-{letter}")
                 if any(f"-{letter}" in takes.get(kind, ()) for takes in (VALUED, MANY, MAYBE)):
                     name, value = f"-{letter}", name[at:] or value
                     break
-        options.add(name)
         if value:
             continue
-        if name in VALUED.get(kind, ()) or name in MANY.get(kind, ()):
-            rest = rest[1:]
+        if rest and (name in VALUED.get(kind, ()) or name in MANY.get(kind, ())):
+            words.append(rest.pop(0))
         while rest and not rest[0].startswith("-") and (name in MANY.get(kind, ()) or name in MAYBE.get(kind, ())):
-            rest.pop(0)
+            words.append(rest.pop(0))
             if name in MAYBE.get(kind, ()):
                 break
-    return options, first
+    return parts
+
+
+def options_of(kind, args):
+    """(the options, the first argument that is none and no option's value, "" without one) of what an agent is started with."""
+    parts = parts_of(kind, args)
+    return set().union(*(names for names, _ in parts)), next((words[0] for names, words in parts if not names), "")
+
+
+def again(kind, args, session, folder):
+    """(What an agent started with args in folder is started with to go on with its session, "" for a new one, the folder for
+    that): the same options without a prompt. Fail for an option dev does not know, of which nothing tells what it does then."""
+    options, known = [], PLAIN[kind].union(*(takes.get(kind, ()) for takes in (VALUED, MANY, MAYBE))) - ONCE[kind] - ELSEWHERE
+    for names, words in parts_of(kind, args):
+        if names & {"-C", "--cd"}:  # Codex then works there, not where it is started.
+            folder = os.path.join(folder, re.sub("^(--cd=|-C=?)", "", words[-1]))
+        if names and (names <= known or not session and names <= {"-n", "--name"}):  # A session has its name already.
+            options += words
+        elif not names <= ONCE[kind]:
+            raise Fail(f"it was started with {words[0].partition('=')[0]}, which dev cannot start it with again")
+    return [*(RESUMED[kind](session, folder) if session else []), *options], folder
 
 
 def headless(kind, args):
@@ -316,7 +360,8 @@ def memory_limit():
 
 def cmd_agent(kind, args):
     """dev __agent <kind> [args]: the agent in an hc terminal, this pane on it; as it is outside a dev
-    session, off a terminal, for a headless run, or without herdr-core."""
+    session, off a terminal, for a headless run, or without herdr-core. When dev rename ends the agent, it starts it again
+    where the folder is then, with its session."""
     real = shutil.which(kind)
     if not real:
         raise Fail(f"{kind} is not installed")
@@ -327,33 +372,70 @@ def cmd_agent(kind, args):
         os.execv(real, [kind, *args])
     memory = memory_limit()
     hc_start()
-    if kind == "codex":
-        args = [*own_process(real, args), *args]
     env = {k: v for k, v in unmarked().items() if not k.startswith("HC_")}
-    with contextlib.ExitStack() as locked:
-        with contextlib.suppress(OSError):  # Better an agent without the lock than none.
-            locked.enter_context(held("agents", "another agent to start"))  # Until it runs, so that no other takes its names.
-        full = client_session() or full  # dev name can have renamed it while this waited.
-        name, first = names_for(kind, full[3:], hc_terminals())
-        # The id tells it from any other for good, also should NAMED get lost and its number be given again.
-        own = secrets.token_hex(8)
-        refused = HC_HOME / f"refused-{own}"
-        start = lambda name: hc_call("terminal.run", argv=in_unit(f"agent-{own}", [real, *args], memory, refused), cwd=os.getcwd(), name=name, env=env, no_parent=True,
-                                     no_notify=True, rm=True, labels={
-                                         "dev.session": full[3:], "dev.kind": kind, "dev.pane": os.environ.get("TMUX_PANE", ""),
-                                         "dev.id": own, "dev.first": first})
+    # The id tells it from any other for good, also should NAMED get lost and its number be given again.
+    own, name, first = secrets.token_hex(8), "", ""
+    notes = notes_of(next((path for one, _, path in dev_sessions() if one == full), ""))
+
+    def start(args):
+        """Start the agent, under its name when it has one; the lock is held."""
+        nonlocal full, name, first
+        full = client_session() or full  # dev name or dev rename can have renamed it while this waited.
+        if not name:
+            name, first = names_for(kind, full[3:], hc_terminals())
+        if kind == "codex":
+            args = [*own_process(real, args), *args]
+        unit = secrets.token_hex(8)
+        refused = HC_HOME / f"refused-{unit}"
+        run_as = lambda name: hc_call("terminal.run", argv=in_unit(f"agent-{unit}", [real, *args], memory, refused), cwd=os.getcwd(),
+                                      name=name, env=env, no_parent=True, no_notify=True, rm=True, labels={
+                                          "dev.session": full[3:], "dev.kind": kind, "dev.pane": os.environ.get("TMUX_PANE", ""),
+                                          "dev.id": own, "dev.first": first, "dev.again": str(os.getpid())})
         try:
-            start(name)
+            run_as(name)
         except Fail:  # Its number is taken after all.
             name = f"dev-{kind}-{own}"
-            start(name)
+            run_as(name)
         record([{"id": own, "name": first, "ref": name, "kind": kind, "worktree": full[3:]}])
-    attach(name, kind)
-    if refused.exists():
-        said = "; ".join(dict.fromkeys(filter(None, refused.read_text(errors="replace").splitlines())))
-        refused.unlink()
-        raise Fail(f"{kind} was not started, as systemd did not put it under the limit that git config dev.agentMemory sets: "
-                   f"{said or 'its unit was made, but it was not moved there'}")
+        return refused
+
+    def show(refused):
+        """Put the pane on the agent until it ends."""
+        attach(name, kind)
+        if refused.exists():
+            said = "; ".join(dict.fromkeys(filter(None, refused.read_text(errors="replace").splitlines())))
+            refused.unlink()
+            raise Fail(f"{kind} was not started, as systemd did not put it under the limit that git config dev.agentMemory sets: "
+                       f"{said or 'its unit was made, but it was not moved there'}")
+
+    with starting("another agent to start"):  # Until it runs, so that no other takes its names.
+        refused = start(args)
+    show(refused)
+    while notes and own in read_notes(notes).get("agents", {}):
+        by_hand = kind
+        try:
+            with starting("dev rename"):
+                ended = read_notes(notes)
+                session = ended.get("agents", {}).pop(own)
+                write_notes(notes, ended)
+                env["PWD"] = os.getcwd()  # Where the folder is by now, whatever it was called.
+                more, _ = again(kind, args, session, env["PWD"])
+                by_hand = f"cd {shlex.quote(env['PWD'])} && {shlex.join([kind, *more])}"
+                refused, begun = start(more), time.monotonic()
+            show(refused)
+        except (Fail, HcDown, OSError, KeyError) as error:
+            raise Fail(f"{kind} was not started again after dev rename: {error or type(error).__name__}; by hand:\n\n  {by_hand}\n")
+        if time.monotonic() - begun < SOON:
+            print(f"dev: {kind} ended soon after dev rename had started it again; by hand:\n\n  {by_hand}\n", file=sys.stderr)
+
+
+@contextlib.contextmanager
+def starting(waiting):
+    """The lock on the names agents have, held for the with block; better an agent without the lock than none."""
+    with contextlib.ExitStack() as locked:
+        with contextlib.suppress(OSError):
+            locked.enter_context(held("agents", waiting))
+        yield
 
 
 def attach(name, kind=None):
