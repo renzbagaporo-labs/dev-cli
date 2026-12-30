@@ -335,6 +335,21 @@ class DevCase(unittest.TestCase):
         socket = self.sh("tmux", "display-message", "-p", "#{socket_path}").stdout.strip()
         return {"TMUX": f"{socket},1,0"}
 
+    def named_sleeper(self, path):
+        """A sleeping executable whose process name is the agent name under test."""
+        if sys.platform == "darwin":
+            # macOS can kill a renamed copy of its system sleep before the test can observe it.
+            self.sh("/usr/bin/cc", "-x", "c", "-", "-o", str(path), given="""#include <stdlib.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    if (argc != 2) return 1;
+    sleep(atoi(argv[1]));
+    return 0;
+}
+""")
+        else:
+            shutil.copy(shutil.which("sleep"), path)
+
     def type_in_new_window(self, name, command, cwd=None):
         """Type command at the shell of a new window of session name; wait until the shell runs it.
 

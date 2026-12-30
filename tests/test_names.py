@@ -5,7 +5,6 @@ import fcntl
 import json
 import os
 import re
-import shutil
 import sqlite3
 import sys
 import unittest
@@ -504,7 +503,7 @@ class NameTests(DevCase):
 
     def test_only_agents_you_opened_are_listed_and_each_once(self):
         self.start("one")
-        shutil.copy(shutil.which("sleep"), self.root / "codex-linux")
+        self.named_sleeper(self.root / "codex-linux")
         (self.root / "council.sh").write_text(f"python3 {self.root}/bin/claude -p 'look at it'\n")
         (self.root / "bin/claude").write_text("import time\ntime.sleep(300)\n")
         for command in (self.attaching("dev-claude-1"), f"{self.root}/codex-linux 300", f"sh {self.root}/council.sh", "sleep 300"):

@@ -396,7 +396,7 @@ class ServerTests(DevCase):
         self.write(f".claude/sessions/{terminal['pid']}.json", {"pid": 1, "sessionId": "2" * 8, "name": "not this one"})
         self.wait_for(lambda: agents()[0]["title"] == "", "the name to go")
         # One dev did not start tells no state, and its title is its pane's.
-        shutil.copy(shutil.which("sleep"), self.root / "codex-linux")
+        self.named_sleeper(self.root / "codex-linux")
         self.type_in_new_window("proj/feat1", f"{self.root}/codex-linux 300")
         codex = {"kind": "codex", "title": "", "state": "running", "session": "", "pane": "1.0", "name": "", "short": "", "ref": "", "id": ""}
         self.wait_for(lambda: agents()[1:] == [codex], "the other agent")

@@ -38,8 +38,10 @@ time.monotonic = later
 def seen(real, of):
     def name(self):
         host, *rest = real(self)
-        if of == "peer" and host == "127.0.0.1" and self.getsockname()[0] == "100.100.0.1":
-            host = "100.100.0.5"  # As a browser comes, which takes no other address here.
+        # Chromium leaves its source address to the OS. Linux uses localhost, macOS the destination alias.
+        if (of == "peer" and os.environ.get("DEV_TEST_BROWSER_LAPTOP") == "1"
+                and host in ("127.0.0.1", "127.100.0.1") and self.getsockname()[0] == "100.100.0.1"):
+            host = "100.100.0.5"
         return (host.replace("127.100.", "100.100."), *rest)
     return name
 socket.socket.getpeername = seen(socket.socket.getpeername, "peer")
@@ -547,6 +549,7 @@ class DeviceTests(DevCase):
     @unittest.skipUnless(test_page.CHROMIUM, "needs chromium")
     @real_server
     def test_the_tick_in_a_browser_and_then_another_browser_on_the_device(self):
+        self.env["DEV_TEST_BROWSER_LAPTOP"] = "1"
         self.dev("feat")
         self.login("correct horse")
         browsers = []

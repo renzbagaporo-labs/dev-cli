@@ -248,7 +248,7 @@ class PageTests(DevCase):
     def fake_program(self, name, session, title):
         """An agent dev did not start, named name and running in a window of session, title its terminal's."""
         program = self.root / "bin" / name
-        shutil.copy(shutil.which("sleep"), program)
+        self.named_sleeper(program)
         before = len(self.sh("tmux", "list-windows", "-t", f"={self.full(session)}").stdout.splitlines())
         self.type_in_new_window(session, f"{program} 600")
         self.sh("tmux", "select-pane", "-t", f"={self.full(session)}:{before}.0", "-T", title)
@@ -547,7 +547,9 @@ class PageTests(DevCase):
         link = overview.js("""document.querySelector('#tree a[href$="/proj/two/"]').href""")
         self.assertEqual(self.url + "proj/two/", link)
         before = {t["targetId"] for t in self.browser.call("Target.getTargets")["targetInfos"]}
-        overview.js(f"""document.querySelector('#tree a[href$="/proj/two/"]').dispatchEvent(new MouseEvent('click', {{ bubbles: true, cancelable: true, ctrlKey: true }}))""")
+        modifier = "metaKey" if sys.platform == "darwin" else "ctrlKey"
+        overview.js(f"""document.querySelector('#tree a[href$="/proj/two/"]').dispatchEvent(
+            new MouseEvent('click', {{ bubbles: true, cancelable: true, {modifier}: true }}))""")
         self.wait_for(lambda: {t["targetId"] for t in self.browser.call("Target.getTargets")["targetInfos"]} - before, "a new tab")
         [new] = [t["targetId"] for t in self.browser.call("Target.getTargets")["targetInfos"] if t["targetId"] not in before]
         tab = Window(self, target=new)
