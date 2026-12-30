@@ -183,7 +183,9 @@ Run a single test file in the container:
 tests/container.sh python3 tests/run.py test_skill.py
 ```
 
-GitHub Actions runs the suite on Linux (in the container) and macOS on pushes to `master` and pull requests.
+GitHub Actions runs the Linux container tests on pushes to `master` and pull requests. Public repositories also run the suite on hosted macOS. To test on Intel from a repository enrolled with the lab, open **Actions → CI → Run workflow**, enable **Test on macOS too**, and select **lab-macos-intel**. The default is hosted macOS.
+
+The Intel runner uses the non-admin CI account, Command Line Tools with Python 3.9 or newer, and Homebrew Git, bash, bash-completion@2, tmux, and fzf under `/usr/local`. Git must support `git worktree add --orphan` for worktrees created before the first commit. Its boot configuration must supply the loopback aliases listed in `tests/test_devices.py`.
 
 To build release artifacts (`dev-cli.tar.gz`, `dev-install`, and `SHA256SUMS`) locally without publishing:
 

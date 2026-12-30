@@ -11,6 +11,13 @@ on:
         description: Test on macOS too
         type: boolean
         default: true
+      macos_runner:
+        description: macOS runner
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - lab-macos-intel
   workflow_call:
 permissions:
   contents: read
@@ -34,25 +41,71 @@ jobs:
           TEST_WORKERS: 4
   macos:
     name: macOS
-    if: inputs.macos || !github.event.repository.private
-    runs-on: macos-latest
+    if: inputs.macos || (github.event_name != 'workflow_dispatch' && !github.event.repository.private)
+    runs-on: ${{ inputs.macos_runner || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: brew install --quiet tmux fzf bash bash-completion@2
-      - name: Install the herdr-core that herdr-core.json pins
+      - name: Install hosted runner dependencies
+        if: inputs.macos_runner != 'lab-macos-intel'
         run: |
-          pin() { python3 -c 'import json, sys; print(eval(sys.argv[1], {"d": json.load(open("herdr-core.json"))}))' "$1"; }
-          curl -fsSL -o "$RUNNER_TEMP/hc.tar.gz" "$(pin 'd["releases"]')/$(pin 'd["version"]')/herdr-core-macos-aarch64.tar.gz"
-          echo "$(pin 'd["sha256"]["macos-aarch64"]')  $RUNNER_TEMP/hc.tar.gz" | shasum -a 256 -c -
-          mkdir "$RUNNER_TEMP/bin"
-          tar -xzf "$RUNNER_TEMP/hc.tar.gz" -C "$RUNNER_TEMP/bin" herdr-core
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      # Linux has all of 127 on its loopback, macOS only 127.0.0.1. These are LOOPBACK of tests/test_devices.py.
-      - run: |
-          for address in 127.0.0.9 127.100.0.{1,5,6,7,8,20,21,22,23,24,25,26,27}; do
-            sudo ifconfig lo0 alias "$address"
+          brew install --quiet git tmux fzf bash bash-completion@2
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+      - name: Check the Intel lab baseline
+        if: inputs.macos_runner == 'lab-macos-intel'
+        run: |
+          [[ "$(uname -sm)" == "Darwin x86_64" ]] || { echo "Expected Intel macOS"; exit 1; }
+          for dir in /usr/local/sbin /usr/local/bin; do echo "$dir" >> "$GITHUB_PATH"; done
+          for tool in git bash tmux fzf; do
+            [[ -x "/usr/local/bin/$tool" ]] || { echo "Missing /usr/local/bin/$tool"; exit 1; }
           done
+      - name: Check Git can create a worktree in a repository with no commits
+        run: |
+          probe=$(mktemp -d "$RUNNER_TEMP/git-worktree.XXXXXX")
+          git init -q "$probe/main"
+          git -C "$probe/main" worktree add --orphan -b probe "$probe/branch" || {
+            echo "$(command -v git) ($(git --version)) must support git worktree add --orphan"
+            exit 1
+          }
+      - name: Install the pinned herdr-core with the release installer's architecture and checksum checks
+        shell: /usr/bin/python3 {0}
+        run: |
+          import os
+          import runpy
+          import shutil
+          import tempfile
+          from pathlib import Path
+
+          folder = Path(tempfile.mkdtemp(dir=os.environ["RUNNER_TEMP"]))
+          shutil.copy("herdr-core.json", folder)
+          installer = runpy.run_path("src/dev-install")
+          installer["add_herdr_core"](folder, folder, "CI")
+          if not os.access(folder / "herdr-core", os.X_OK):
+              raise SystemExit("No pinned herdr-core for this runner")
+          with open(os.environ["GITHUB_PATH"], "a") as paths:
+              print(folder, file=paths)
+      # Linux has all of 127 on its loopback, macOS only 127.0.0.1. These are LOOPBACK of tests/test_devices.py.
+      - name: Prepare loopback addresses for the device tests
+        env:
+          MACOS_RUNNER: ${{ inputs.macos_runner }}
+        run: |
+          for address in 127.0.0.9 127.100.0.{1,5,6,7,8,20,21,22,23,24,25,26,27}; do
+            if [[ "$MACOS_RUNNER" == lab-macos-intel ]]; then
+              /sbin/ifconfig lo0 | awk '{print $2}' | grep -Fx "$address" >/dev/null || {
+                echo "Intel lab baseline is missing lo0 alias $address"; exit 1;
+              }
+            else
+              sudo ifconfig lo0 alias "$address"
+            fi
+          done
+      - name: Verify the optional Intel lab browser cache
+        if: inputs.macos_runner == 'lab-macos-intel'
+        run: |
+          if [[ -n "${DEV_TEST_CDN:-}" ]]; then
+            command -v chromium >/dev/null || { echo "DEV_TEST_CDN requires chromium on PATH"; exit 1; }
+            cd "$DEV_TEST_CDN"
+            shasum -a 512 -c "$GITHUB_WORKSPACE/tests/cdn.sha512"
+          fi
       # With the Python macOS comes with, the oldest dev has to run on.
       - run: /usr/bin/python3 --version && /usr/bin/python3 tests/run.py
         env:
