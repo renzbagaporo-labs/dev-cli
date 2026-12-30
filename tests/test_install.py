@@ -23,7 +23,9 @@ from support import DEV, DevCase, real_server
 
 REPO = Path(__file__).resolve().parent.parent
 INSTALL = REPO / "src/dev-install"
-TARGET = f"linux-{platform.machine()}" if sys.platform == "linux" else "macos-aarch64"
+SYSTEM = "macos" if sys.platform == "darwin" else sys.platform
+ARCH = {"arm64": "aarch64"}.get(platform.machine(), platform.machine())
+TARGET = f"{SYSTEM}-{ARCH}"
 
 # Runs a script and kills it, as kill -9 would, before the nth file it writes, renames, links or removes, or
 # program it runs. What happens inside a folder not yet, or no longer, a release counts as one with the folder.

@@ -721,7 +721,7 @@ How releases are laid out and verified:
 - Both `dev-cli.tar.gz` and `herdr-core` are verified against their SHA-256 checksums before unpacking.
 - The release directory is prepared beside existing releases and renamed once complete, and `~/.local/bin/dev` is switched to it in one atomic replace, so an interrupted install leaves the previous `dev` working; run it again to finish.
 - Concurrent `dev-install` runs take turns via a lock file; a release with missing or changed files is downloaded again and repaired in place.
-- On platforms without a prebuilt `herdr-core` binary (prebuilt targets are `linux-x86_64`, `linux-aarch64`, and `macos-aarch64`), `dev-install` prints a note and installs `dev` without it; agents then run in their panes and end with them unless `herdr-core` is on `PATH`.
+- On platforms without a prebuilt `herdr-core` binary (prebuilt targets are `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, and `macos-aarch64`), `dev-install` prints a note and installs `dev` without it; agents then run in their panes and end with them unless `herdr-core` is on `PATH`.
 - Every `dev-install` run updates bash completion, `dev-shell.bash`, and the two `dev-share` skill files as plain copies when their contents differ, touching no other user files; if any copy fails, the rest still run and `dev-install` names the failed path and exits 1.
 - Switching releases removes older release folders, keeping the new release, the release it replaced, and any release still referenced by a running process.
 - If `~/.local/bin/dev` already exists and is not a symlink into the current `$XDG_DATA_HOME/dev-cli/releases/`, `dev-install` leaves it untouched and refuses.

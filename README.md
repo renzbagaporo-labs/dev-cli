@@ -72,7 +72,7 @@ curl -fsSL \
   | python3 -
 ```
 
-`dev-install` installs the release under `~/.local/share/dev-cli/releases/<tag>/`, symlinks `~/.local/bin/dev`, downloads the pinned `herdr-core` binary (prebuilt for `linux-x86_64`, `linux-aarch64`, and `macos-aarch64`; on other platforms `dev` works without it), and writes bash completion and the `dev-share` agent skill.
+`dev-install` installs the release under `~/.local/share/dev-cli/releases/<tag>/`, symlinks `~/.local/bin/dev`, downloads the pinned `herdr-core` binary (prebuilt for `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, and `macos-aarch64`; on other platforms `dev` works without it), and writes bash completion and the `dev-share` agent skill.
 
 Add `~/.local/bin` to `PATH` and then source `dev-shell.bash` in `~/.bashrc`:
 
