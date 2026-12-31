@@ -8,14 +8,16 @@ from pathlib import Path
 
 from cli.archive import set_up_dev
 from cli.branches import add, full as full_ref
-from cli.restore import asked, brought, opened
+from cli.restore import asked, brought, opened, told
 from common.agents import hc_agents, move_agents
 from common.conversations import move
+from common import layouts
 from common.layouts import forget
 from common.names import refuse_running, unseen
-from common.renames import settled, take_over
+from common import renames
+from common.renames import all_notes, notes_of, read_notes, settled, take_over
 from common.repositories import (
-    claimed, configured_name, dev_worktrees, everywhere, foreign, label, main_checkout, named, names_of, owner, record, repo, repo_lock,
+    claimed, configured_name, dev_worktrees, everywhere, find, foreign, label, main_checkout, named, names_of, owner, reachable, record, repo, repo_lock,
     require_repo, valid_name, worktrees,
 )
 from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, held, ident, refuse, run, same, slug, tmux
@@ -31,8 +33,16 @@ def reopened(main, name, path):
     said = asked(name, path)
     with contextlib.nullcontext() if same(main, path) else settled(main, Path(path).name):
         if not os.path.isdir(path):
-            raise Fail(f"{name} is there no more: {path} was removed or renamed meanwhile")
+            raise Fail(f"{name} is there no more: {went(main, path)}")
         return opened(name, path, said)
+
+
+def went(main, path):
+    """What became of the worktree that was at path while dev waited."""
+    for file, folder in all_notes(main):
+        if any(same(old, path) for old in read_notes(file).get("folders", [])) and (entry := find(worktrees(main), folder)):
+            return f"{path} was renamed meanwhile, to {label(entry)}"
+    return f"{path} was removed meanwhile"
 
 
 def enter(full, path, at="", said=None):
@@ -42,7 +52,7 @@ def enter(full, path, at="", said=None):
     at is the window and pane to go to, as live_agents has them, and said what to tell there, by default which agents
     run in the session without a pane."""
     start_server()
-    said = "" if full in brought else unseen(full[3:]) if said is None else said
+    said = told.get(full) or ("" if full in brought else unseen(full[3:]) if said is None else said)
     target = f"={full}:{at}" if at and not tmux("display-message", "-p", "-t", f"={full}:{at}", "", check=False).returncode \
         else f"={full}"
     if os.environ.get("TMUX") and os.environ.get("TMUX_PANE"):
@@ -97,6 +107,8 @@ def cmd_open(branch, base):
     said = asked(session(main, entry["worktree"]), entry["worktree"]) if entry and os.path.isdir(entry["worktree"]) else ""
     # One dev of this worktree at a time, picker, fetches and hook included; others go on.
     with settled(main, branch):
+        if entry and not find(worktrees(main), entry["worktree"]):
+            raise Fail(f"nothing is opened: {went(main, entry['worktree'])}")
         path = open_worktree(main, branch, base)
         full = opened(session(main, path), path, said)
     enter(full, path)
@@ -105,11 +117,10 @@ def cmd_open(branch, base):
 def open_worktree(main, branch, base):
     """The worktree of branch, made, with its .dev/, when there is none; its path."""
     entries = worktrees(main)
-    entry = named(entries, branch)
+    entry, gone = named(entries, branch), None
     if entry and entry.get("locked") == LOCK and not os.path.isdir(entry["worktree"]):
-        # Deleted by hand. prune would skip the locked entry, and clear others too.
-        git(main, "worktree", "remove", "-f", "-f", entry["worktree"])
-        entry = None
+        reachable(main, entry["worktree"])
+        entry, gone = None, entry["worktree"]  # Deleted by hand.
     if entry and base:
         raise Fail(f"{entry['worktree']} is there already, with {label(entry)}; --from makes a new branch, so "
                    f"dev {branch} opens it, or dev rm it first")
@@ -137,8 +148,20 @@ def open_worktree(main, branch, base):
                        f"first, then dev {branch} replaces the session, or dev close -f {branch} ends it:")
         if stale:
             kill_session(stale)
-        forget(name, None)
+        had = {}
+        if gone:  # What it had open, and is its own by dev rename, is in git's folder for it, which goes.
+            file = next((file for file, folder in all_notes(main) if same(folder, gone)), None)
+            for one in (layouts.FILE, renames.FILE) if file else ():
+                with contextlib.suppress(FileNotFoundError):
+                    had[one] = file.with_name(one).read_bytes()
+            # prune would skip the locked entry, and clear others too.
+            git(main, "worktree", "remove", "-f", "-f", gone)
+        else:
+            forget(name, None)
         add(main, branch, path, base)
+        for one, data in had.items():
+            with open(notes_of(path).with_name(one), "wb", opener=lambda file, flags: os.open(file, flags, 0o600)) as file:
+                file.write(data)
         run_hook(main, path)
     dev = path / ".dev"
     if os.path.lexists(dev) and not dev.exists():

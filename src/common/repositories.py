@@ -4,6 +4,7 @@ import functools
 import hashlib
 import os
 import re
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -39,6 +40,15 @@ def dev_worktrees(main, timeout=None):
 
 def find(entries, path):
     return next((entry for entry in entries if same(entry["worktree"], path)), None)
+
+
+def reachable(main, path):
+    """Fail when the folder of a worktree of main, which is not there, cannot be told from one on a disk that is not mounted:
+    you delete the one, and not the folder that has it too."""
+    if not os.path.isdir(Path(path).parent):
+        raise Fail(f"{path} is not there, and neither is the folder it was in, as on a disk that is not mounted; nothing is changed. "
+                   f"When it is gone for good, this has git forget it:\n\n  git -C {shlex.quote(str(main))} worktree remove -f -f "
+                   f"{shlex.quote(str(path))}\n")
 
 
 def within(path):

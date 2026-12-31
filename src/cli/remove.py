@@ -14,7 +14,7 @@ from common.layouts import forget, save
 from common.names import refuse_running, still_running
 from common.renames import settled
 from common.repositories import (
-    called, common_dir, dev_worktrees, find, foreign, label, main_checkout, named, owner, repo, repo_lock, within, worktrees,
+    called, common_dir, dev_worktrees, find, foreign, label, main_checkout, named, owner, reachable, repo, repo_lock, within, worktrees,
 )
 from common.runtime import ARCHIVE, LOCK, NAMES, Fail, git, refuse, slug, tmux
 from common.sessions import (
@@ -115,6 +115,8 @@ def locked_remove(main, entry, delete_branch, keep_tmp):
 
     # Every refusal first; nothing has changed yet when one fires.
     present = path.is_dir()
+    if not present:
+        reachable(main, path)
     full = keyed(name, main)
     refusals(path, present, name, full)
 
