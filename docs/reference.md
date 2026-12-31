@@ -324,14 +324,13 @@ dev close -f feat/my-fix
 - `<key>` is `d` plus the first character of `0`–`9`, `a`–`z`, `A`–`Z` that no existing tmux session name starts with (`d0`, `d1`, …, `da`, …, `dA`), so `tmux switch -t <key>` reaches it without colliding with tmux's numeric session names.
 - `dev` without arguments opens an `fzf` picker for the current repository's main checkout and the worktrees `dev` made, marking the current session with `●` (also named in the header) and other open sessions with `○`.
 - Inside tmux, `dev` determines its session from `TMUX_PANE` and moves only the clients attached to that session; from a session with no attached clients (such as an agent's detached session), `dev` prints the `tmux attach` command instead of moving other clients.
-- So `dev` and `dev -a` typed at a prompt move every terminal that is on that session, as it is one screen that they share. From the popup of `prefix S`, `dev -a` moves only the terminal you opened it in.
 - Outside tmux on a terminal, `dev` attaches to the session; without a terminal, it prints the `tmux attach` command.
 - Branch names and file names passed to tmux messages are escaped so `#` is displayed as literal text.
 - `dev close [<branch>]` ends the worktree's tmux session and its `herdr-core` agents while keeping the worktree and `.dev/`; `dev <branch>` opens the session again.
 - `dev close <branch>` takes the worktree's folder name too, by the same rule as [`dev rm`](#removing-worktrees-dev-rm).
 - Without `<branch>`, `dev close` closes the dev session it runs in, or opens a picker on a terminal when run outside a dev session.
 - `dev close` refuses while anything runs in the session's panes or while an agent runs in it, with a pane or without, unless `-f` is passed.
-- Before ending a session, `dev close` moves every client attached to it to the main checkout's session (or, outside a repository, to another open dev session if one exists). Each then shows for ten seconds what was closed and which session it is on now.
+- Before ending a session, `dev close` moves every client attached to it to the main checkout's session (or, outside a repository, to another open dev session if one exists).
 - What was open in a session that ended, by a reboot, a crash, `tmux kill-server` or `dev close`, [comes back](#bringing-a-session-back) when you open it again.
 
 ## Bringing a session back
@@ -355,11 +354,6 @@ Bring it back? [Y/n]
 
 - A session that you ended yourself, by `dev close` or in a tmux that runs on, is said to be `closed by you`, with the time; anything else, such as a reboot, a crash or `tmux kill-server`, has `cut off` it. `dev ls` and `dev -a` say which as well, and have those cut off first.
 - For each agent it says what that did last, where it is known: it was at work, was waiting for your answer, or had finished. `dev ls -l` says so too, and `dev -a` in its foot.
-- `tmux kill-session` on the only session of a tmux ends that tmux too, so it counts as `cut off`.
-- The windows have the numbers they had, where those are free, and the one that was in front is in front. When an agent waited for your answer, `dev` says in which window.
-- `dev` and `dev ls` say when something is to be restored in other repositories, which `dev -a` and `dev ls -a` show.
-- Where tmux names a window by what runs in it, one with an agent has the agent's kind, such as `claude`. A name you give stays.
-- A pane where `dev` asks which conversation to go on with is `busy: codex asks`, say, in `dev ls`.
 - What ran in a shell stays with its pane until something else runs there or you close it, however often the session is brought back.
 - Enter brings it back: the windows in their order, with the names you gave them, their layout, folders, active panes and zoom. A folder that is gone becomes the worktree's.
 - `n` opens a plain session and lets the rest go. All of what was shown is printed once more, with the commands that go on with the agents by hand and those of the programs whole, and stands in the first pane of the new session: `dev` keeps it nowhere else. Ctrl-C opens nothing and loses nothing.
@@ -461,12 +455,6 @@ set -g status-right-length 60
 set -g status-right '#[fg=yellow,bold]#(dev __blocked)#[default]#{?#{e|<:#{client_width},80},, "#{=21:pane_title}" %H:%M %d-%b-%y}'
 ```
 
-With tmux 3.2, which has no `-B` and refuses that line at its start, but not the others, the popup has a border:
-
-```tmux
-bind-key S display-popup -E -w 100% -h 100% 'dev -a'
-```
-
 The last line is tmux's own `status-right` after the count; below 80 columns the count stands alone.
 
 ## Renaming worktrees (`dev rename`)
@@ -490,7 +478,6 @@ Agents:
 
 - Idle Claude Code, Codex and OpenCode agents end, and the `dev` in their panes starts them again, in the new folder or the same folder in it, with the environment and the options they were first started with, without the prompt, and with their conversation. A model or mode you chose later in the agent is not among those options. The agent keeps the name `dev` shows, so [`dev tell`](#messages-to-agents-dev-tell) finds it as before.
 - `dev rename` first shows each agent, what it will be started with, and the end of its screen, and asks once. `--yes` skips the question; without a terminal and without `--yes`, it refuses. What is typed in an agent and not sent is lost, and so are the commands it runs in the background; in Claude Code also what arrow up offers and `/rewind` for the edits up to then. While it asks, other `dev` commands go on; everything is checked again after the answer.
-- The pane says how far OpenCode's sessions are: which of how many is read or written.
 - `dev` writes nothing to the agents' own stores, but for OpenCode, which works in the folder it has for a session: `dev` has `opencode export` and `opencode import` give that session, and those of its subagents, the new one. It checks that all else is as before, but for the time of the last change, and keeps the export where it is not. Stopped on the way, by Ctrl-C or a kill, `dev` finishes it as soon as an OpenCode is started in the worktree, and `dev <branch>` offers to bring the agent back; until then `dev ls` has it as `to restore`. `claude --continue` and the list of `claude --resume` leave out conversations from before the rename in the new folder; `claude --resume <id>` goes on with one. `dev rename` prints that command for the latest.
 - When an agent does not start again, its pane has the command to run by hand. When one does not end within 20 seconds or `herdr-core` gives no answer, nothing is renamed, and the agent should start again in its pane once it has ended. Ctrl-C in a pane that waits for `dev rename` leaves the agent ended, with the command, its options included.
 - The conversations up to the rename stay the worktree's: `dev rm` archives them with it, with commands that work in the new folder, and leaves them out of the archive of a new worktree with the old name. Three kinds do not go on fully there: Grok and Antigravity answer but have their commands run in the old folder, and OpenCode needs the `opencode import` in the command. A conversation that Claude Code branches off one from before the rename counts as run in the old folder.
@@ -522,7 +509,7 @@ dev rm
 
 - Without `<branch>`, `dev rm` opens an `fzf` picker of worktrees managed by `dev`.
 - A worktree's folder name (`feat_x` for `feat/x`) addresses that worktree unless a local branch of that exact name exists; this also lets you remove a worktree where you switched to another branch.
-- If `dev rm` runs from the session it removes (or any client is attached to that session), it moves every client on that session to the main checkout's session first, and shows there for ten seconds what was removed and which session the terminal is on now.
+- If `dev rm` runs from the session it removes (or any client is attached to that session), it moves every client on that session to the main checkout's session first and shows the final status message there.
 - `.dev/` is moved to `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<YYYYmmdd-HHMMSS>/` (with `-2`, `-3`, … if another archive was made in the same second), deleting `.dev/tmp/` unless `--keep-tmp` is passed.
 - If `.dev` is a symlink to a directory, its contents (excluding `tmp/` unless `--keep-tmp`) are copied into the archive, the target directory is left intact with its `tmp/`, and only the symlink is removed.
 - Before deleting the branch, `dev rm` fetches the branch's base if the base is a remote-tracking branch (being offline is not an error).
@@ -559,7 +546,7 @@ During `dev rm`, `dev` copies coding-agent sessions that ran in the worktree (or
 | Antigravity (`agy`) | `~/.gemini/antigravity-cli/` (matched via `conversation_summaries.db`) | `conversations/<id>.db`, `annotations/<id>.pbtxt`, `brain/<id>/` | `agy --conversation <id>` |
 | OpenCode | `$XDG_DATA_HOME/opencode/opencode.db` (default `~/.local/share`) | `<id>.json` from `opencode export --pure <id>` | `opencode -s <id>` |
 
-- `sessions/index.txt` lists top-level sessions oldest first; `dev rm` prints the latest five and how many more there are, and the archive's path last; subagent sessions, and those Codex has for itself, are copied but not listed.
+- `sessions/index.txt` lists top-level sessions oldest first and is also printed by `dev rm`; subagent sessions, and those Codex has for itself, are copied but not listed.
 - Because the worktree path depends only on `<repo>` and `<branch>`, `dev <branch>` recreates the worktree at the same path so the resume commands work there.
 - Each CLI resumes from its own store, which `dev rm` leaves untouched; the archive preserves sessions the CLI later deletes.
 - To restore a deleted session from the archive, copy Claude Code, Codex, or Grok files back into their store, or run `opencode import opencode/<id>.json` for OpenCode; an Antigravity conversation copied back also requires its row in `conversation_summaries.db`, which the archive does not store.

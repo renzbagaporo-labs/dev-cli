@@ -63,6 +63,19 @@ class Choice(unittest.TestCase):
         # What was typed before there was a list counts once it is there.
         self.assertEqual("three", self.choose((None, "h"), (None, "\r"), (three, None)))
 
+    def test_a_choice_that_has_no_longer_what_was_typed_takes_two_enters(self):
+        def there(state):
+            self.there("one", agents=["dev-claude-1"])
+            self.feed.worktrees[0]["agents"][0]["state"] = state
+        blocked, working = (lambda: there("blocked")), (lambda: there("working"))
+        typed = [(blocked, "b"), *((None, key) for key in "locked")]
+        self.assertEqual("one", self.choose(*typed, (None, "\r")))
+        self.assertIsNone(self.choose(*typed, (working, "\r")))
+        self.assertIsNone(self.choose(*typed, (working, None), (None, "\r")))
+        self.assertIn("has no longer what you typed, it is working. Enter goes there", str(self.window.addstr.call_args_list))
+        self.assertEqual("one", self.choose(*typed, (working, None), (None, "\r"), (None, "\r")))
+        self.assertEqual("one", self.choose(*typed, (working, None), (blocked, "\r")))
+
     def test_the_last_agent_may_go_while_the_list_is_drawn(self):
         self.there("one", agents=["dev-claude-1"])
         self.list.arrange()
