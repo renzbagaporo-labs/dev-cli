@@ -34,6 +34,7 @@ class Terminal:
         self.server, self.sock = handler.server, handler.connection
         self.name, self.lock = f"{WEB}{secrets.token_hex(3)} {full[3:]}", threading.Lock()
         self.fit, self.ignoring, self.said, self.process = False, True, None, None
+        self.goes_on = False  # Whether the page is to open it again by itself, at the release that takes over.
 
     def run(self, size, at):
         size = [int(n) for n in size.split("x")] if re.fullmatch(r"\d{1,4}x\d{1,4}", size) else [80, 24]
@@ -160,7 +161,8 @@ class Terminal:
                     except OSError:  # EIO: tmux has left the pty.
                         data = b""
                     if not data:
-                        self.send(b'{"ended": 1}', 1)
+                        if not self.goes_on:
+                            self.send(b'{"ended": 1}', 1)
                         self.send(b"", 8)
                         break
                     self.send(data)

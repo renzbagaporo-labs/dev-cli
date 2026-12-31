@@ -428,6 +428,21 @@ int main(int argc, char **argv) {
         """The lines of wt's .dev/share/log.jsonl."""
         return [json.loads(line) for line in (wt / ".dev/share/log.jsonl").read_text().splitlines()]
 
+    def terminal(self, path, **headers):
+        """(status line, socket) of a WebSocket asked for at path, as a browser does; its frames come unread."""
+        conn = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.addCleanup(conn.close)
+        lines = {"Host": f"127.0.0.1:{self.port}", "Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Version": "13",
+                 "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", **{k.replace("_", "-"): v for k, v in headers.items()}}
+        conn.sendall(f"GET {path} HTTP/1.1\r\n{''.join(f'{k}: {v}' + chr(13) + chr(10) for k, v in lines.items())}\r\n".encode())
+        said = b""
+        while b"\r\n\r\n" not in said:
+            data = conn.recv(1)
+            if not data:
+                break
+            said += data
+        return said.decode(), conn
+
     def request(self, method, path, headers=None, body=None):
         """(status, headers, body) of a request to the share server."""
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)

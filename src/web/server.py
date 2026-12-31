@@ -197,9 +197,11 @@ def watch(server):
             print(f"dev: a terminal was not ended: {error!r}", file=sys.stderr, flush=True)
 
 
-def end_terminals(server, which=lambda terminal: True):
-    """End the terminals pages have open, with their tmux sessions, which would outlast this process."""
+def end_terminals(server, which=lambda terminal: True, goes_on=False):
+    """End the terminals pages have open, with their tmux sessions, which would outlast this process. goes_on has the pages open
+    them again by themselves."""
     for terminal in [t for t in list(server.terminals) if t.process and which(t)]:
+        terminal.goes_on = goes_on
         terminal.end()
 
 
@@ -257,7 +259,7 @@ def hand_over(server, lock, dev):
     try:
         # What was accepted before the shutdown is answered first.
         if server.wait_idle(1):
-            end_terminals(server)  # Their pages connect again, to the release that takes over.
+            end_terminals(server, goes_on=True)  # Their pages connect to the release that takes over.
             for fd in held_on:
                 os.set_inheritable(fd, True)
             os.execv(python, [python, str(dev), "__serve", *map(str, held_on)])

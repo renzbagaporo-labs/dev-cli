@@ -4,6 +4,7 @@ A server on the loopback serves the releases from a folder, at the addresses
 GitHub has them at, and the herdr-core they name.
 """
 
+import contextlib
 import hashlib
 import http.server
 import io
@@ -1040,8 +1041,15 @@ class RunningTests(InstallCase):
         attached = str(self.releases / "v2/herdr-core") + " attach"
         self.wait_for(lambda: attached in self.sh("ps", "-A", "-ww", "-o", "command=").stdout, "the new client")
         # v1 stays while herdr-core's server runs from it, though two releases older.
+        said, browser = self.terminal("/proj/feat/terminal")
+        self.assertIn(" 101 ", said)
         self.release("v3")
         self.update()
+        browser.settimeout(30)
+        with contextlib.suppress(ConnectionResetError):
+            shown = b"".join(iter(lambda: browser.recv(65536), b""))
+            self.assertIn(b'"window"', shown)
+            self.assertNotIn(b'"ended"', shown)  # By which the page would wait for you to open it again.
         self.assertEqual(["v1", "v2", "v3"], self.kept())
         self.wait_for(lambda: "<title>dev v3</title>" in self.index(), "the third release")
         self.assertEqual((server, agent["pid"], hc), (self.server_pid(), self.hc_live()[0]["pid"], self.hc_pid()))

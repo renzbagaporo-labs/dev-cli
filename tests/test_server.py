@@ -21,21 +21,6 @@ sys.path.insert(0, str(DEV.parent))
 
 
 class ServerTests(DevCase):
-    def terminal(self, path, **headers):
-        """(status line, socket) of a WebSocket asked for at path, as a browser does; its frames come unread."""
-        conn = socket.create_connection(("127.0.0.1", self.port), timeout=10)
-        self.addCleanup(conn.close)
-        lines = {"Host": f"127.0.0.1:{self.port}", "Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Version": "13",
-                 "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", **{k.replace("_", "-"): v for k, v in headers.items()}}
-        conn.sendall(f"GET {path} HTTP/1.1\r\n{''.join(f'{k}: {v}' + chr(13) + chr(10) for k, v in lines.items())}\r\n".encode())
-        said = b""
-        while b"\r\n\r\n" not in said:
-            data = conn.recv(1)
-            if not data:
-                break
-            said += data
-        return said.decode(), conn
-
     def web_sessions(self):
         return [s for s in self.sessions() if s.startswith("web-")]
 
