@@ -173,6 +173,8 @@ def comes_back(agent, running, doing):
     back = returns(agent["terminal"])
     if not back:
         raise Fail(f"the dev that started it could not tell its worktree, or was of before dev rename{how}")
+    if not same(back["notes"], notes_of(doing["old"]) or ""):  # Where it would look in vain once it is ended.
+        raise Fail(f"the dev that started it looks for its notes elsewhere, as when the main checkout has moved since{how}")
     if not any(parent == str(back["pid"]) and words[1:] == ["attach", agent["ref"]] for parent, words in running.values()):
         raise Fail(f"the dev that started it is not in a pane any more{how}")
     if kind == "claude" and not Titles().claude_log(own):

@@ -554,6 +554,26 @@ class AgentTests(RenameCase):
         self.assertIn("gives no answer", said)
         self.assertTrue(self.wt("two").exists())
 
+    def test_an_agent_from_before_the_main_checkout_moved_refuses_and_runs_on(self):
+        self.dev("old")
+        name = self.start("old", "claude")
+        pid, moved = self.live()[name]["pid"], self.root / "moved"
+        self.main.rename(moved)
+        self.main = moved
+        self.dev("ls")  # Which has git find the worktrees again.
+        said = self.refused("old", "new", "--yes", says="the main checkout has moved since")
+        self.assertIn(f"after dev rename, claude --resume {self.starts()[0]['own']} goes on", said)
+        self.back([name], "proj/old")
+        self.assertEqual((pid, 1), (self.live()[name]["pid"], len(self.starts())))
+        self.assertTrue(self.wt("old").exists() and not self.wt("new").exists())
+        # One started since comes back.
+        self.quit(name)
+        self.wait_for(lambda: not self.live(), "it to end")
+        name = self.start("old", "claude")
+        self.dev("rename", "old", "new", "--yes")
+        self.back([name], "proj/new")
+
+
     def test_an_agent_that_turns_to_work_meanwhile_stops_it_and_the_ended_one_comes_back(self):
         self.dev("old")
         one, two = self.start("old", "claude"), self.start("old", "claude --verbose")
