@@ -673,14 +673,14 @@ rename.rename_session = fails""", "old", "new")
 
     def test_ctrl_c_in_a_pane_that_waits_leaves_the_command(self):
         self.dev("old")
-        self.start("old", "claude")
+        self.start("old", "claude --verbose 'fix it' --permission-mode plan")
         pane, ended, go = f"={self.full('proj/old')}:1", self.root / "ended", self.root / "go"
         screen = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", pane).stdout
         def stop():
             try:
                 self.wait_for(lambda: ended.exists() and "waiting for dev rename" in screen(), "the pane to wait")
                 self.sh("tmux", "send-keys", "-t", pane, "C-c")
-                self.wait_for(lambda: f"  claude --resume {self.starts()[0]['own']}\n" in screen(), "the command")
+                self.wait_for(lambda: f"  claude --resume {self.starts()[0]['own']} --verbose --permission-mode plan\n" in screen(), "the command")
                 stopped.append(screen())
             finally:
                 go.touch()

@@ -470,6 +470,8 @@ def cmd_agent(kind, args):
             with starting("dev rename"):
                 folder = os.getcwd()  # Where that is by now, whatever it was called.
                 more, _ = again(kind, args, session, folder)
+            with contextlib.suppress(Fail):  # In the pane's folder as it is, which has no name for certain until dev rename is done.
+                by_hand = shlex.join([kind, *again(kind, args, session, ".")[0]])
                 by_hand = f"cd {shlex.quote(folder)} && {shlex.join([kind, *more])}"
                 if take_agent(notes, own) is None:
                     return  # dev close ended it.
