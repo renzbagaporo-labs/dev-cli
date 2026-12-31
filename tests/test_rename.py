@@ -11,6 +11,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import threading
 import unittest
@@ -177,6 +178,16 @@ class WordsTests(unittest.TestCase):
         self.assertEqual((["-n", "x"], "/new"), agents.again("claude", ["-n", "x", "hi"], "", "/new"))
         for given in (["-C", "sub"], ["--cd=sub"], ["-Csub"]):
             self.assertEqual((["resume", "-C", "/new/sub", "ID"], "/new/sub"), agents.again("codex", given, "ID", "/new"))
+
+    def test_a_folder_of_the_worktree_that_codex_is_given_goes_along(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(os.path.realpath(folder))
+            (root / "one/sub").mkdir(parents=True)
+            run = lambda *args: subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); from common.agents import in_it; print(in_it(sys.argv[3:], sys.argv[2]))",
+                                                str(DEV.parent), str(root / "one"), *args], cwd=root / "one", capture_output=True, text=True).stdout.strip()
+            self.assertEqual(str(["resume", "-C", ".", "ID", "--", "-C", f"{root}/one"]), run("resume", "-C", f"{root}/one", "ID", "--", "-C", f"{root}/one"))
+            self.assertEqual(str(["-C", "sub", "-m", "x"]), run(f"--cd={root}/one/sub", "-m", "x"))
+            self.assertEqual(str(["-C", str(root)]), run("-C", str(root)))
 
     def test_an_option_dev_does_not_know_is_not_guessed_at(self):
         for kind, args in (("claude", "--new-thing x"), ("claude", "--cloud"), ("claude", "--no-session-persistence"), ("claude", "-cz"),
@@ -693,6 +704,17 @@ def meet(method, given):
         slow.unlink()
         self.wait_for(lambda: name in self.live() and len(self.starts()) == 3, "it to come back")
         self.assertEqual(str(self.wt("new")), self.starts()[-1]["works"])
+
+    def test_a_codex_started_with_the_command_dev_printed_is_no_hindrance_to_the_next_rename(self):
+        self.dev("old")
+        name = self.start("old", "codex -s read-only")
+        [first] = self.starts()
+        self.quit(name)
+        self.wait_for(lambda: not self.live(), "it to end")
+        name = self.start("old", f"codex resume -C {self.wt('old')} {first['own']}")
+        self.dev("rename", "old", "new", "--yes")
+        self.back([name], "proj/new")
+        self.assertEqual((first["own"], str(self.wt("new"))), tuple(self.starts()[-1][key] for key in ("own", "cwd")))
 
     def stopped_taking_along(self, how):
         """Rename old, with an OpenCode, to new, and stop the dev in its pane as it takes the session along; (its name, its pane)."""

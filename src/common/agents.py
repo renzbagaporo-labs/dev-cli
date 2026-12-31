@@ -168,13 +168,31 @@ def options_of(kind, args):
     return set().union(*(names for names, _ in parts)), next((words[0] for names, words in parts if not names), "")
 
 
+def given_folder(words):
+    """The folder of Codex's -C, given as its words."""
+    return re.sub("^(--cd=|-C=?)", "", words[-1])
+
+
+def in_it(args, root):
+    """What a codex is started with, with a folder of -C that is in the one it is started in, or beside that in root, a worktree, by a
+    relative path, so that dev rename can start it again."""
+    found, here = [], os.path.realpath(".")
+    for names, words in (parts := parts_of("codex", args)):
+        if names and names <= {"-C", "--cd"}:
+            at = os.path.realpath(given_folder(words))
+            if root and f"{at}/".startswith(f"{os.path.realpath(root)}/"):
+                words = ["-C", os.path.relpath(at, here)]
+        found += words
+    return found + args[sum(len(words) for _, words in parts):]
+
+
 def again(kind, args, session, folder):
     """(What an agent started with args in folder is started with to go on with its session, "" for a new one, the folder for
     that): the same options without a prompt. Fail for an option dev does not know, of which nothing tells what it does then."""
     options, known = [], PLAIN[kind].union(*(takes.get(kind, ()) for takes in (VALUED, MANY, MAYBE))) - ONCE[kind] - ELSEWHERE
     for names, words in parts_of(kind, args):
         if names & {"-C", "--cd"}:  # Codex then works there, not where it is started.
-            folder = os.path.join(folder, re.sub("^(--cd=|-C=?)", "", words[-1]))
+            folder = os.path.join(folder, given_folder(words))
         if names and (names <= known or not session and names <= {"-n", "--name"}):  # A session has its name already.
             options += words
         elif not names <= ONCE[kind]:
@@ -458,6 +476,8 @@ def cmd_agent(kind, args, back=None):
         own, name = back["id"], back["ref"]
         first = next((entry["name"] for entry in recorded() if entry.get("id") == own and entry.get("name")), name)
     besides = []
+    if kind == "codex" and not back:
+        args = in_it(args, run("git", "rev-parse", "--show-toplevel", check=False).stdout.strip())
     if kind in ("codex", "agy"):
         besides = own_process(kind, real, args)
     if kind == "codex":
