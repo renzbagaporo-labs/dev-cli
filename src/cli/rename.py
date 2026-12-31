@@ -214,10 +214,16 @@ def agreed(main, doing, agents):
             print(f"    | {line}")
     print("\nWhat is typed there and not sent is lost, and so are commands they run in the background. Claude Code also loses what "
           "arrow up offers, and /rewind for the edits up to now. A model or mode chosen in an agent goes back to what it was "
-          "started with.")
+          "started with." + virtualenv(doing["old"]))
     with contextlib.suppress(EOFError):
         return input(f"Rename {session(main, doing['old'])} to {session(main, doing['new'])}? [y/N] ").strip().lower() in ("y", "yes")
     return False
+
+
+def virtualenv(folder):
+    """What to say of a virtualenv when the worktree at folder has one, "" else."""
+    return (" What was started with a virtualenv of the worktree active, an agent or a shell, keeps the old folder in PATH and "
+            "VIRTUAL_ENV.") if any(Path(folder).glob("*/pyvenv.cfg")) else ""
 
 
 def end(main, doing, file, asked):
@@ -350,7 +356,8 @@ def advise(main, doing, file):
         latest = max(logs, key=lambda log: log.stat().st_mtime)
         print("dev: claude --continue and the list of claude --resume leave out the conversations of before. By id they go on, "
               f"as the latest does with:\n\n  claude --resume {latest.stem}\n")
-    print("dev: what has the old folder's full path in it, as a virtualenv does, has to be made again")
+    print("dev: what has the old folder's full path in it, as a virtualenv does, has to be made again."
+          + virtualenv(doing["new"]))
 
 
 def remote(main, doing):

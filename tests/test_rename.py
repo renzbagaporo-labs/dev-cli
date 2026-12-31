@@ -369,6 +369,13 @@ class RenameTests(RenameCase):
         self.dev("rename", "full", "x")
         self.assert_named("x")
 
+    def test_a_virtualenv_in_the_worktree_is_said_at_the_end(self):
+        self.dev("old")
+        self.assertNotIn("VIRTUAL_ENV", self.dev("rename", "old", "new"))
+        (self.wt("new") / "venv").mkdir()
+        (self.wt("new") / "venv/pyvenv.cfg").touch()
+        self.assertIn("keeps the old folder in PATH and VIRTUAL_ENV", self.dev("rename", "new", "newer"))
+
     def test_a_shell_goes_by_the_new_folder(self):
         self.dev("old")
         shell = DEV.parent / "install/dev-shell.bash"
@@ -479,6 +486,7 @@ class AgentTests(RenameCase):
         self.back([claude, codex], "proj/new")
         self.assert_named("new")
         self.assertRegex(out, r"dev: proj-claude-old-1, proj-codex-job-\w+ start again in their panes")
+        self.assertNotIn("VIRTUAL_ENV", out)
         self.assertIn(f"  claude --resume {first[0]['own']}\n", out)
         new = str(self.wt("new"))
         again = {one["kind"]: one for one in self.starts()[2:]}
@@ -501,6 +509,8 @@ class AgentTests(RenameCase):
 
     def test_you_are_asked_once_with_what_each_agent_shows(self):
         self.dev("old")
+        (self.wt("old") / ".venv").mkdir()
+        (self.wt("old") / ".venv/pyvenv.cfg").touch()
         name = self.start("old", "claude --verbose")
         self.sh("herdr-core", "send", name, "a draft of mine", env=self.hc_env())
         self.back([name], "proj/old")
@@ -509,7 +519,7 @@ class AgentTests(RenameCase):
         before = self.state()
         run()
         self.wait_for(lambda: "[y/N]" in screen(), "the question")
-        for says in ("proj-claude-old-1", f"claude --resume {self.starts()[0]['own']} --verbose", "| got: a draft of mine", "/rewind"):
+        for says in ("proj-claude-old-1", f"claude --resume {self.starts()[0]['own']} --verbose", "| got: a draft of mine", "/rewind", "keeps the old folder in PATH and VIRTUAL_ENV"):
             self.assertIn(says, screen())
         self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"), "n", "Enter")
         self.wait_for(lambda: "nothing is renamed" in screen(), "the answer")
