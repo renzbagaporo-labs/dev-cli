@@ -30,17 +30,16 @@ PICKS = {"claude": lambda given: ["--resume", *given], "codex": lambda given: ["
          "agy": lambda given: [*given, "agentview"], "opencode": lambda given: given}
 
 
-def how(own, path, taken=()):
-    """What way_on has, and what the agent did when it was cut off."""
-    does, said, words, folder, offer = way_on(own, path, taken)
+def left_at(own, does):
+    """What the agent did last, to be said after what is done for it, does, as how has that; "" where nothing tells."""
     cut = {"working": "was at work when it was cut off", "blocked": "was waiting for your answer when it was cut off"}
     if conversation(own).get("session"):
         cut["idle"] = "had finished"
     more = cut.get(conversation(own).get("state")) if does != "shown" else ""
-    return does, f"{said}; {more}" if more else said, words, folder, offer
+    return f"; {more}" if more else ""
 
 
-def way_on(own, path, taken):
+def how(own, path, taken=()):
     """(what is done for the agent with this id: "shown", "resumed", "new", "list" or, where it is not started, "shell"; what is
     said of it; the words that start it, or that you can type; its folder; the conversation to offer) in the checkout at path.
     taken are the conversations that others get."""
@@ -152,7 +151,7 @@ def described(waits, path, by_hand=False):
                 more = {"list": ", so its own list opens", "shell": ", so it is not started"}.get(does, "") if not by_hand else ""
                 kind = conversation(own).get("kind", "")
                 likely = f"; likely {title_of(kind, offer)}" if offer else ""
-                wrapped(f"{head}{called(own)}{where}: {said}{more}{likely}", first, indent)
+                wrapped(f"{head}{called(own)}{where}: {said}{more}{left_at(own, does)}{likely}", first, indent)
                 if by_hand and does == "shown":
                     lines.append(f"{indent}dev __attach {conversation(own)['ref']}")
                 elif by_hand and words:
@@ -376,7 +375,7 @@ def agent_back(own, path):
     does, said, words, folder, offer = how(own, path)
     entry, name = conversation(own), called(own)
     kind = entry.get("kind")
-    print(f"dev: {name}: {said}\n")
+    print(f"dev: {name}: {said}{left_at(own, does)}\n")
     typed = f"  cd {shlex.quote(folder)} && {shlex.join(words if words[:1] == [kind] else [kind, *words])}\n"
     if does == "shell":
         return print(typed) if words else None

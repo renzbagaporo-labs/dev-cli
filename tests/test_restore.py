@@ -1019,7 +1019,7 @@ exec '{real}' "$@"
         self.wait_for(lambda: file.exists() and len(next(iter(json.loads(file.read_text())["open"].values()))["windows"]) == 2, "it to be saved")
         self.dev("close", "main")
         self.dev("name", "other")
-        self.assertIn("other was cut off, with this open", self.reopen("\n", "main"))
+        self.assertIn("other was closed by you", self.reopen("\n", "main"))
         self.wait_for(lambda: self.full("other") and "restore" not in json.loads(file.read_text()), "it to be back")
         self.assertEqual(2, len(self.sh("tmux", "list-windows", "-t", f"={self.full('other')}").stdout.splitlines()))
 

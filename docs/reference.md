@@ -342,8 +342,8 @@ proj/feat was cut off, with this open by its last change of 2026-12-31 14:02:
 
   0  a shell
   1  api: proj-claude-fix-the-login: goes on with its conversation
-  2  proj-codex-add-tests: not certain which conversation it was in; had
-       finished, so its own list opens; likely "Add tests", 01a2cb69-…
+  2  proj-codex-add-tests: not certain which conversation it was in, so its own
+       list opens; had finished; likely "Add tests", 01a2cb69-…
   3  2 panes, 1 beside 2:
      1  a shell in web, with what ran there, which is not started:
           npm run dev
