@@ -10,6 +10,7 @@ import io
 import json
 import os
 import platform
+import runpy
 import shutil
 import socket
 import subprocess
@@ -17,6 +18,7 @@ import sys
 import tarfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 from support import DEV, DevCase, real_server
@@ -602,13 +604,15 @@ class PrivateTests(InstallCase):
         del self.env["DEV_RELEASES_URL"]
         self.token = self.home / ".config/dev-cli/github-token"
         self.asked, self.stored = [], []  # The (path, headers) that the API and the host it redirects to got.
-        self.refuses, self.also, self.breaks, self.elsewhere = None, {}, None, ""
+        self.refuses, self.also, self.breaks, self.elsewhere, self.moved, self.back = None, {}, None, "", False, False
         test = self
 
         class Stored(http.server.BaseHTTPRequestHandler):
             """Where the API sends who wants a file, at /<tag>/<name>, with a signature: another host, as its port is another."""
             def do_GET(self):
                 test.stored.append((self.path, dict(self.headers)))
+                if test.back:
+                    return self.say(302, Location=f"{test.api}{self.path}")
                 file = test.github / "releases" / self.path.partition("?")[0].strip("/")
                 self.say(test.breaks or 200, file.read_bytes())
 
@@ -621,6 +625,9 @@ class PrivateTests(InstallCase):
                 path, base = self.path, f"/repos/{test.REPO}"
                 if self.headers.get("Authorization") != f"Bearer {test.SECRET}":
                     return self.say(401)
+                if test.moved and path.startswith(base):  # The repository has another name since.
+                    return self.say(301, Location=f"{test.api}/repositories/1{path[len(base):]}")
+                path = path.replace("/repositories/1", base, 1)
                 if test.refuses:
                     return self.say(test.refuses, **test.also)
                 if path == f"{base}/releases?per_page=1":
@@ -741,6 +748,48 @@ class PrivateTests(InstallCase):
         self.assertFalse([headers for _, headers in got if "Authorization" in headers or self.SECRET in str(headers)])
         self.assertEqual([], self.asked)
         self.assertFalse((self.root / "gh.txt").exists())
+
+    def test_a_repository_that_was_renamed_is_followed_with_the_token(self):
+        self.private()
+        self.token.write_text(self.SECRET)
+        self.moved = True
+        self.assertIn(f"{self.REPO} has no release\n", self.install(ok=False))  # As its list of releases says.
+        self.release("v1")
+        self.assertIn(f"{self.REPO} has no release v9\n", self.install("--tag", "v9", ok=False))
+        self.asked.clear()
+        self.install()
+        self.assert_installed("v1")
+        repo = f"/repos/{self.REPO}"
+        paths = ["/releases/latest", "/releases/tags/v1", "/releases/assets/v1/dev-cli.tar.gz", "/releases/assets/v1/SHA256SUMS"]
+        self.assertEqual([f"{base}{path}" for path in paths for base in (repo, "/repositories/1")], [path for path, _ in self.asked])
+        self.assertEqual({f"Bearer {self.SECRET}"}, {headers.get("Authorization") for _, headers in self.asked})
+        self.assertEqual(2, len(self.stored))
+        self.assertNotIn(self.SECRET, str(self.stored))
+        self.refuses = 403
+        self.assertIn("GitHub does not let the token from", self.install("--tag", "v2", ok=False))
+
+    def test_the_token_does_not_come_back_to_the_api_from_another_host(self):
+        self.token.write_text(self.SECRET)
+        self.release("v1")
+        self.back = True
+        self.install(ok=False)
+        (path, headers), before = self.asked[-1], self.asked[:-1]
+        self.assertEqual("/v1/dev-cli.tar.gz?sig=signed", path)
+        self.assertNotIn("Authorization", headers)
+        self.assertEqual({f"Bearer {self.SECRET}"}, {headers["Authorization"] for _, headers in before})
+        self.assertNotIn(self.SECRET, str(self.stored))
+
+    def test_the_token_follows_to_githubs_api_and_nothing_that_looks_like_it(self):
+        """As dev-install is, with the API's real address; nothing is asked."""
+        installer = runpy.run_path(str(INSTALL))
+        request = urllib.request.Request("https://api.github.com/repos/x")
+        request.add_unredirected_header("Authorization", "Bearer x")
+        for url, sent in (("https://api.github.com/repositories/1", True), ("https://api.github.com.evil/", False),
+                          ("https://api.github.com@evil/", False), ("https://api.github.com:444/", False), ("http://api.github.com/", False),
+                          ("https://evil/https://api.github.com/", False), ("https://uploads.github.com/", False)):
+            with self.subTest(url):
+                on = installer["Redirects"]().redirect_request(request, None, 301, "Moved", {}, url)
+                self.assertEqual(sent, "Bearer x" in {**on.headers, **on.unredirected_hdrs}.values())
 
     def test_a_token_that_is_refused_is_said_with_where_it_is_from_and_no_other_is_tried(self):
         self.release("v1")

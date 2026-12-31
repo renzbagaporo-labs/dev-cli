@@ -81,7 +81,7 @@ def say(text):
     print(f"dev: {text}", flush=True)
 
 
-# Where releases come from: only the functions down to download know, and only the first two and api of the token.
+# Where releases come from: only what is down to download knows, and of the token only credentials, gh_token, Redirects and api.
 
 @functools.cache
 def credentials():
@@ -122,15 +122,26 @@ def ask(url, missing):
         raise Fail(f"cannot download {url}: {error}")
 
 
+class Redirects(urllib.request.HTTPRedirectHandler):
+    """Sends the token on where the API leads to itself, as for a repository that was renamed, and nowhere else: urllib leaves
+    it out, as it is an unredirected header, so a request that comes back from another host has none either."""
+
+    def redirect_request(self, request, response, code, reason, headers, url):
+        following = super().redirect_request(request, response, code, reason, headers, url)
+        if following and url.startswith(f"{API}/") and "Authorization" in request.unredirected_hdrs:
+            following.add_unredirected_header("Authorization", request.unredirected_hdrs["Authorization"])
+        return following
+
+
 def api(url, missing, accept="application/vnd.github+json"):
     """ask, of GitHub's API with the token; Fail with where the token is from when GitHub refuses it."""
     if not url.startswith(f"{API}/"):
         raise Fail(f"GitHub's answer leads to {url}, which is not on {API}, so it is not asked for")
     token, source = credentials()
     request = urllib.request.Request(url, headers={"User-Agent": "dev-install", "Accept": accept})
-    request.add_unredirected_header("Authorization", f"Bearer {token}")  # A file's address redirects to another host.
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
-        return urllib.request.urlopen(request, timeout=60)
+        return urllib.request.build_opener(Redirects).open(request, timeout=60)
     except (OSError, ValueError, http.client.HTTPException) as error:
         code = getattr(error, "code", None)
         # Not the token's fault: what the host redirected to says, and GitHub's limit on requests, which is a 403 too.
