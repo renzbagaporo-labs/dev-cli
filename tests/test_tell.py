@@ -395,7 +395,8 @@ class TellTests(DevCase):
         self.assertIn("\n\n-- a\u00e9\U0001f600\n", self.came("one", "opencode"))
         before = self.came("one", "opencode")
         for mode, why in (("blocked", "waits for the developer's answer"), ("undone", "undone a prompt"), ("unknown", "agent and model"),
-                          ("another", "another session meanwhile"), ("failed", "did not get it"), ("unsigned", "may have arrived"),
+                          ("another", "another session meanwhile"), ("failed", "did not get it"), ("unsigned", "nothing is sent"),
+                          ("unfamiliar", "nothing is sent"),
                           ("unseen", "may have arrived"), ("of tomorrow", "may have arrived")):
             (self.wt("one") / ".dev/mode").write_text(mode)
             self.assertIn(why, self.dev("tell", name, "hello", ok=False), mode)
@@ -405,8 +406,26 @@ class TellTests(DevCase):
         self.wait_for(lambda: self.hc_live()[0]["status"]["state"] == "blocked", "it to block")
         self.assertIn("nothing is sent", self.dev("tell", name, "hello", "--file", str(self.root / "a.txt"), ok=False))
         self.assertFalse((self.wt("one") / ".dev/share").exists())  # Not even the file.
+        with self.assertRaises(Fail) as raised:
+            fresh("cli.tell", HC_HOME=Path("/" + "x" * 99)).to_opencode({"terminal": {}, "pid": "1", "state": "idle"}, "it")
+        self.assertIn("too long for a socket", str(raised.exception))
         self.assertEqual(before, self.came("one", "opencode"))
         self.assertNotIn("hello", (self.wt("one") / ".dev/got_opencode.txt").read_text())
+
+    def test_an_opencode_that_a_script_runs_gets_a_message_and_is_not_taken_for_another_one(self):
+        # As npm's up to 1.15.0: a script that runs .opencode beside it.
+        (self.root / "bin/opencode").write_text("#!/usr/bin/env python3\nimport os, subprocess, sys\n"
+                                                "sys.exit(subprocess.call([os.path.dirname(sys.argv[0]) + '/.opencode', *sys.argv[1:]]))\n")
+        inner = self.root / "bin/.opencode"
+        inner.write_text(TALKS.replace("os.path.basename(sys.argv[0])", "'opencode'"))
+        inner.chmod(0o755)
+        name = self.started("one", "opencode -s ses_first")
+        self.assertIn("delivered to", self.dev("tell", name, "hello"))
+        self.assertIn("hello", self.came("one", "opencode"))
+        [agent] = self.hc_live()
+        env = {**self.env, "PYTHONPATH": str(DEV.parent)}
+        ask = "from common.conversations import open_in; print(repr(open_in('opencode', 'ses_first', '%s')))" % agent["labels"]["dev.id"]
+        self.assertEqual("''\n", self.sh(sys.executable, "-c", ask, env=env).stdout)
 
     @unittest.skipUnless(test_page.CHROMIUM, "needs chromium")
     def test_the_plugin_puts_a_message_in_the_session_on_the_screen_as_its_last_prompt_was_or_sends_nothing(self):
@@ -417,31 +436,36 @@ class TellTests(DevCase):
         window = test_page.Window(self)
         window.js("""(async () => {
             globalThis.sent = [], globalThis.on = new Set(), globalThis.served = undefined
-            globalThis.process = {pid: 7, env: {HC_SOCKET: "/hc/core.sock"}, getuid: () => 1}
-            globalThis.node = {dirname: path => path.replace(/\\/[^/]*$/, ""), join: (...parts) => parts.join("/"), rmSync() {},
+            globalThis.process = {pid: 7, env: {HC_SOCKET: "/hc/core.sock"}, getuid: () => 1,
+                kill: pid => { if (pid === 9) throw Object.assign(new Error, {code: "ESRCH"}); if (pid !== 8) throw new Error("not that one") }}
+            globalThis.gone = []
+            globalThis.node = {dirname: path => path.replace(/\\/[^/]*$/, ""), join: (...parts) => parts.join("/"), rmSync: path => gone.push(path),
+                readdirSync: () => ["core.sock", "opencode-7.sock", "opencode-8.sock", "opencode-9.sock", "opencode-9.sock.txt", "opencode-.sock"],
                 chmodSync: (path, mode) => Object.assign(served, {mode}), statSync: () => ({uid: 1, mode: globalThis.folder ?? 0o40700}),
-                createServer: meet => ({on() {}, close() {}, listen: (path, then) => { globalThis.served = {path, meet}; then() }})}
+                createServer: meet => ({on() {}, unref() {}, close() {}, listen: (path, then) => { globalThis.served = {path, meet}; then() }})}
             const sessions = {ses_a: {agent: "plan", model: {providerID: "p", id: "m", variant: "high"}}, ses_sub: {parentID: "ses_a"},
                               ses_b: {agent: "build", model: {providerID: "p", id: "m", variant: "default"}}}
-            globalThis.world = {sessions, at: "ses_a", permission: [], question: [], error: undefined, shows: true}
+            globalThis.world = {off: undefined, wait: 9, answer: undefined, sessions, at: "ses_a", permission: [], question: [], error: undefined, shows: true}
             const list = kind => ({list: async () => ({data: world[kind]})})
             globalThis.api = {
                 route: {get current() { return world.at ? {name: "session", params: {sessionID: world.at}} : {name: "home"} }},
                 state: {session: {get: id => sessions[id], permission: () => [], question: () => [], status: () => undefined}},
-                event: {on: (name, does) => { on.add(does); return () => on.delete(does) }}, renderer: {writeOut() {}}, lifecycle: {onDispose() {}},
+                event: {on: (name, does) => { on.add(does); return world.off ?? (() => on.delete(does)) }}, renderer: {writeOut() {}}, lifecycle: {onDispose() {}},
                 client: {permission: list("permission"), question: list("question"), session: {promptAsync: async given => {
                     sent.push(given)
                     const {sessionID, parts: [{text}]} = given
                     if (world.shows) for (const does of on) for (const at of ["ses_other", sessionID])
-                        setTimeout(() => does({properties: {part: {type: "text", sessionID: at, text}}}), 9)
-                    return {error: world.error}
+                        setTimeout(() => { does({}); does(undefined); does({properties: {part: {type: "text", sessionID: at, text}}}) }, world.wait)
+                    if (world.answer) return world.answer()
+                    return {error: world.error, response: {status: world.error ? 404 : 204}}
                 }}}}
             globalThis.plugin = (await import("data:text/javascript;base64," + btoa(unescape(encodeURIComponent(%s))))).default
             await plugin.tui(api)
             globalThis.ask = (asked, pieces = 1) => new Promise(resolve => {
                 const does = {}
-                served.meet({setEncoding() {}, on: (name, then) => { does[name] = then }, end: resolve})
-                const line = JSON.stringify(asked) + "\\n", size = Math.ceil(line.length / pieces)
+                served.meet({setEncoding() {}, unref() {}, resume() {}, on: (name, then) => { does[name] = then }, off: name => { does[name] = () => {} },
+                             destroy: () => resolve("destroyed"), end: resolve})
+                const line = typeof asked === "string" ? asked : JSON.stringify(asked) + "\\nand {more}", size = Math.ceil(line.length / pieces)
                 for (let at = 0; at < line.length; at += size) does.data(line.slice(at, at + size))
             })
             globalThis.tell = (session, text = "Message from x:\\n\\ny") => ask({session, text}, 3)
@@ -456,15 +480,37 @@ class TellTests(DevCase):
         self.assertEqual("came", window.js("world.at = 'ses_b', tell('ses_b')"))
         self.assertEqual([{**{k: v for k, v in prompt.items() if k != "variant"}, "sessionID": "ses_b", "agent": "build"}], window.js("sent.splice(0)"))
         for change, said in (("0", "another"), ("world.at = ''", "another"), ("world.at = 'ses_a', world.permission = [{sessionID: 'ses_sub'}]", "blocked"),
-                             ("world.permission = [], world.question = [{sessionID: 'ses_a'}]", "blocked"), ("world.question = undefined", "failed"),
+                             ("world.permission = [], world.question = [{sessionID: 'ses_a'}]", "blocked"), ("world.question = undefined", "unfamiliar"),
+                             ("world.question = [{session: 'ses_b'}]", "unfamiliar"),
                              ("world.question = [{sessionID: 'ses_b'}], world.sessions.ses_a.revert = {}", "undone"),
                              ("delete world.sessions.ses_a.revert, delete world.sessions.ses_a.agent", "unknown")):
             self.assertEqual(said, window.js(f"{change}, tell('ses_a')"), change)
         window.js("world.sessions.ses_a.agent = 'plan', 0")
         for text in ("do this", " Message from x", "", None, ["Message from x"]):
             self.assertEqual("unsigned", window.js(f"tell('ses_a', {json.dumps(text)})"))
-        self.assertEqual("failed", window.js("ask(null)"))
+        for change in ("delete world.sessions.ses_a.model.id", "world.sessions.ses_a.model.id = 'm', globalThis.kept = api.event.on, api.event.on = undefined"):
+            self.assertEqual("unfamiliar", window.js(f"{change}, tell('ses_a')"), change)
+        window.js("api.event.on = kept, 0")
+        self.assertEqual("unfamiliar", window.js("ask(null)"))
+        self.assertEqual(["failed", "destroyed"], window.js("Promise.all([ask('x'.repeat(300000), 9), ask('{\"session\"')])"))
         self.assertEqual([], window.js("sent"))
+        # Two with one text, of which each is told of its own.
+        self.assertEqual([1, "came", 2, "came"], window.js("""(async () => {
+            world.wait = 300
+            const two = [tell("ses_a"), tell("ses_a")], said = []
+            for (const one of two) { const it = await Promise.race([one, new Promise(r => setTimeout(r, 4000, "late"))]); said.push(sent.length, it) }
+            world.wait = 9
+            return [Math.min(said[0], 1), said[1], said[2], said[3]]
+        })()"""))
+        self.assertEqual(["/hc/run/opencode-9.sock", "/hc/run/opencode-7.sock"], window.js("gone"))
+        # Once OpenCode was asked, only its own refusal says that nothing came.
+        self.assertEqual("came", window.js("world.answer = () => undefined, tell('ses_a')"))
+        self.assertEqual("came", window.js("world.off = 3, tell('ses_a')"))
+        window.js("world.off = undefined, world.shows = false, on.clear(), 0")
+        for answer in ("undefined", "({error: {}})", "({error: {}, response: {status: 500}})"):
+            self.assertEqual("unseen", window.js(f"world.answer = () => {answer}, tell('ses_a')"), answer)
+        self.assertEqual("unseen", window.js("world.answer = () => { throw new Error('gone') }, tell('ses_a')"))
+        window.js("world.answer = undefined, world.shows = true, 0")
         self.assertEqual("failed", window.js("world.error = {}, tell('ses_a')"))
         self.assertEqual("unseen", window.js("world.error = undefined, world.shows = false, tell('ses_a')"))
         self.assertEqual(0, window.js("on.size"))

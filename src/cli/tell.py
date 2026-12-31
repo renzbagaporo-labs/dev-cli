@@ -7,6 +7,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -316,7 +317,13 @@ def to_opencode(agent, who):
                      "developer can go on there, or use /redo",
            "unknown": f"nothing tells which agent and model {who} goes on with; nothing is sent. It has them from the developer's "
                       "next prompt on",
-           "failed": f"{who} did not get it: its OpenCode refused it, and may be newer than dev"}
+           "unfamiliar": f"{who} runs a version of OpenCode in which dev does not find what it checks before it sends; nothing is "
+                         "sent",
+           "unsigned": f"{who} takes no message that does not say whom it is from; nothing is sent",
+           "failed": f"{who} did not get it: its OpenCode refused it"}
+    if len(os.fsencode(path)) >= (104 if sys.platform == "darwin" else 108):
+        raise Fail(f"{path}, by which {who} would take messages, is too long for a socket on this system; nothing is sent. "
+                   "It is shorter with another XDG_STATE_HOME")
     if session is None or not path.is_socket():
         raise Fail(f"{who} runs without dev's plugin, or shows something dev does not know, so it takes no message; nothing is "
                    "sent. Started again through dev, without --pure and without an OPENCODE_TUI_CONFIG of its own, it has the plugin")

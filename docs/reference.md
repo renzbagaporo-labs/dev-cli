@@ -292,8 +292,10 @@ OpenCode:
 - `dev` refuses, and says why:
   - without its plugin, as with `--pure` or an `OPENCODE_TUI_CONFIG` of yours;
   - before the first prompt, also after `/new`;
-  - while OpenCode, or a subagent of it, waits for your answer: when you refuse a permission, the turn ends and OpenCode leaves a message that came meanwhile unread;
-  - after `/undo`, until your next prompt or `/redo`: OpenCode deletes what you undid as soon as any prompt comes.
+  - while OpenCode, or a subagent of it, waits for your answer: when you refuse a permission, the turn ends and OpenCode leaves a message that came meanwhile unread. While only a subagent waits, `dev` shows `working`;
+  - after `/undo`, until your next prompt or `/redo`: OpenCode deletes what you undid as soon as any prompt comes;
+  - when `dev` does not find in its version of OpenCode what it checks before it sends.
+- When OpenCode shows no sign of the message within five seconds, `dev tell` says that it may have arrived.
 - When you interrupt a turn, or refuse a permission in it, before OpenCode has read a message, the message stays in the conversation, and OpenCode reads it with the next prompt. `dev tell` has said `delivered` by then.
 - The message goes with the agent (`build`, `plan`) and the model of the last prompt in the session. One you have chosen since without a prompt counts from your next prompt on.
 - While you look at a subagent's session, a message goes to the one that started it.
