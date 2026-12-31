@@ -21,47 +21,11 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from support import DEV, DevCase, but, fresh
+from support import DEV, DevCase, Terminal, but, fresh
 from test_rename import KEEPS
 
 sys.path.insert(0, str(DEV.parent))
 from common import conversations, layouts  # noqa: E402
-
-
-class Terminal:
-    """A command on a terminal of its own, outside tmux: what it wrote so far, and what is typed."""
-
-    def __init__(self, case, *command, size=(40, 120), cwd=None):
-        self.said = b""
-        self.pid, self.fd = pty.fork()
-        if self.pid == 0:
-            try:
-                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
-                os.chdir(cwd or case.main)
-                os.execve(command[0], command, case.env)
-            finally:
-                os._exit(1)
-        threading.Thread(target=self.read, daemon=True).start()
-        case.addCleanup(self.close)
-
-    def read(self):
-        with contextlib.suppress(OSError):
-            while more := os.read(self.fd, 4096):
-                self.said += more
-
-    def text(self):
-        return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", self.said.decode(errors="replace")).replace("\r", "")
-
-    def type(self, text):
-        os.write(self.fd, text.encode())
-
-    def close(self):
-        with contextlib.suppress(OSError):
-            os.kill(self.pid, signal.SIGKILL)
-        with contextlib.suppress(OSError):
-            os.waitpid(self.pid, 0)
-        with contextlib.suppress(OSError):
-            os.close(self.fd)
 
 
 class RestoreCase(DevCase):

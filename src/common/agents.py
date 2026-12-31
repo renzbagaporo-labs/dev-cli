@@ -523,6 +523,25 @@ def cmd_agent(kind, args, back=None):
         """The conversation dev rename noted for the agent, None without one."""
         return read_notes(notes).get("agents", {}).get(own) if notes else None
 
+    def stopped():
+        """Take along what OpenCode was to go on with here after a dev rename and does not yet, as that was stopped on the way, and
+        the session it is started with by hand."""
+        from common.conversations import read
+        from common.layouts import agents_in, pending
+        given = [words[-1].partition("=")[2] or words[-1] for names, words in parts_of(kind, args) if names & {"-s", "--session"}]
+        waits = (pending(checkout(), True) or {}).get("windows", [])
+        for session in dict.fromkeys([*given, *(entry["session"] for entry in map(read, agents_in(waits)) if entry.get("kind") == kind)]):
+            behind = False
+            with contextlib.suppress(Fail):  # One OpenCode does not have, which it says itself.
+                behind = away(session)
+            with contextlib.nullcontext() if session in given else contextlib.suppress(Fail):
+                if behind:
+                    along(session)
+        if file := notes_of(checkout()):
+            for own in [own for own, session in read_notes(file).get("agents", {}).items() if session in given]:
+                with held("agents"):
+                    take_agent(file, own)  # This goes on with it.
+
     def away(session):
         """Whether the agent would go on with the session in the folder the worktree had before a dev rename."""
         from common.conversations import left_behind
@@ -582,6 +601,8 @@ def cmd_agent(kind, args, back=None):
             raise Fail(f"{kind} was not started, as systemd did not put it under the limit that git config dev.agentMemory sets: "
                        f"{said or 'its unit was made, but it was not moved there'}")
 
+    if kind == "opencode" and not back:
+        stopped()
     while True:
         with starting("another agent to start"):  # Until it runs, so that no other takes its names.
             refused = started()
@@ -625,7 +646,10 @@ def cmd_agent(kind, args, back=None):
                 along(session)
             show(refused)
         except (Fail, HcDown, OSError, KeyboardInterrupt) as error:
-            if ours:  # The lock was had, so no dev rename that goes on waits for it.
+            left = False
+            with contextlib.suppress(Fail):
+                left = away(session)  # Then dev <branch> offers it.
+            if ours and not left:  # The lock was had, so no dev rename that goes on waits for it.
                 with starting("another agent to start"):
                     take_agent(notes, own)
             why = "you stopped it" if isinstance(error, KeyboardInterrupt) else str(error) or type(error).__name__

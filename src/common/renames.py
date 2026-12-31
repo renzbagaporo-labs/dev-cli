@@ -5,6 +5,7 @@ worktree. JSON, each key only when there is something:
                  no other worktree's, also not one that has the old name since.
   folders        those the worktree had.
   agents         {the id of an agent dev rename ends: its conversation, "" for none yet}, until its pane starts it again.
+  panes          {the same id: the process of the dev in its pane, which does that}.
   doing          {from, to: the branch, old, new: the folder, commit: the branch's, "" for none yet} from before the folder
                  moves until all has the new name."""
 
@@ -57,6 +58,7 @@ def take_agent(file, own):
     """The conversation noted for the agent of the id own, None without one, and no more noted; the lock on the agents is held."""
     notes = read_notes(file)
     session = notes.get("agents", {}).pop(own, None)
+    notes.get("panes", {}).pop(own, None)
     if session is not None:
         write_notes(file, notes)
     return session

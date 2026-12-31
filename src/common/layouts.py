@@ -35,7 +35,7 @@ from pathlib import Path
 from common.agents import HEADLESS, TIME, HcDown, hc_agents, hc_call, parts_of, without_prompts
 from common.conversations import OPEN, read as conversation
 from common.names import kind_in, program_at
-from common.renames import notes_of
+from common.renames import notes_of, read_notes, take_agent
 from common.runtime import (
     ENTRY, SHELLS, Fail, commandline, held, lock_file, other_release, processes, put, run, same, tmux, unmarked,
 )
@@ -277,9 +277,23 @@ def within(folder, root, path):
     return str(path) + folder[len(root):] if root and f"{folder}/".startswith(f"{root}/") else folder
 
 
+def left_waiting(path):
+    """The ids of the agents of the worktree at path that dev rename ended and that no dev starts again any more: the one in their
+    pane was killed, or was stopped before OpenCode had its session in the new folder."""
+    notes = read_notes(file) if (file := notes_of(path)) else {}
+    return [own for own, pid in notes.get("panes", {}).items() if own in notes.get("agents", {})
+            and not {"__agent", "__back"} & {*commandline(pid)} and own not in (running() or ())]
+
+
+def alone(own):
+    """A window to bring back with only the agent with this id."""
+    return {"name": "", "layout": "", "active": False, "zoomed": False, "panes": [
+        {"folder": conversation(own).get("folder", ""), "active": True, "agent": own}]}
+
+
 def pending(path, opened, probed=None):
     """What there is to bring back in the checkout at path, as restore of the file has it, None for nothing: of sessions that have
-    ended, and not what one has open still, in this tmux server or another. opened is whether its session is open here, to
+    ended, and not what one has open still, in this tmux server or another, but for the agents of left_waiting. opened is whether its session is open here, to
     whose windows it then comes. An agent that you quit is a shell, and what lay in the folder the worktree had lies in the one it
     has. probed is as goes_on has it, for who asks for several."""
     saved, probed = read(path), {} if probed is None else probed
@@ -291,10 +305,12 @@ def pending(path, opened, probed=None):
         loose = [own for own in state["loose"] if own not in shown]
         if loose or says(state["windows"], state["folder"]):
             windows += placed(state["windows"], state["folder"], path)
-            windows += [{"name": "", "layout": "", "active": False, "zoomed": False, "panes": [
-                {"folder": conversation(own).get("folder", ""), "active": True, "agent": own}]} for own in loose]
+            windows += map(alone, loose)
             times.append(state["time"])
             shown |= {*loose}
+    if more := [own for own in left_waiting(path) if own not in agents_in(windows + (left["windows"] if left else []))]:
+        windows += map(alone, more)
+        times.append(max(str(conversation(own).get("time") or "") for own in more))
     if not (left or windows):
         return None
     begun = placed(left["windows"], left["folder"], path) if left else []
@@ -340,6 +356,9 @@ def take(path, opened=False):
         saved.pop("restore", None)
         if waits:
             saved["restore"] = waits
+            for own in left_waiting(path):  # Now that this has it.
+                with held("agents"):
+                    take_agent(notes_of(path), own)
     return waits
 
 

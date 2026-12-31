@@ -381,7 +381,9 @@ def take_along(kind, session, path):
             raise Fail(f"OpenCode has its session in {was} still, where the worktree was: {error}")
         raise Fail(f"OpenCode did not take its session over from {was}, where the worktree was: {error}. Its export is in {kept}; by "
                    "hand:\n\n" + "\n".join(f"  {say(own, at)}" for own, at in to.items()))
-    shutil.rmtree(kept, ignore_errors=True)
+    for one in DATA.glob("opencode-*"):  # With those of a dev that was stopped on the way.
+        if {file.stem for file in one.iterdir()} <= before.keys():
+            shutil.rmtree(one, ignore_errors=True)
 
 
 def there(folder, path):

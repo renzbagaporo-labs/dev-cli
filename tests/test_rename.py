@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from support import DEV, FAKE_AGENT, LOCK, DevCase, real_server
+from support import DEV, FAKE_AGENT, LOCK, DevCase, Terminal, real_server
 
 sys.path.insert(0, str(DEV.parent))
 from common import agents, renames, repositories  # noqa: E402
@@ -692,6 +693,56 @@ def meet(method, given):
         slow.unlink()
         self.wait_for(lambda: name in self.live() and len(self.starts()) == 3, "it to come back")
         self.assertEqual(str(self.wt("new")), self.starts()[-1]["works"])
+
+    def stopped_taking_along(self, how):
+        """Rename old, with an OpenCode, to new, and stop the dev in its pane as it takes the session along; (its name, its pane)."""
+        self.dev("old")
+        name = self.start("old", "opencode --agent build")
+        pane, dev = self.live()[name]["labels"]["dev.pane"], agents.returns(self.live()[name])["pid"]
+        (self.home / "slow").touch()
+        self.dev("rename", "old", "new", "--yes")
+        self.wait_for(lambda: "takes its session along" in self.screen(pane), "it to begin")
+        how(pane, dev)
+        self.wait_for(lambda: self.sh("ps", "-o", "stat=", "-p", str(dev), check=False).returncode, "dev to be gone")
+        (self.home / "slow").unlink()
+        self.assertEqual({}, self.live())
+        return name, pane
+
+    def screen(self, pane):
+        return self.sh("tmux", "capture-pane", "-pJ", "-S", "-", "-t", pane).stdout
+
+    def test_an_opencode_stopped_on_the_way_goes_on_with_the_command_its_pane_has(self):
+        _, pane = self.stopped_taking_along(lambda pane, dev: self.sh("tmux", "send-keys", "-t", pane, "C-c"))
+        [first] = self.starts()
+        self.wait_for(lambda: "you stopped it" in self.screen(pane), "it to say so")
+        [line] = re.findall(r"^  cd \S+ && opencode (.*?) *$", self.screen(pane), re.M)
+        self.assertIn("to restore: 1 window, 1 agent", self.ls()["proj/new"]["state"])
+        self.start_agent(pane, kind=f"opencode {line}")
+        self.assertEqual((first["own"], str(self.wt("new"))), tuple(self.starts()[-1][key] for key in ("own", "works")))
+        self.assertNotIn("to restore", self.ls()["proj/new"]["state"])
+        self.assertEqual([], [*(self.home / ".local/share/dev-cli").glob("opencode-*")])
+
+    def test_an_opencode_whose_dev_was_killed_on_the_way_is_offered_by_dev_branch(self):
+        name, _ = self.stopped_taking_along(lambda pane, dev: os.kill(dev, signal.SIGKILL))
+        [first] = self.starts()
+        self.assertIn("to restore: 1 window, 1 agent", self.ls()["proj/new"]["state"])
+        self.assertIn("goes on with its conversation", self.dev("ls", "-l"))
+        (self.home / ".profile").write_text(f"export PATH={self.root / 'bin'}:$PATH\n")
+        terminal = Terminal(self, sys.executable, str(DEV), "new")
+        self.wait_for(lambda: "[Y/n]" in terminal.text(), "the question")
+        self.assertEqual(1, terminal.text().count("goes on with its conversation"))
+        terminal.type("\n")
+        self.back([name], "proj/new")
+        self.assertEqual((first["own"], str(self.wt("new"))), tuple(self.starts()[-1][key] for key in ("own", "works")))
+        self.assertNotIn("to restore", self.ls()["proj/new"]["state"])
+
+    def test_any_opencode_started_where_one_was_stopped_on_the_way_takes_its_session_along(self):
+        _, pane = self.stopped_taking_along(lambda pane, dev: os.kill(dev, signal.SIGKILL))
+        [first] = self.starts()
+        self.start_agent(pane, kind="opencode")
+        with contextlib.closing(sqlite3.connect(self.home / ".local/share/opencode/opencode.db")) as db:
+            self.assertEqual([(str(self.wt("new")),)], db.execute("SELECT directory FROM session WHERE id = ?", [first["own"]]).fetchall())
+        self.assertIn("to restore: 1 window, 1 agent", self.ls()["proj/new"]["state"])
 
     def test_an_agent_that_starts_again_has_not_ended_by_the_time_another_can_start(self):
         self.dev("old")

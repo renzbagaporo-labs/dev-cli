@@ -257,7 +257,8 @@ def end(main, doing, file, asked):
             # What is in its pane stays there, the dev that starts it again, also as the pane's own process, and a shell that ran it.
             waiting |= agent["under"] | {str(returns(agent["terminal"])["pid"])}
             noted = read_notes(file)
-            write_notes(file, {**noted, "agents": {**noted.get("agents", {}), agent["id"]: own}})
+            write_notes(file, {**noted, "agents": {**noted.get("agents", {}), agent["id"]: own},
+                               "panes": {**noted.get("panes", {}), agent["id"]: returns(agent["terminal"])["pid"]}})
             ended.append(agent["name"])
             try:
                 hc_call("terminal.kill", terminal=agent["ref"])

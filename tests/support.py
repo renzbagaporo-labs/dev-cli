@@ -6,6 +6,7 @@ upstream, and a clone of origin, proj, as the main checkout. The global git
 excludes are left empty on purpose: dev has to keep .dev/ out of git itself.
 """
 
+import contextlib
 import fcntl
 import hashlib
 import http.client
@@ -85,6 +86,43 @@ for line in sys.stdin:
     if does and word != "work":
         status("blocked" if "block" in line else "done")
 """
+
+
+class Terminal:
+    """A command on a terminal of its own, outside tmux: what it wrote so far, and what is typed."""
+
+    def __init__(self, case, *command, size=(40, 120), cwd=None):
+        self.said = b""
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            try:
+                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
+                os.chdir(cwd or case.main)
+                os.execve(command[0], command, case.env)
+            finally:
+                os._exit(1)
+        threading.Thread(target=self.read, daemon=True).start()
+        case.addCleanup(self.close)
+
+    def read(self):
+        with contextlib.suppress(OSError):
+            while more := os.read(self.fd, 4096):
+                self.said += more
+
+    def text(self):
+        return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", self.said.decode(errors="replace")).replace("\r", "")
+
+    def type(self, text):
+        os.write(self.fd, text.encode())
+
+    def close(self):
+        with contextlib.suppress(OSError):
+            os.kill(self.pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
+            os.waitpid(self.pid, 0)
+        with contextlib.suppress(OSError):
+            os.close(self.fd)
+
 
 def fresh(name, **stands_in):
     """The module name of dev's, src/<name>.py, loaded anew, with stands_in in place of names of its own. Tests run beside
