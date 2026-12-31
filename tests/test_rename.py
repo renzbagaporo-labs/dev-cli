@@ -1,6 +1,7 @@
 """dev rename: a worktree by another name, with what it holds, its session and its agents."""
 
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -691,6 +692,42 @@ def meet(method, given):
         slow.unlink()
         self.wait_for(lambda: name in self.live() and len(self.starts()) == 3, "it to come back")
         self.assertEqual(str(self.wt("new")), self.starts()[-1]["works"])
+
+    def test_an_agent_that_starts_again_has_not_ended_by_the_time_another_can_start(self):
+        self.dev("old")
+        real, slow = self.program, self.home / "slow"
+        self.program = self.root / "slowly.py"  # A dev that follows its agent only once slow is gone.
+        self.program.write_text(f"""import os, sys, time
+sys.path.insert(0, {str(DEV.parent)!r})
+from cli import main
+from common import conversations
+real = conversations.follow
+def follow(*given):
+    while os.path.exists({str(slow)!r}): time.sleep(0.05)
+    return real(*given)
+conversations.follow = follow
+main.start()
+""")
+        try:
+            name = self.start("old", "claude")
+        finally:
+            self.program = real
+        [file] = (self.home / ".local/share/dev-cli/conversations").glob("*.json")
+        self.wait_for(lambda: json.loads(file.read_text())["session"], "its conversation")
+        old = self.live()[name]["pid"]
+        said = self.meeting(f"""def meet(method, given): pass
+ends = rename.finish
+def after(*args):
+    open({str(slow)!r}, "w")
+    ends(*args)
+rename.finish = after""", "old", "new")
+        self.assertEqual(0, said.returncode, said.stderr)
+        self.wait_for(lambda: self.live().get(name, {}).get("pid", old) != old, "it to run again")
+        with (self.home / ".local/share/dev-cli/locks/agents").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            entry = json.loads(file.read_text())
+        self.assertEqual((None, self.starts()[0]["own"]), (entry["ended"], entry["session"]))
+        slow.unlink()
 
     def test_ctrl_c_right_after_the_yes_says_what_became_of_the_agents(self):
         self.dev("old")

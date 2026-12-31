@@ -252,6 +252,10 @@ class ConversationTests(DevCase):
         judge = new()
         judge(idle, (ONE, "", ""))
         self.assertEqual(nothing, judge({"status": {"state": "done"}, "turn": 3}, nothing))  # As after /clear.
+        # What was certain holds for as long as no turn was made that dev did not see.
+        before = {"session": "", "why": "", "turn": 2}
+        self.assertEqual(["", None, None], [module.Judge(before)(terminal, nothing)[0] for terminal in (
+            {"turn": 2, "status": {"state": "done"}}, {"turn": 3}, {"turn": 2, "status": {"state": "working"}})])
         judge = module.Judge({"session": None, "why": "list"})
         self.assertEqual((None, "list", ""), judge(idle, nothing))
         judge(idle, (ONE, "", ""))

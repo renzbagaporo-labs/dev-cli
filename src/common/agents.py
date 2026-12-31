@@ -514,7 +514,10 @@ def cmd_agent(kind, args, back=None):
         return any(terminal["state"] == "live" and terminal["labels"].get("dev.id") == own for terminal in hc_terminals(timeout=5))
 
     def checkout():
-        return run("git", "rev-parse", "--show-toplevel").stdout.strip()
+        """The folder of the session's worktree, wherever the agent works."""
+        name = client_session() or full
+        return next((path for one, _, path in dev_sessions() if one == name and os.path.isdir(path)), "") or run(
+            "git", "rev-parse", "--show-toplevel").stdout.strip()
 
     def noted():
         """The conversation dev rename noted for the agent, None without one."""
@@ -563,7 +566,7 @@ def cmd_agent(kind, args, back=None):
             take_agent(notes, own)  # That of a dev rename that went down with the agent, and which this start has done.
         args = options  # Of which dev rename starts it again.
         write({**back, "ref": name, "worktree": full[3:], "folder": os.getcwd(), "args": options, "ended": None,
-               "why": "list" if back["session"] is None else ""})  # Which holds until it shows itself.
+               "turn": 0, "why": "list" if back["session"] is None else ""})  # Which holds until it shows itself.
         return refused
 
     def show(refused):
@@ -586,6 +589,7 @@ def cmd_agent(kind, args, back=None):
             break
         along(back["session"])
     show(refused)
+    from common.conversations import open_in, read, write
     while (session := noted()) is not None:
         if ended_by_itself():
             with starting("dev rename"):
@@ -607,7 +611,6 @@ def cmd_agent(kind, args, back=None):
                         return print(f"dev: {name} was to end for dev rename; once it has, this goes on with it:\n\n  {by_hand}\n", file=sys.stderr)
                     if not away(session):
                         if session:
-                            from common.conversations import open_in
                             # Another can have had it open beside this one, which its own lock hid; that is free soon after the end.
                             until = time.monotonic() + 3
                             while (where := open_in(kind, session, own)) and time.monotonic() < until:
@@ -616,6 +619,8 @@ def cmd_agent(kind, args, back=None):
                                 raise Fail(f"its conversation is open in {where}")
                         take_agent(notes, own)
                         refused, begun = start(more), time.monotonic()
+                        if entry := read(own):  # So that no other starts with the conversation before this one shows it.
+                            write({**entry, "session": session, "why": "", "ended": None, "turn": 0, "folder": folder, "worktree": full[3:]})
                         break
                 along(session)
             show(refused)

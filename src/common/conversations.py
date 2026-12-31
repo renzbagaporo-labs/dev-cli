@@ -259,16 +259,16 @@ class OpenCode:
     """Reads what dev's plugin in OpenCode reports. before is as Agy has it."""
 
     def __init__(self, before=None):
-        self.seen, self.since = before is not None, time.monotonic()
+        self.seen, self.heard, self.since = before is not None, bool(before), time.monotonic()
 
     def __call__(self, terminal, args):
         shown = opencode_shown(terminal)
         if shown is None:
             silent = terminal.get("status") is None and time.monotonic() - self.since > ENDING
-            return None, "plugin" if silent and not self.seen else "starting", ""
+            return None, "plugin" if silent and not self.heard else "starting", ""
         if not shown and not self.seen and options_of("opencode", args or [])[0] & {"-c", "--continue", "-s", "--session"}:
             return None, "starting", ""  # It has not opened the one it was to go on with.
-        self.seen = self.seen or bool(shown)
+        self.seen, self.heard = self.seen or bool(shown), True
         return shown, "", ""
 
 
@@ -283,7 +283,8 @@ class Judge:
     before is what the file had of the agent."""
 
     def __init__(self, before):
-        self.listed, self.seen = before.get("why") == "list" and not before.get("session"), before.get("session") is not None
+        self.listed, self.seen = before.get("why") == "list" and not before.get("session"), bool(before.get("session"))
+        self.turn = before.get("turn") if before.get("session") == "" else None  # The last by which nothing was said for certain.
 
     def __call__(self, terminal, found):
         if found[0]:
@@ -291,7 +292,8 @@ class Judge:
         state = (terminal.get("status") or {}).get("state")
         if found[0] == "" and self.listed:  # You have picked none yet.
             return None, "list", ""
-        if found[0] == "" and not self.seen and (terminal.get("turn") or state in ("working", "done", "error")):
+        if found[0] == "" and not self.seen and (state == "working" or (terminal.get("turn") or 0) != (self.turn or 0)
+                                                 or self.turn is None and state in ("done", "error")):
             return None, "unseen", ""
         return found
 
@@ -332,8 +334,12 @@ def left_behind(kind, session, path):
         at = Titles().read(Titles.AGY / "conversation_summaries.db", agy_folders, {}).get(session, [])
     if not at:
         raise Fail("nothing tells the folder it would work in, and the worktree was renamed")
-    return next(((folder, str(path) + folder[len(old):]) for old in was for folder in at
-                 if not same(old, path) and f"{folder}/".startswith(f"{old}/")), None)
+    return next(((folder, new) for folder in at if (new := since(folder, was, path)) != folder), None)
+
+
+def since(folder, was, path):
+    """The folder, or where it is now when it was in the worktree, which is at path and was at each of was."""
+    return next((str(path) + folder[len(old):] for old in was if not same(old, path) and f"{folder}/".startswith(f"{old}/")), folder)
 
 
 def take_along(kind, session, path):
@@ -342,9 +348,7 @@ def take_along(kind, session, path):
     it has gives it the folder it is run in, and leaves all else."""
     if kind != "opencode" or not (behind := left_behind(kind, session, path)):
         return
-    was, folder = behind
-    print(f"dev: OpenCode takes its session along to {folder}, which can take some seconds", flush=True)
-    root = was, folder
+    was, worktrees = behind[0], read_notes(notes_of(path)).get("folders", [])
     try:
         before = opencode_state(session)
     except sqlite3.Error as error:
@@ -352,8 +356,8 @@ def take_along(kind, session, path):
     kept = Path(tempfile.mkdtemp(prefix="opencode-", dir=DATA))
     say = lambda own, at: f"cd {shlex.quote(at)} && opencode import {shlex.quote(str(kept / f'{own}.json'))}"
     # Those of its agents first, so that one stopped on the way is still seen not to be done.
-    to = {own: root[1] + one["folder"][len(root[0]):] if f"{one['folder']}/".startswith(f"{root[0]}/") else one["folder"]
-          for own, one in reversed(list(before.items()))}
+    to = {own: there(new, path) for own, one in reversed(list(before.items())) if (new := since(one["folder"], worktrees, path)) != one["folder"]}
+    print(f"dev: OpenCode takes its session along to {to[session]}, which can take some seconds", flush=True)
     done = []
     try:
         for own in to:  # All of them, before anything changes.
@@ -364,14 +368,12 @@ def take_along(kind, session, path):
                 raise Fail(f"opencode export did not give all of {own}: {said.stderr.strip()[-300:]}")
             done.append(own)
         for own, at in to.items():
-            if not os.path.isdir(at):
-                raise Fail(f"{at} is gone")
             said = subprocess.run(["opencode", "import", "--pure", str(kept / f"{own}.json")], capture_output=True, cwd=at, timeout=120,
                                   text=True, errors="replace")
             if said.returncode:
                 raise Fail(f"opencode import: {(said.stderr or said.stdout).strip()[-300:]}")
         after = opencode_state(session)
-        if after != {own: {**one, "folder": to[own]} for own, one in before.items()}:
+        if after != {own: {**one, "folder": to.get(own, one["folder"])} for own, one in before.items()}:
             raise Fail("the session is not as it was")
     except (Fail, OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.TimeoutExpired) as error:
         if len(done) < len(to):
@@ -380,6 +382,11 @@ def take_along(kind, session, path):
         raise Fail(f"OpenCode did not take its session over from {was}, where the worktree was: {error}. Its export is in {kept}; by "
                    "hand:\n\n" + "\n".join(f"  {say(own, at)}" for own, at in to.items()))
     shutil.rmtree(kept, ignore_errors=True)
+
+
+def there(folder, path):
+    """The folder in the worktree at path, or that of the worktree where it is gone."""
+    return folder if os.path.isdir(folder) else str(path)
 
 
 def opencode_state(session):
@@ -470,9 +477,9 @@ def follow(name, args, stopped):
             before = read(own)
             entry = {"id": own, "ref": name, "kind": labels.get("dev.kind", ""), "worktree": labels.get("dev.session", ""),
                      "folder": terminal.get("cwd", ""), "args": args if args is not None else before.get("args")}
-            kept = {key: before.get(key) for key in ("session", "why", "last", "ended")}
+            kept = {key: before.get(key) for key in ("session", "why", "last", "ended", "turn")}
             if not before or before.get("ended"):  # Started just now, or again, by dev rename.
-                kept = {"session": None, "why": "starting", "last": last_of(before), "ended": None}
+                kept = {"session": None, "why": "starting", "last": last_of(before), "ended": None, "turn": None}
             look, judge = looks(entry["kind"], kept["session"]), Judge(kept)
         elif look is None:
             continue  # herdr-core has not said how it is yet.
@@ -500,7 +507,7 @@ def follow(name, args, stopped):
         last = last_of(read(entry["id"])) if session is None else None
         if offer and offer != (last or {}).get("session"):
             last = {"session": offer, "time": time.strftime(TIME)}
-        now = {"session": session, "why": why, "last": last, "ended": None}
+        now = {"session": session, "why": why, "last": last, "ended": None, "turn": terminal.get("turn") or 0 if session == "" else None}
         if {**entry, **now} != {key: value for key, value in read(entry["id"]).items() if key != "time"}:
             write({**entry, **now})
         kept = now
