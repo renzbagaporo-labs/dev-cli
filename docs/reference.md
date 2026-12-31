@@ -324,13 +324,14 @@ dev close -f feat/my-fix
 - `<key>` is `d` plus the first character of `0`–`9`, `a`–`z`, `A`–`Z` that no existing tmux session name starts with (`d0`, `d1`, …, `da`, …, `dA`), so `tmux switch -t <key>` reaches it without colliding with tmux's numeric session names.
 - `dev` without arguments opens an `fzf` picker for the current repository's main checkout and the worktrees `dev` made, marking the current session with `●` (also named in the header) and other open sessions with `○`.
 - Inside tmux, `dev` determines its session from `TMUX_PANE` and moves only the clients attached to that session; from a session with no attached clients (such as an agent's detached session), `dev` prints the `tmux attach` command instead of moving other clients.
+- So `dev` and `dev -a` typed at a prompt move every terminal that is on that session, as it is one screen that they share. From the popup of `prefix S`, `dev -a` moves only the terminal you opened it in.
 - Outside tmux on a terminal, `dev` attaches to the session; without a terminal, it prints the `tmux attach` command.
 - Branch names and file names passed to tmux messages are escaped so `#` is displayed as literal text.
 - `dev close [<branch>]` ends the worktree's tmux session and its `herdr-core` agents while keeping the worktree and `.dev/`; `dev <branch>` opens the session again.
 - `dev close <branch>` takes the worktree's folder name too, by the same rule as [`dev rm`](#removing-worktrees-dev-rm).
 - Without `<branch>`, `dev close` closes the dev session it runs in, or opens a picker on a terminal when run outside a dev session.
 - `dev close` refuses while anything runs in the session's panes or while an agent runs in it, with a pane or without, unless `-f` is passed.
-- Before ending a session, `dev close` moves every client attached to it to the main checkout's session (or, outside a repository, to another open dev session if one exists).
+- Before ending a session, `dev close` moves every client attached to it to the main checkout's session (or, outside a repository, to another open dev session if one exists). Each then shows for ten seconds what was closed and which session it is on now.
 - What was open in a session that ended, by a reboot, a crash, `tmux kill-server` or `dev close`, [comes back](#bringing-a-session-back) when you open it again.
 
 ## Bringing a session back
@@ -509,7 +510,7 @@ dev rm
 
 - Without `<branch>`, `dev rm` opens an `fzf` picker of worktrees managed by `dev`.
 - A worktree's folder name (`feat_x` for `feat/x`) addresses that worktree unless a local branch of that exact name exists; this also lets you remove a worktree where you switched to another branch.
-- If `dev rm` runs from the session it removes (or any client is attached to that session), it moves every client on that session to the main checkout's session first and shows the final status message there.
+- If `dev rm` runs from the session it removes (or any client is attached to that session), it moves every client on that session to the main checkout's session first, and shows there for ten seconds what was removed and which session the terminal is on now.
 - `.dev/` is moved to `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<YYYYmmdd-HHMMSS>/` (with `-2`, `-3`, … if another archive was made in the same second), deleting `.dev/tmp/` unless `--keep-tmp` is passed.
 - If `.dev` is a symlink to a directory, its contents (excluding `tmp/` unless `--keep-tmp`) are copied into the archive, the target directory is left intact with its `tmp/`, and only the symlink is removed.
 - Before deleting the branch, `dev rm` fetches the branch's base if the base is a remote-tracking branch (being offline is not an error).
@@ -546,7 +547,7 @@ During `dev rm`, `dev` copies coding-agent sessions that ran in the worktree (or
 | Antigravity (`agy`) | `~/.gemini/antigravity-cli/` (matched via `conversation_summaries.db`) | `conversations/<id>.db`, `annotations/<id>.pbtxt`, `brain/<id>/` | `agy --conversation <id>` |
 | OpenCode | `$XDG_DATA_HOME/opencode/opencode.db` (default `~/.local/share`) | `<id>.json` from `opencode export --pure <id>` | `opencode -s <id>` |
 
-- `sessions/index.txt` lists top-level sessions oldest first and is also printed by `dev rm`; subagent sessions, and those Codex has for itself, are copied but not listed.
+- `sessions/index.txt` lists top-level sessions oldest first; `dev rm` prints the latest five and how many more there are, and the archive's path last; subagent sessions, and those Codex has for itself, are copied but not listed.
 - Because the worktree path depends only on `<repo>` and `<branch>`, `dev <branch>` recreates the worktree at the same path so the resume commands work there.
 - Each CLI resumes from its own store, which `dev rm` leaves untouched; the archive preserves sessions the CLI later deletes.
 - To restore a deleted session from the archive, copy Claude Code, Codex, or Grok files back into their store, or run `opencode import opencode/<id>.json` for OpenCode; an Antigravity conversation copied back also requires its row in `conversation_summaries.db`, which the archive does not store.

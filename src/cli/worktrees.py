@@ -22,7 +22,7 @@ from common.repositories import (
     claimed, common_dir, configured_name, dev_worktrees, everywhere, find, foreign, label, main_checkout, named, names_of, owner,
     reachable, record, repo, repo_lock, require_repo, valid_name, worktrees,
 )
-from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, commandline, git, held, ident, put, refuse, run, same, slug, tmux
+from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, commandline, git, held, ident, put, refuse, run, same, sane, slug, tmux
 from common.sessions import (
     client_session, clients_of, dev_sessions, keyed, kill_session, message, one_name, pick, session,
     session_for,
@@ -127,6 +127,7 @@ def hook_asked(main, path):
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print(f"dev: {left}; dev {label(find(worktrees(main), path) or {})} in a terminal asks whether to run it again", file=sys.stderr)
         return False
+    sane()
     with contextlib.suppress(EOFError):
         if input(f"{left}. Run it again? [y/N] ").strip().lower() in ("y", "yes"):
             return True
@@ -199,7 +200,7 @@ def open_worktree(main, branch, base):
         one_name(name, main)
         stale = keyed(name)
         refuse_running(name, branch, stale,
-                       f"tmux session {stale}, whose worktree is gone, is still running, window.pane and command; finish these "
+                       f"{stale}, whose worktree is gone, is open still, and this runs there, each after its window.pane; finish it "
                        f"first, then dev {branch} replaces the session, or dev close -f {branch} ends it:")
         if stale:
             kill_session(stale)
