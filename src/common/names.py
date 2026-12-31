@@ -299,7 +299,7 @@ def claude_jobs():
     for file in claude_home().glob("sessions/*.json"):
         own = claude_session(file.stem)
         with contextlib.suppress(OSError, ValueError):
-            if own.get("kind") == "bg" and own.get("jobId") and not own.get("spare"):
+            if own.get("kind") == "bg" and own.get("jobId") and not own.get("spare") and kind_in(commandline(file.stem)) == "claude":
                 os.kill(int(file.stem), 0)
                 found[str(own["jobId"])] = own
     return found

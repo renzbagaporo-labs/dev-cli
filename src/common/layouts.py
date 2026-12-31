@@ -39,7 +39,7 @@ from pathlib import Path
 from common.agents import HEADLESS, TIME, HcDown, hc_agents, hc_call, headless, parts_of, without_prompts
 from common.conversations import OPEN, read as conversation
 from common.names import kind_in, program_at
-from common.renames import notes_of, read_notes, take_agent
+from common.renames import notes_of, read_notes, write_notes
 from common.runtime import (
     ENTRY, SHELLS, Fail, commandline, held, lock_file, other_release, processes, put, run, same, tmux, unmarked,
 )
@@ -234,13 +234,25 @@ def left_there(pane):
     return {**pane, "over": True} if pane.get("ran") or pane.get("lost") else pane
 
 
+def agent_on(line):
+    """The kind of the agent you work with that the command line starts, "" for any other."""
+    words = shlex.split(line)
+    return kind if (kind := kind_in(words)) and not headless(kind, words[program_at(words) + 1:]) else ""
+
+
 def lost_in(pane):
     """The kind of the agent that was in the pane and that dev cannot bring back, "" without one."""
-    for line in pane.get("ran", ()):
-        words = shlex.split(line)
-        if (kind := kind_in(words)) and not headless(kind, words[program_at(words) + 1:]):
-            return kind
-    return pane.get("lost", "")
+    return next(filter(None, map(agent_on, pane.get("ran", ()))), pane.get("lost", ""))
+
+
+def note_pane(path, own, pid):
+    """Have the process pid be the one that starts the agent with this id again, where a dev rename of the worktree at path ended it
+    and nothing has yet."""
+    if file := notes_of(path):
+        with held("agents"):
+            notes = read_notes(file)
+            if own in notes.get("agents", {}):
+                write_notes(file, {**notes, "panes": {**notes.get("panes", {}), own: pid}})
 
 
 def state_of(saved, one):
@@ -308,7 +320,7 @@ def left_waiting(path):
     pane was killed, or was stopped before OpenCode had its session in the new folder."""
     notes = read_notes(file) if (file := notes_of(path)) else {}
     return [own for own, pid in notes.get("panes", {}).items() if own in notes.get("agents", {})
-            and not {"__agent", "__back"} & {*commandline(pid)} and own not in (running() or ())]
+            and not {"__agent", "__back"} & {*commandline(pid)} and own not in (running() or ()) and conversation(own)]
 
 
 def alone(own):
@@ -387,9 +399,6 @@ def take(path, opened=False):
         saved.pop("restore", None)
         if waits:
             saved["restore"] = waits
-            for own in left_waiting(path):  # Now that this has it.
-                with held("agents"):
-                    take_agent(notes_of(path), own)
     return waits
 
 
@@ -414,10 +423,11 @@ def save(full, done=False, closed=False):
 
 def forget(name, path):
     """Remove what is kept of the conversations of the session name, once nothing is to be brought back for it, but for those
-    of agents that run or are in what is saved for the checkout at path."""
+    of agents that run, are in what is saved for the checkout at path, or are still to be started again after a dev rename."""
     kept = {terminal["labels"].get("dev.id") for terminal in hc_agents()}
     saved = read(path) if path else {}
-    kept = kept.union(agents_in((saved.get("restore") or {}).get("windows", [])), *map(agents_of, saved.get("open", {}).values()))
+    kept = kept.union(agents_in((saved.get("restore") or {}).get("windows", [])), *map(agents_of, saved.get("open", {}).values()),
+                      read_notes(file).get("agents", {}) if path and (file := notes_of(path)) else ())
     for entry in conversations_of(name)["all"]:
         if entry.get("worktree") == name and entry["id"] not in kept:
             for file in OPEN.glob(f"{entry['id']}.json*"):

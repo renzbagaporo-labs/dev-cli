@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from cli.branches import base_of, born, default_ref
-from cli.restore import described, elsewhere, size, when
+from cli.restore import described, size, when
 from common.conversations import jobs_in, uncovered
 from common.layouts import pending
 from common.names import Titles, live_agents, shown_by, what_runs
@@ -164,7 +164,8 @@ def ls_rows(main, opened, agents, long, details):
         full = keyed(name, main, opened)
         state, old, sizes = known[path]
         if path in ours and (waits := pending(path, bool(full), probed)):
-            state.append((f"to restore: {size(waits['windows'])}, {when(waits)}", "cyan" if waits.get("closed") else "yellow"))
+            state.append((f"to restore: {size(waits['windows'])}, {when(waits)}" if long else
+                          f"to restore, {'closed by you' if waits.get('closed') else 'cut off'}", "cyan" if waits.get("closed") else "yellow"))
             if long:
                 details.append((f"{name}, to restore", described(waits, path)))
         if jobs := jobs_in(path):
@@ -204,17 +205,10 @@ def session_rows(listed, opened, agents, long, details):
     return rows
 
 
-def hint(main=None):
-    if more := elsewhere(main):
-        print(f"dev: {more}", file=sys.stderr)
-
-
 def cmd_ls(long=False, everything=False):
     with patience("asking git about each worktree"):
         header, rows, details, main = listing(long, everything)
     table(header, rows, details)
-    if not everything:
-        hint(main)
 
 
 def listing(long, everything):

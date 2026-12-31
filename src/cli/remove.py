@@ -10,7 +10,7 @@ from cli.archive import archive_sessions, latest_archive, new_archive
 from cli.branches import born, remove_branch
 from cli.restore import opened
 from common.agents import kill_agents
-from common.conversations import left_running, uncovered
+from common.conversations import left_running, refuse_jobs, uncovered
 from common.layouts import forget, save
 from common.names import refuse_running, still_running
 from common.renames import settled
@@ -82,6 +82,7 @@ def refusals(path, present, name, full):
     """Refuse to remove the worktree at path while it holds work that would be lost, or something runs in its session
     name, the open one full or None."""
     if present:
+        refuse_jobs(path)
         refuse(git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none").stdout,
                f"{path} has uncommitted changes:")
         # A worktree inside it, as an agent makes one under .dev/tmp/<task>/, goes with it, work and all.
@@ -198,8 +199,6 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
         with repo_lock(main):
             git(main, "worktree", "remove", "-f", "-f", str(path))
         messages.append(f"removed {path}")
-        if on := left_running(path):
-            messages.append(on)
         failed = None
     except (Fail, OSError) as error:
         if os.path.lexists(path):

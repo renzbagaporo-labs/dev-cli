@@ -108,7 +108,7 @@ def run_hook(main, path):
             put(note, {"pid": os.getpid(), "code": code})
             print(f"dev: {hook} exited {code}; carrying on", file=sys.stderr)
         else:
-            note.unlink()
+            note.unlink(missing_ok=True)
 
 
 def hook_left(main, path):
@@ -174,6 +174,9 @@ def open_worktree(main, branch, base):
     entries = worktrees(main)
     entry, gone = named(entries, branch), None
     if entry and entry.get("locked") == LOCK and not os.path.isdir(entry["worktree"]):
+        if "branch" in entry and entry["branch"] != f"refs/heads/{branch}":
+            raise Fail(f"{entry['worktree']}, which was deleted, had {label(entry)} checked out, not {branch}; dev {label(entry)} makes it "
+                       f"again, and dev rm {label(entry)} removes what is left of it")
         reachable(main, entry["worktree"])
         entry, gone = None, entry["worktree"]  # Deleted by hand.
     if entry and base:
@@ -214,12 +217,15 @@ def open_worktree(main, branch, base):
         if gone:
             shutil.rmtree(kept, ignore_errors=True)
             file = next((file for file, folder in all_notes(main) if same(folder, gone)), None)
+            had = {}
             for one in (layouts.FILE, renames.FILE) if file else ():
                 with contextlib.suppress(FileNotFoundError, ValueError):
-                    had = json.loads(file.with_name(one).read_text())
-                    kept.mkdir(mode=0o700, exist_ok=True)
-                    put(kept / one, had)
-                    put(kept / "of", {"branch": branch if "branch" in named(entries, branch) else ""})
+                    had[one] = json.loads(file.with_name(one).read_text())
+            if had:
+                kept.mkdir(mode=0o700, exist_ok=True)
+                put(kept / "of", {"branch": branch})  # First, so that nothing is ever there without whose it is.
+                for one, what in had.items():
+                    put(kept / one, what)
             # prune would skip the locked entry, and clear others too.
             git(main, "worktree", "remove", "-f", "-f", gone)
         elif not (kept.exists() and is_its(kept, branch, there)):

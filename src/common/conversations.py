@@ -52,7 +52,7 @@ from common.names import (
     opencode_db, opencode_sessions, opencode_shown,
 )
 from common.renames import notes_of, read_notes
-from common.runtime import DATA, ENTRY, Fail, commandline, processes, put, same
+from common.runtime import DATA, ENTRY, Fail, commandline, processes, put, refuse, same
 
 OPEN = DATA / "conversations"
 EVERY = 1  # Seconds between two looks at what no event of herdr-core tells.
@@ -188,6 +188,12 @@ def jobs_in(path):
     """[(job, name)] of the sessions Claude Code runs in its background in the worktree at path."""
     return [(job, clean(own.get("name") or "no name")) for job, own in claude_jobs().items()
             if f"{own.get('cwd')}/".startswith(f"{os.path.realpath(path)}/")]
+
+
+def refuse_jobs(path):
+    """Fail while Claude Code runs sessions in its background in the worktree at path, which is to go from there."""
+    refuse("\n".join(f"claude attach {job}   # {name}: this shows it\nclaude stop {job}     # and this ends it; its conversation stays" for job, name in jobs_in(path)),
+           f"Claude Code runs on in the background in {path}, and would go on in a folder that is not there; end it first:")
 
 
 def left_running(path):
@@ -404,9 +410,14 @@ def take_along(kind, session, path):
             raise Fail(f"OpenCode has its session in {was} still, where the worktree was: {error}")
         raise Fail(f"OpenCode did not take its session over from {was}, where the worktree was: {error}. Its export is in {kept}; by "
                    "hand:\n\n" + "\n".join(f"  {say(own, at)}" for own, at in to.items()))
-    for one in DATA.glob("opencode-*"):  # With those of a dev that was stopped on the way.
-        if {file.stem for file in one.iterdir()} <= before.keys():
-            shutil.rmtree(one, ignore_errors=True)
+    except KeyboardInterrupt:
+        now("")
+        if len(done) < len(to):
+            shutil.rmtree(kept, ignore_errors=True)
+        else:
+            print(f"dev: the export of OpenCode's session stays in {kept}")
+        raise
+    shutil.rmtree(kept, ignore_errors=True)
 
 
 def there(folder, path):
@@ -510,7 +521,8 @@ def follow(name, args, stopped):
             continue  # herdr-core has not said how it is yet.
         elif kind == "finished":
             ended = {"time": time.strftime(TIME), **{key: data.get(key) for key in ("reason", "exit_code", "signal")}}
-            write({**entry, **kept, "ended": ended, **({"state": left[0]} if time.monotonic() - left[1] < STOPPING else {})})
+            write({**entry, **kept, "ended": ended, **(
+                {"state": left[0]} if kept["state"] not in ("working", "blocked") and time.monotonic() - left[1] < STOPPING else {})})
             if data.get("reason") == "exited" and (data.get("exit_code") in (0, 130) or data.get("signal") == 2):
                 start_forgetting(entry["id"])
             return True

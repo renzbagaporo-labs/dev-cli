@@ -754,6 +754,9 @@ def meet(method, given):
         name = self.start("old", "opencode --agent build")
         pane, dev = self.live()[name]["labels"]["dev.pane"], agents.returns(self.live()[name])["pid"]
         (self.home / "slow").touch()
+        other = self.home / ".local/share/dev-cli/opencode-kept"  # An export that dev told you of before is yours.
+        other.mkdir()
+        (other / f"{self.starts()[0]['own']}.json").touch()
         self.dev("rename", "old", "new", "--yes")
         self.wait_for(lambda: "takes its session along" in self.screen(pane), "it to begin")
         how(pane, dev)
@@ -770,18 +773,18 @@ def meet(method, given):
         [first] = self.starts()
         self.wait_for(lambda: "you stopped it" in self.screen(pane), "it to say so")
         [line] = re.findall(r"^  cd \S+ && opencode (.*?) *$", self.screen(pane), re.M)
-        self.assertIn("to restore: 1 window, 1 agent", self.ls()["proj/new"]["state"])
+        self.assertIn("to restore: 1 window, 1 agent", self.dev("ls", "-l"))
         self.start_agent(pane, kind=f"opencode {line}")
         self.assertEqual((first["own"], str(self.wt("new"))), tuple(self.starts()[-1][key] for key in ("own", "works")))
         self.assertNotIn("to restore", self.ls()["proj/new"]["state"])
-        self.assertEqual([], [*(self.home / ".local/share/dev-cli").glob("opencode-*")])
+        self.assertEqual(["opencode-kept"], [one.name for one in (self.home / ".local/share/dev-cli").glob("opencode-*")])
 
     def test_an_opencode_whose_dev_was_killed_on_the_way_is_offered_by_dev_branch(self):
         name, _ = self.stopped_taking_along(lambda pane, dev: os.kill(dev, signal.SIGKILL))
         [first] = self.starts()
         self.assertIn("dev new has it go on", self.dev("old", ok=False))
         self.assertFalse(self.wt("old").exists())
-        self.assertIn("to restore: 1 window, 1 agent", self.ls()["proj/new"]["state"])
+        self.assertIn("to restore: 1 window, 1 agent", self.dev("ls", "-l"))
         self.assertIn("goes on with its conversation", self.dev("ls", "-l"))
         (self.home / ".profile").write_text(f"export PATH={self.root / 'bin'}:$PATH\n")
         terminal = Terminal(self, sys.executable, str(DEV), "new")
@@ -798,7 +801,7 @@ def meet(method, given):
         self.start_agent(pane, kind="opencode")
         with contextlib.closing(sqlite3.connect(self.home / ".local/share/opencode/opencode.db")) as db:
             self.assertEqual([(str(self.wt("new")),)], db.execute("SELECT directory FROM session WHERE id = ?", [first["own"]]).fetchall())
-        self.assertIn("to restore: 1 window, 1 agent", self.ls()["proj/new"]["state"])
+        self.assertIn("to restore: 1 window, 1 agent", self.dev("ls", "-l"))
 
     def test_an_agent_that_starts_again_has_not_ended_by_the_time_another_can_start(self):
         self.dev("old")

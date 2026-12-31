@@ -11,7 +11,7 @@ from pathlib import Path
 from cli.archive import agent_sessions, drop_snapshots
 from common.agents import RESUMED, HcDown, HcRefused, again, hc_agents, hc_call, move_agents, returns
 from common.caller import caller
-from common.conversations import move, now_in, open_in
+from common.conversations import move, now_in, open_in, refuse_jobs
 from common.names import Titles, clean, live_agents, shown_by, what_runs
 from common.renames import all_notes, notes_of, read_notes, refuse_unfinished, take_agent, to_finish, unfinished, write_notes
 from common.repositories import (
@@ -140,6 +140,7 @@ def refusals(main, file, doing):
             raise Fail(f"git cannot have the branch {doing['to']} beside {branch}")
     if old == new:
         return
+    refuse_jobs(old)
     name = session(main, new)
     if os.path.lexists(new):
         raise Fail(f"{new} is there already")
@@ -192,7 +193,7 @@ def comes_back(agent, running, doing):
     if why == "background":
         raise Fail("it was moved to the background with the left arrow, and nothing tells which conversation it shows since. Quit "
                    "it, and after dev rename pick the conversation in the list of claude --resume" + (
-                       f"; the one that runs in the background now goes on with claude --resume {likely}" if likely else ""))
+                       f"; the one that was moved goes on with claude --resume {likely}" if likely else ""))
     if why == "fork":
         raise Fail("it is a copy of another conversation in which nothing was said yet, and which would be lost; say something in "
                    "it, or quit it")

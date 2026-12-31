@@ -367,7 +367,7 @@ Bring it back? [Y/n]
 - A restore that was stopped on the way asks again and brings back what is missing.
 - When another `dev` renamed or removed the worktree while you were asked, nothing is opened, and `dev` says so. When another one was told `n` meanwhile, a later Enter opens the session and says that nothing is left to bring back.
 - With several tmux servers, a worktree can have a session in each. What is open in one is not offered in another until that session has ended.
-- A worktree whose folder you deleted is made again by `dev <branch>`, and what was open in it waits as before. When the folder it was in is missing too, as with a disk that is not mounted, `dev <branch>` and `dev rm` change nothing and say so.
+- A worktree whose folder you deleted is made again by `dev <branch>`, and what was open in it waits as before. Another branch that would have the same folder is refused until then, or until `dev rm` has removed what is left. When the folder it was in is missing too, as with a disk that is not mounted, `dev <branch>` and `dev rm` change nothing and say so.
 
 What becomes of each agent:
 
