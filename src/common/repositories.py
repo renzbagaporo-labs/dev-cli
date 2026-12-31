@@ -208,7 +208,7 @@ def foreign(main, path, common=None):
     try:
         if not theirs.is_dir():
             target = theirs.read_text(errors="replace").removeprefix("gitdir:").strip()
-            if not target or not os.path.isdir(target):
+            if not target or not os.path.isdir(target := os.path.realpath(theirs.parent / target)):  # Can be relative to path.
                 return None
             theirs = Path(target).parent.parent
     except OSError:
@@ -256,7 +256,7 @@ def lost_worktree():
         dotgit = folder / ".git"
         if dotgit.is_file():
             target = dotgit.read_text(errors="replace").removeprefix("gitdir:").strip()
-            return "/.git/worktrees/" in target and not os.path.isdir(target)
+            return "/.git/worktrees/" in target and not (folder / target).is_dir()
         if dotgit.exists():
             return False
     return False

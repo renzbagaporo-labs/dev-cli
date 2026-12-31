@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import sys
 import time
 import threading
@@ -277,6 +278,26 @@ class RenameTests(RenameCase):
         self.assertIn("proj/old is now proj/new", self.dev("rename", "old", "new"))
         self.assert_named("new")
         self.assertEqual("", self.git("status", "--porcelain", where=self.wt("new")).stdout)
+
+    def test_a_copy_leaves_the_originals_worktree_that_git_names_by_a_relative_path(self):
+        self.dev("old")
+        self.relative("old")
+        copy = self.root / "copy/proj"
+        shutil.copytree(self.main, copy, symlinks=True)
+        (copy / "sub").mkdir()
+        before = self.state()
+        for args in (("rename", "old", "new"), ("rm", "old")):
+            for cwd in (copy, copy / "sub"):  # Neither is the worktree, which the path is relative to.
+                self.assertIn(f"belongs to {self.main}/.git, of which this is a copy", self.dev(*args, cwd=cwd, ok=False))
+        self.assertEqual(before, self.state())
+
+    def test_a_worktree_git_cannot_read_is_not_said_to_have_lost_its_repository(self):
+        self.dev("old")
+        self.relative("old")
+        (self.main / ".git/worktrees/old/HEAD").unlink()
+        (self.wt("old") / "sub").mkdir()
+        for cwd in (self.wt("old"), self.wt("old") / "sub"):
+            self.assertIn("not in a git repository", self.dev("rename", "new", cwd=cwd, ok=False))
 
     def test_an_empty_name_refuses(self):
         self.dev("old")
