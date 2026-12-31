@@ -430,7 +430,7 @@ Reasons `dev rename` refuses, all before anything changes:
 | An agent that cannot come back | Any other than Claude Code and Codex; one that is not idle, or whose conversation is not certain, as of every Codex on macOS; one whose pane was closed or shows it by `dev __attach`; one from before the main checkout was moved; one started with an option `dev` does not know, or that names the old folder, also as `../<old>`. Each is listed with the way on |
 | Run by an agent | `dev rename` is for you to run in a shell |
 
-When `dev rename` is stopped on the way, whatever opens, closes, or removes the worktree refuses for both names (`dev <branch>`, the picker, `dev -a`, `dev <repo>/<name>` outside a repository, `dev close`, `dev rm`), and the same command again does the rest. A session that is open already can still be entered. Stopped before the folder moved, it leaves everything as it was, and the agents it ended start again there. Both names need to be free of branches made in between, and the worktree on its own branch; else the command says how to go on.
+When `dev rename` is stopped on the way, whatever opens, closes, or removes the worktree refuses for both names (`dev <branch>`, the picker, `dev -a`, `dev <repo>/<name>` outside a repository, `dev close`, `dev rm`), and the same command again does the rest. A session that is open already can still be entered. Stopped before the folder moved, it leaves everything as it was, and the agents it ended should start again there. Both names need to be free of branches made in between, and the worktree on its own branch; else the command says how to go on.
 
 ## Removing worktrees (`dev rm`)
 

@@ -92,6 +92,9 @@ HC_KEEP = ("HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LC_ALL", "TERM")
 class HcDown(Exception):
     """dev's hc server is not running."""
 
+    def __init__(self):
+        super().__init__("herdr-core, which the agents run in, is gone")
+
 
 class HcBarred(Fail):
     """This process may not connect to dev's hc server, as in Codex's sandbox."""
@@ -467,11 +470,11 @@ def cmd_agent(kind, args):
     while (session := noted()) is not None:
         by_hand = shlex.join([kind, *(RESUMED[kind](session, ".") if session else [])])
         try:
+            with contextlib.suppress(Fail):  # In the pane's folder as it is, which has no name for certain until dev rename is done.
+                by_hand = shlex.join([kind, *again(kind, args, session, ".")[0]])
             with starting("dev rename"):
                 folder = os.getcwd()  # Where that is by now, whatever it was called.
                 more, _ = again(kind, args, session, folder)
-            with contextlib.suppress(Fail):  # In the pane's folder as it is, which has no name for certain until dev rename is done.
-                by_hand = shlex.join([kind, *again(kind, args, session, ".")[0]])
                 by_hand = f"cd {shlex.quote(folder)} && {shlex.join([kind, *more])}"
                 if take_agent(notes, own) is None:
                     return  # dev close ended it.
@@ -480,7 +483,7 @@ def cmd_agent(kind, args):
                 refused, begun = start(more), time.monotonic()
             show(refused)
         except (Fail, HcDown, OSError, KeyboardInterrupt) as error:
-            why = "you stopped it" if isinstance(error, KeyboardInterrupt) else error or type(error).__name__
+            why = "you stopped it" if isinstance(error, KeyboardInterrupt) else str(error) or type(error).__name__
             raise Fail(f"{kind} was not started again after dev rename: {why}; by hand, unless "
                        f"dev ls -l has it running:\n\n  {by_hand}\n")
         if time.monotonic() - begun < SOON:

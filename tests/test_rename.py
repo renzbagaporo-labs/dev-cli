@@ -700,6 +700,42 @@ rename.finish = after""", "old", "new")
         self.assert_named("new")
         self.assertEqual(1, len(self.starts()))
 
+    def test_one_whose_pane_got_ctrl_c_before_nothing_was_renamed_is_not_said_to_come_back_for_certain(self):
+        self.dev("old")
+        self.start("old", "claude --verbose")
+        self.start("old", "claude")
+        pane, shown = f"={self.full('proj/old')}:1", self.shown(min(self.live()))
+        said = self.meeting(f"""import subprocess
+def screen():
+    return subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", {pane!r}], capture_output=True, text=True).stdout
+def until(words):
+    while words not in screen(): time.sleep(0.05)
+def meet(method, given):
+    if method == "terminal.kill" and seen.count(method) == 2:
+        until("waiting for dev rename")
+        subprocess.run(["tmux", "send-keys", "-t", {pane!r}, "C-c"])
+        until("you stopped it")
+        raise agents.HcDown()""", "old", "new")
+        self.assertIn("nothing is renamed: herdr-core, which the agents run in, is gone\n", said.stderr)
+        self.assertIn(f"These should start again in their panes, with their conversations, once they have ended: {shown}, ", said.stderr)
+        self.assertIn("One that does not has the command for it in its pane", said.stderr)
+        self.assertEqual(2, len(self.starts()))
+
+    def test_a_pane_says_that_herdr_core_is_gone(self):
+        self.dev("old")
+        gone = self.root / "gone"
+        program = self.silent_when(f"os.path.exists({str(gone)!r}) and method == 'terminal.list'", "raise agents.HcDown()")
+        pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/old')}:", "-c", str(self.wt("old"))).stdout.strip()
+        self.sh("tmux", "send-keys", "-t", pane, f"export PATH={self.root / 'bin'}:$PATH; {program} __agent claude", "Enter")
+        self.wait_for(lambda: any(agents.agent_word(t) == "idle" for t in self.hc_live()), "the agent")
+        [name] = self.live()
+        self.noted_and_running()
+        gone.touch()
+        self.quit(name)
+        screen = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", pane).stdout
+        self.wait_for(lambda: "was not started again" in screen(), "what it says")
+        self.assertIn("after dev rename: herdr-core, which the agents run in, is gone; by hand", screen())
+
     def test_an_agent_that_turns_to_work_meanwhile_stops_it_and_the_ended_one_comes_back(self):
         self.dev("old")
         one, two = self.start("old", "claude"), self.start("old", "claude --verbose")
@@ -710,7 +746,7 @@ rename.finish = after""", "old", "new")
                 while next(t for t in agents.hc_agents() if t["name"] == {two!r})["status"]["state"] != "working":
                     time.sleep(0.05)""", "old", "new")
         self.assertEqual(1, said.returncode, said.stdout + said.stderr)
-        self.assertIn(f"as soon as they have ended: {shown}", said.stderr)
+        self.assertIn(f"once they have ended: {shown}", said.stderr)
         self.assertIn("it is working, not idle", said.stderr)
         self.wait_for(lambda: len(self.starts()) == 3 and one in self.live(), "the first to come back")
         self.assertEqual((self.starts()[0]["own"], str(self.wt("old"))), (self.starts()[2]["own"], self.starts()[2]["cwd"]))
@@ -825,7 +861,7 @@ rename.finish = after""", "old", "new")
                         {meet}""", "old", "new")
                 self.assertEqual(1, said.returncode, said.stdout + said.stderr)
                 self.assertIn(says, said.stderr)
-                self.assertIn(f"as soon as they have ended: {self.shown(name)}", said.stderr)
+                self.assertIn(f"once they have ended: {self.shown(name)}", said.stderr)
                 self.assertEqual(n - 1, len(self.starts()))
                 self.quit(name)
                 self.wait_for(lambda: len(self.starts()) == n, "it to come back")

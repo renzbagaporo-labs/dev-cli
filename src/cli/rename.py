@@ -253,8 +253,9 @@ def end(main, doing, file, asked):
                     raise
             wait_for_end(agent)
     except (Fail, HcDown) as error:
-        raise Fail(f"nothing is renamed: {error or 'herdr-core, which the agents run in, is gone'}" + (
-            f"\n\nThese start again in their panes, with their conversations, as soon as they have ended: {', '.join(ended)}" if ended else ""))
+        raise Fail(f"nothing is renamed: {error}" + (
+            f"\n\nThese should start again in their panes, with their conversations, once they have ended: {', '.join(ended)}. "
+            "One that does not has the command for it in its pane." if ended else ""))
 
 
 def wait_for_end(agent):
