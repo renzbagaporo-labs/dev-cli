@@ -1,7 +1,8 @@
 """Bringing back what a session had open when it ended, once you say so as you open it again."""
 
-import contextlib
 import base64
+import contextlib
+import itertools
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import secrets
 import shlex
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 from cli.tell import KINDS
@@ -90,30 +92,58 @@ def called(own):
     return named().get(own, {}).get("name") or conversation(own).get("ref", "an agent")
 
 
-def described(waits, path):
-    """The lines that say what would be brought back."""
+def splits(layout):
+    """How a window is split, by its layout as tmux has it, in words with the numbers of its panes: "1 beside (2 above 3)"."""
+    numbers, words, at = itertools.count(1), [""], 0
+    for part in re.findall(r"\d+x\d+,\d+,\d+(?:,\d+)?|[{}\[\]]", layout.partition(",")[2]):
+        if part in "{[":
+            words.append("")
+        elif part in "}]":
+            inner = f" {'beside' if part == '}' else 'above'} ".join(words.pop().split("\0")[1:])
+            words[-1] += f"({inner})" if words[1:] else inner
+        else:
+            words[-1] += "\0" + (str(next(numbers)) if part.count(",") == 3 else "")
+    return words[0].lstrip("\0")
+
+
+def described(waits, path, by_hand=False):
+    """The lines that say what would be brought back; by_hand has the commands that go on with the agents, and those of the
+    programs whole."""
     lines, taken, columns = [], set(), 80
     with contextlib.suppress(OSError):
         columns = os.get_terminal_size().columns
+    wrapped = lambda text, first, indent=" " * 7: lines.extend(textwrap.wrap(
+        text, max(columns - 1, 40), initial_indent=first, subsequent_indent=indent, break_long_words=False, break_on_hyphens=False))
     for number, window in enumerate(waits["windows"], 1):
-        for at, pane in enumerate(window["panes"]):
-            head = f"  {number}  " + (f"{clean(window['name'])}: " if window["name"] else "") if not at else "     "
+        name, several = clean(window["name"]), len(window["panes"]) > 1
+        first = f"{window.get('index', '-' if any('index' in one for one in waits['windows']) else number):>3}  "
+        if several:
+            how_split = splits(window["layout"])
+            wrapped(f"{name + ': ' if name else ''}{len(window['panes'])} panes{how_split and f', {how_split}'}:", first)
+        for at, pane in enumerate(window["panes"], 1):
+            head = f"{name}: " if name and not several else ""
+            first, indent = (f"     {at}  ", " " * 10) if several else (first, " " * 7)
             where = os.path.relpath(pane["folder"], path) if pane["folder"] else "."
             where = "" if where == "." else f" in {pane['folder'] if where.startswith('..') else where}"
             if pane["folder"] and not os.path.isdir(pane["folder"]):
                 where += ", which is gone: in the worktree's folder"
             if own := pane.get("agent"):
-                does, said, _, _, offer = how(own, path, taken)
+                does, said, words, folder, offer = how(own, path, taken)
                 if does == "resumed":
                     taken.add(conversation(own)["session"])
-                more = {"list": ", so its own list opens", "shell": ", so it is not started"}.get(does, "")
-                likely = f"; likely {title_of(conversation(own)['kind'], offer)}" if offer else ""
-                lines.append(f"{head}{called(own)}{where}: {said}{more}{likely}")
+                more = {"list": ", so its own list opens", "shell": ", so it is not started"}.get(does, "") if not by_hand else ""
+                kind = conversation(own).get("kind", "")
+                likely = f"; likely {title_of(kind, offer)}" if offer else ""
+                wrapped(f"{head}{called(own)}{where}: {said}{more}{likely}", first, indent)
+                if by_hand and does == "shown":
+                    lines.append(f"{indent}dev __attach {conversation(own)['ref']}")
+                elif by_hand and words:
+                    lines.append(f"{indent}cd {shlex.quote(folder)} && {shlex.join(words if words[0] == kind else [kind, *words])}")
             elif pane.get("ran"):
-                lines.append(f"{head}a shell{where}, with what ran there, which is not started:")
-                lines += [f"       {line if len(line) < columns - 8 else line[:columns - 11] + '...'}" for line in map(clean, pane["ran"])]
+                wrapped(f"{head}a shell{where}, with what ran there{'' if by_hand else ', which is not started'}:", first, indent)
+                lines += [f"{indent}{line if by_hand or len(line) < columns - 11 else line[:columns - 14] + '...'}" for line in map(shown, pane["ran"])]
             else:
-                lines.append(f"{head}a shell{where}")
+                wrapped(f"{head}a shell{where}", first, indent)
     return lines
 
 
@@ -186,20 +216,9 @@ def waiting(name, waits, path):
 
 
 def by_hand(waits, path):
-    """What says how to go on with the agents that are not brought back, "" without any."""
-    lines, taken = [], set()
-    for own in agents_in(waits["windows"]):
-        does, _, words, folder, offer = how(own, path, taken)
-        if does == "resumed":
-            taken.add(conversation(own)["session"])
-        kind = conversation(own).get("kind")
-        if does in ("resumed", "list", "shell") and words:
-            words = words if words[0] == kind else [kind, *words]
-            lines.append(f"  cd {shlex.quote(folder)} && {shlex.join(words)}" + (
-                f"   # likely {title_of(kind, offer)}" if offer else ""))
-        elif does == "shown":
-            lines.append(f"  dev __attach {conversation(own)['ref']}")
-    return "\ndev: not brought back. By hand, the agents go on with:\n\n" + "\n".join(lines) + "\n" if lines else ""
+    """What says what was open, which is not brought back, and how to go on with it."""
+    return "\ndev: not brought back. This is all that is left of what was open, with the commands that go on with it:\n\n" + \
+        "\n".join(described(waits, path, by_hand=True)) + "\n"
 
 
 def cmd_told(said):

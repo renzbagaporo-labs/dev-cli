@@ -340,18 +340,20 @@ When you open a worktree or the main checkout whose session ended with more in i
 ```text
 proj/feat had this open, by its last change of 2026-12-31 14:02:
 
-  1  a shell
-  2  api: proj-claude-fix-the-login: goes on with its conversation
-  3  proj-codex-feat-1: not certain which conversation it was in, so its own list opens; likely "Add tests", 01a2cb69-…
-  4  a shell in web, with what ran there, which is not started:
-       npm run dev
-     a shell in web
+  0  a shell
+  1  api: proj-claude-fix-the-login: goes on with its conversation
+  2  proj-codex-add-tests: not certain which conversation it was in, so its own
+       list opens; likely "Add tests", 01a2cb69-…
+  3  2 panes, 1 beside 2:
+     1  a shell in web, with what ran there, which is not started:
+          npm run dev
+     2  a shell in web
 
 Bring it back? [Y/n]
 ```
 
 - Enter brings it back: the windows in their order, with the names you gave them, their layout, folders, active panes and zoom. A folder that is gone becomes the worktree's.
-- `n` opens a plain session and lets the rest go. The commands that go on with the agents by hand are printed, and stand in the first pane of the new session. Ctrl-C opens nothing and loses nothing.
+- `n` opens a plain session and lets the rest go. All of what was shown is printed once more, with the commands that go on with the agents by hand and those of the programs whole, and stands in the first pane of the new session: `dev` keeps it nowhere else. Ctrl-C opens nothing and loses nothing.
 - Without a terminal to ask on, as from a script, `dev` opens a plain session and says that the rest waits. The next `dev <branch>` on a terminal asks, and then adds it to the open session. `dev ls` (`to restore`, with `-l` what it is) and `dev -a` show where something waits.
 - A restore that was stopped on the way asks again and brings back what is missing.
 - When another `dev` renamed or removed the worktree while you were asked, nothing is opened, and `dev` says so. When another one was told `n` meanwhile, a later Enter opens the session and says that nothing is left to bring back.

@@ -124,7 +124,7 @@ class RestoreCase(DevCase):
 
     def reopen(self, answer="\n", *args, **more):
         terminal = self.asked(*args, **more)
-        said = terminal.text()
+        said = " ".join(terminal.text().split())  # Whatever the width it is wrapped to.
         terminal.type(answer)
         return said
 
@@ -384,8 +384,9 @@ class RestoreTests(RestoreCase):
         self.assertIn("to restore: 4 windows, 2 agents", self.dev("ls"))
         self.assertIn("sleep 4321", self.dev("ls", "-l"))
         said = self.reopen(size=(20, 70))
-        for part in ("proj/one had this open", "a: proj-claude-one-1: goes on with its conversation", " in sub: goes on with its conversation",
-                     "many: a shell in sub, with what ran there, which is not started:\n       sleep 4321", f"a shell in {self.main}"):
+        for part in ("proj/one had this open", "1 a: proj-claude-one-1: goes on with its conversation", " in sub: goes on with its conversation",
+                     "3 many: 3 panes, (1 above 2) beside 3: 1 a shell in sub, with what ran there, which is not started: sleep 4321",
+                     f"2 a shell in {self.main} 3 a shell in {self.main}"):
             self.assertIn(part, said)
         self.back(ids)
         self.assertEqual(before, self.panes())
@@ -455,6 +456,26 @@ class RestoreTests(RestoreCase):
         self.go_down()
         self.reopen("n\n")
         self.wait_for(lambda: self.full("proj/one") and f"claude --resume {self.starts()[1]['own']} --verbose" in self.screens().replace("\n", ""), "it there")
+
+    def test_what_is_declined_is_said_whole_with_the_commands_that_go_on(self):
+        self.dev("one")
+        (self.wt("one") / "sub").mkdir()
+        self.agent("claude --verbose", "a")
+        long = "sleep 4321 " + " ".join(["0"] * 60)
+        first = self.window("web", self.wt("one") / "sub", long)
+        self.sh("tmux", "split-window", "-h", "-t", first, "-c", str(self.main), "sleep 4322")
+        self.certain(1)
+        self.wait_for(lambda: sum(bool(pane.get("ran")) for window in self.windows() for pane in window["panes"]) == 2, "both programs")
+        self.go_down()
+        terminal = self.asked(size=(40, 200))
+        terminal.type("n\n")
+        self.wait_for(lambda: self.client_session() == "proj/one", "the session")
+        self.wait_for(lambda: "sleep 4322" in self.screens(), "it in the pane")
+        for said in (terminal.text().partition("not brought back")[2], self.screens()):
+            for part in (f"cd {self.wt('one')} && claude --resume {self.starts()[0]['own']} --verbose", "1 a: proj-claude-one-1: goes on with its conversation",
+                         f"2 web: 2 panes, 1 beside 2: 1 a shell in sub, with what ran there: {long}", f"2 a shell in {self.main}, with what ran there:", "sleep 4322"):
+                self.assertIn(part, " ".join(said.split()))
+        self.assertEqual(1, len(self.starts()))
 
     def test_dev_a_tells_that_something_waits_and_asks_once_it_is_chosen(self):
         self.dev("one")

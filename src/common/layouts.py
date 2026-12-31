@@ -10,7 +10,8 @@ ends with it. JSON:
     server, session tmux's and the id of the session there
     folder          the worktree's then; what lies in it is taken to be there still when it has another name since
     loose           the ids of the agents that ran on without a pane
-    windows         [{name, "" while it follows what runs in the window; layout, as tmux has it; active; zoomed; panes}], in order
+    windows         [{index, tmux's number; name, "" while it follows what runs in the window; layout, as tmux has it; active;
+                  zoomed; panes}], in order
                   and panes [{pane, its id in tmux; folder; active; and, where there was more than a shell, agent, the id of one,
                   whose conversation common/conversations.py keeps, or ran, the command lines that ran there; back, its mark
                   when dev brought it back}]
@@ -52,7 +53,7 @@ MARK = r"[0-9a-f]{8}\.\d+\.\d+"  # Of a pane dev brings back, on its command lin
 RUNNERS = {"env", "timeout", "nice", "nohup", "sudo", "time", "stdbuf", "npx", "bunx", "caffeinate", "setsid", "exec"}
 FIELDS = ("session_id", "session_name", "window_id", "window_name", "automatic-rename", "window_layout", "window_active",
           "window_zoomed_flag", "pane_id", "pane_pid", "pane_active", "pid", "start_time", "pane_current_command",
-          "window_activity", "socket_path", "session_path", "pane_current_path", "pane_start_command")
+          "window_activity", "window_index", "socket_path", "session_path", "pane_current_path", "pane_start_command")
 
 
 def file_of(path):
@@ -179,7 +180,7 @@ class Keeper:
             place = {f"%{number}": at for at, number in enumerate(order)}
             panes = [self.pane(look, row, before.get(row["pane_id"], {}), marked, agents, at_once)
                      for row in sorted(rows, key=lambda row: place.get(row["pane_id"], 0))]
-            found.append({"name": self.name(rows[0]), "layout": rows[0]["window_layout"],
+            found.append({"index": rows[0]["window_index"], "name": self.name(rows[0]), "layout": rows[0]["window_layout"],
                           "active": rows[0]["window_active"] == "1", "zoomed": rows[0]["window_zoomed_flag"] == "1", "panes": panes})
         return found
 
