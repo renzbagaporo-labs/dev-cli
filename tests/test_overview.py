@@ -218,8 +218,9 @@ class Overview(DevCase):
                  "-e", f"PATH={self.env['PATH']}", f"{sys.executable} {DEV} -a"]
         shown = subprocess.Popen(popup, env=self.env)
         self.addCleanup(shown.wait)
+        self.addCleanup(shown.kill)  # A popup that is open still, as after a failure, would be waited for.
         self.see("● main", "feat-1")
-        self.assertEqual("● main", self.chosen())
+        self.wait_for(lambda: self.chosen() == "● main", "it to be chosen, and not " + self.chosen())
         self.press("feat-1", "Enter")
         self.wait_for(lambda: self.client_window() == "proj/feat:0", "the agent's window")
 
