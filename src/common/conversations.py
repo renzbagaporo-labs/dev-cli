@@ -8,7 +8,8 @@ id>.json, written by the dev that has a pane on the agent, each time it changes.
             for certain which it is
   why       for null, the reason:
               starting    the agent has not said yet
-              background  Claude Code moved it to a process of its own in the background, and may show any of those
+              background  Claude Code moved it to a process of its own in the background, and may show any of those, or dev has
+                          it show one
               list        it was started with its list of conversations, and may show that still
               fork        it is a copy of another conversation, in which nothing was said yet, and which is not on disk
               title       Codex's terminal title does not have the id
@@ -20,7 +21,7 @@ id>.json, written by the dev that has a pane on the agent, each time it changes.
               plugin      OpenCode runs without dev's plugin, which would say it
               unknown     dev cannot tell for this kind of agent
   last      for null, {session, time} of the one to offer, if any, not to take for the one it is in: the last that was certain,
-            or for "background" the one Claude Code's records have as shown
+            or for "background" the one that goes on there
   ended     null, or {time, reason, exit_code, signal} as herdr-core has them, once it was ended: by dev close, a signal, the
             machine going down. One that you quit has no file any more, a few seconds later: Antigravity and OpenCode end in
             the same way when they get a signal, as when the machine goes down, and then herdr-core goes too.
@@ -46,7 +47,7 @@ from pathlib import Path
 
 from common.agents import TIME, HcDown, hc_agents, hc_call, hc_events, options_of, parts_of, returns
 from common.names import (
-    Titles, agy_folders, agy_open, claude_home, claude_session, codex_home, codex_log, codex_meta, codex_others, codex_shown, kind_in,
+    Titles, agy_folders, agy_open, claude_home, claude_jobs, claude_moved, claude_session, codex_home, codex_log, codex_meta, codex_others, codex_shown, clean, kind_in,
     opencode_db, opencode_sessions, opencode_shown,
 )
 from common.renames import notes_of, read_notes
@@ -147,10 +148,11 @@ class Claude:
         """(session, why, the one to offer when the session is not certain) of the agent in the terminal, as the file has them."""
         due = self.looks.due(terminal)
         own = self.record(terminal, due)
+        job = own.get("parkedJobId") or attached_to(args)
+        if job:  # Until something is said there it is not on disk, and the one before is all there is.
+            return None, "background", next((one for one in claude_moved(job) if one and on_disk("claude", one)), "")
         if not own:
             return None, "starting", ""
-        if own.get("parkedJobId"):
-            return None, "background", self.shown()
         session = own["sessionId"]
         if session not in self.spoken and (due or session not in self.said):
             self.said = {session: [said_in(log) for log in claude_home().glob(f"projects/*/{session}.jsonl")]}
@@ -166,18 +168,31 @@ class Claude:
                 return None, "list", ""
         return "", "", ""
 
-    @staticmethod
-    def shown():
-        """The conversation in the background that some terminal shows, "" for none and for several. Whether it is this one's
-        nothing says."""
-        found = []
-        for file in claude_home().glob("sessions/*.json"):
-            with contextlib.suppress(OSError, ValueError, AttributeError, KeyError):
-                own = json.loads(file.read_text())
-                if own.get("kind") == "bg" and not own.get("unwatched") and not own.get("spare"):
-                    os.kill(own["pid"], 0)
-                    found.append(own["sessionId"])
-        return found[0] if len(found) == 1 else ""
+
+def attached_to(args):
+    """The job in the background that a Claude Code started with args shows, "" for one that has a session of its own."""
+    given = [words[0] for names, words in parts_of("claude", args or []) if not names]
+    return given[1] if given[:1] == ["attach"] and len(given) > 1 else ""
+
+
+def in_background(session, offered=False):
+    """The job in which the session runs in Claude Code's background, "" for none; offered is that it is only the likely one, and
+    also counts as the one that was moved there."""
+    return next((job for job, own in claude_jobs().items() if session and (
+        own["sessionId"] == session or offered and claude_moved(job)[1] == session)), "")
+
+
+def jobs_in(path):
+    """[(job, name)] of the sessions Claude Code runs in its background in the worktree at path."""
+    return [(job, clean(own.get("name") or "no name")) for job, own in claude_jobs().items()
+            if f"{own.get('cwd')}/".startswith(f"{os.path.realpath(path)}/")]
+
+
+def left_running(path):
+    """What is said of the sessions Claude Code runs in its background in the worktree at path, which dev does not end, "" without."""
+    lines = [f"  claude attach {job}   # {name}" for job, name in jobs_in(path)]
+    return ("Claude Code runs on in the background, as it does until you end it there. This shows it again, and claude stop <the same "
+            "id> ends it:\n\n" + "\n".join(lines) + "\n") if lines else ""
 
 
 class Codex:
@@ -416,7 +431,7 @@ def open_in(kind, session, own):
                 with_it = claude_session(file.stem)
                 if with_it.get("sessionId") == session and not with_it.get("parkedJobId") and kind_in(commandline(file.stem)) == "claude":
                     os.kill(int(file.stem), 0)
-                    return "a Claude Code in the background" if with_it.get("kind") == "bg" else f"another Claude Code, process {file.stem}"
+                    return "Claude Code's background" if with_it.get("kind") == "bg" else f"another Claude Code, process {file.stem}"
     if kind == "codex":
         with contextlib.suppress(OSError), open(codex_home() / f"thread-writer-locks/{session}.lock") as lock:
             try:

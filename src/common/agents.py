@@ -416,8 +416,9 @@ def own_process(kind, real, args):
 
 def without_prompts(kind, args):
     """The options an agent is started with, without the prompt, which is nobody else's to read; and that it is started with its
-    list of conversations, which agy has as a command."""
-    return [word for names, said in parts_of(kind, args) if names and not names & PROMPTS.get(kind, set())
+    list of conversations, which agy has as a command, or on a session in the background, as claude attach is."""
+    given = [words[0] for names, words in parts_of(kind, args) if not names][:2]
+    return [*(given if kind == "claude" and given[:1] == ["attach"] else [])] + [word for names, said in parts_of(kind, args) if names and not names & PROMPTS.get(kind, set())
             or kind == "agy" and said == ["agentview"] for word in said]
 
 

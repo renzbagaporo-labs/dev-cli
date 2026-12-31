@@ -511,6 +511,35 @@ class RestoreTests(RestoreCase):
         self.assertEqual([a, b], [next(one["session"] or one["last"]["session"] for one in self.conversations().values() if one["ref"] == f"dev-claude-{n}")
                                   for n in (1, 2)])
 
+    def test_a_claude_that_runs_on_in_the_background_is_told_of_and_started_no_second_time(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.certain(1)
+        [first], [terminal] = [start["own"] for start in self.starts()], self.live().values()
+        now, job = "11111111-2222-3333-4444-555555555555", "4de0a4b6"
+        record = self.home / f".claude/sessions/{terminal['pid']}.json"
+        with subprocess.Popen(["sleep", "99"]) as runs:
+            self.addCleanup(runs.kill)
+            self.write(f".claude/sessions/{runs.pid}.json", {"pid": runs.pid, "sessionId": now, "kind": "bg", "jobId": job, "name": "the login", "cwd": str(self.wt("one"))})
+            self.write(f".claude/jobs/{job}/state.json", {"sessionId": now, "movedFromSessionId": first})
+            record.write_text(json.dumps({**json.loads(record.read_text()), "parkedJobId": job}))
+            self.wait_for(lambda: [one["why"] for one in self.conversations().values()] == ["background"], "the doubt")
+            said = self.dev("close", "-f", "one")
+            self.assertIn("Claude Code runs on in the background", said)
+            self.assertIn(f"  claude attach {job}   # the login", said)
+            self.assertIn("in the background: 1 claude", self.ls()["proj/one"]["state"])
+            self.assertIn(f"  claude attach {job}  the login", self.dev("ls", "-l"))
+            for _ in range(2):  # Before something is said there, and after.
+                said = self.reopen(size=(40, 200))
+                self.assertIn(f"runs on in Claude Code's background, where claude attach {job} shows it, so it is not started", said)
+                self.wait_for(lambda: f"cd {self.wt('one')} && claude attach {job}" in self.screens(), "the command")
+                self.write(f".claude/projects/-one/{now}.jsonl", {"type": "user", "message": {"content": "hi"}})
+                self.go_down()
+            runs.kill()
+        self.reopen(size=(40, 200))
+        self.wait_for(lambda: "y this one" in self.screens(), "the question")
+        self.assertEqual(1, len(self.starts()))
+
     def test_what_dev_cannot_start_again_is_a_shell_that_says_so(self):
         self.dev("one")
         self.agent("claude --new-thing", "odd")

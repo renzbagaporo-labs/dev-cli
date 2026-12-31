@@ -96,10 +96,27 @@ class ConversationTests(DevCase):
         self.claude(ONE, parkedJobId="4de0a4b6")
         self.is_saved(session=None, why="background")
         self.last(ONE)
-        for number, more in enumerate(({"unwatched": True}, {"spare": True}, {})):  # The last is on a screen.
-            self.claude(f"{TWO[:-1]}{number}", pid=os.getpid() if number == 2 else os.getppid(), kind="bg", **more)
-        self.last(f"{TWO[:-1]}2")
+        # Until something is said in the one it goes on as, that is not on disk.
+        self.write(".claude/jobs/4de0a4b6/state.json", {"sessionId": TWO, "movedFromSessionId": ONE})
+        time.sleep(1.5)
+        self.last(ONE)
+        self.said(TWO, YOU)
+        self.last(TWO)
+        # The process that has it knows better, as after a /clear there; that of another job does not count.
+        after = f"{TWO[:-1]}2"
+        self.said(after, YOU)
+        self.said(f"{TWO[:-1]}3", YOU)
+        self.claude(f"{TWO[:-1]}3", pid=os.getppid(), kind="bg", jobId="99999999")
+        self.claude(after, pid=os.getpid(), kind="bg", jobId="4de0a4b6", unwatched=True)
+        self.last(after)
         self.is_saved(session=None)
+
+    def test_a_claude_that_shows_a_session_in_the_background_offers_that(self):
+        self.write(".claude/jobs/4de0a4b6/state.json", {"sessionId": TWO})
+        self.said(TWO, YOU)
+        self.start(args="attach 4de0a4b6")
+        self.is_saved(session=None, why="background", args=["attach", "4de0a4b6"])
+        self.last(TWO)
 
     def test_a_record_a_killed_process_of_the_same_number_left_is_not_taken(self):
         self.start()

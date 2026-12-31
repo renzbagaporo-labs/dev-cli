@@ -292,6 +292,27 @@ def claude_session(pid, since=0):
     return Titles().claude_own(pid, since)
 
 
+def claude_jobs():
+    """{the id of each session that Claude Code runs in the background: its record}, but for one it only has ready."""
+    found = {}
+    for file in claude_home().glob("sessions/*.json"):
+        own = claude_session(file.stem)
+        with contextlib.suppress(OSError, ValueError):
+            if own.get("kind") == "bg" and own.get("jobId") and not own.get("spare"):
+                os.kill(int(file.stem), 0)
+                found[str(own["jobId"])] = own
+    return found
+
+
+def claude_moved(job):
+    """(the session that the job has, the one that it goes on with, as the left arrow made it), each "" where nothing tells."""
+    kept = {}
+    with contextlib.suppress(OSError, ValueError):
+        kept = json.loads((claude_home() / f"jobs/{job}/state.json").read_text())
+    kept = kept if isinstance(kept, dict) else {}
+    return claude_jobs().get(job, {}).get("sessionId") or kept.get("sessionId") or "", kept.get("movedFromSessionId") or ""
+
+
 class Titles:
     """The names agents' own files give their sessions, each file read again only when it changed."""
     AGY = Path.home() / ".gemini/antigravity-cli"

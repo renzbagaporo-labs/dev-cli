@@ -8,7 +8,7 @@ from pathlib import Path
 
 from cli.branches import base_of, born, default_ref
 from cli.restore import described, size
-from common.conversations import uncovered
+from common.conversations import jobs_in, uncovered
 from common.layouts import pending
 from common.names import Titles, live_agents, shown_by, what_runs
 from common.repositories import dev_worktrees, label, main_checkout, registered_mains, repo, worktrees
@@ -162,6 +162,10 @@ def ls_rows(main, opened, agents, long, details):
             state.append((f"to restore: {size(waits['windows'])}", "cyan"))
             if long:
                 details.append((f"{name}, to restore", described(waits, path)))
+        if jobs := jobs_in(path):
+            state.append((f"in the background: {len(jobs)} claude", "cyan"))
+            if long:
+                details.append((f"{name}, in Claude Code's background", [f"claude attach {job}  {called}" for job, called in jobs]))
         # Those of an open session of this name in another repository are not this one's.
         state += busy_state(full, agents.get(name, []) if full or name not in live else [], long, details)
         if path not in ours:

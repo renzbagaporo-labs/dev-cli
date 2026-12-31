@@ -10,6 +10,7 @@ from cli.archive import archive_sessions, latest_archive, new_archive
 from cli.branches import born, remove_branch
 from cli.restore import opened
 from common.agents import kill_agents
+from common.conversations import left_running
 from common.layouts import forget, save
 from common.names import refuse_running, still_running
 from common.renames import settled
@@ -193,6 +194,8 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
         with repo_lock(main):
             git(main, "worktree", "remove", "-f", "-f", str(path))
         messages.append(f"removed {path}")
+        if on := left_running(path):
+            messages.append(on)
         failed = None
     except (Fail, OSError) as error:
         if os.path.lexists(path):
@@ -285,7 +288,10 @@ def close(main, name, open_name, full, force):
     if full:
         with contextlib.suppress(OSError, Fail):  # It ends all the same.
             save(full)
-        return end_session(agents, full, main, f"closed session {full}; the worktree stays, dev opens it again")
+        path = next((path for one, _, path in dev_sessions() if one == full), "")
+        kill_agents(agents)  # First, as Claude Code says only then what it leaves.
+        on = left_running(path) if path else ""
+        return end_session([], full, main, f"closed session {full}; the worktree stays, dev opens it again" + (f"\ndev: {on}" if on else ""))
     if not agents:
         raise Fail(f"no open session for {name}; dev ls lists the open ones")
     kill_agents(agents)

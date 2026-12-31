@@ -13,7 +13,7 @@ from pathlib import Path
 
 from cli.tell import KINDS
 from common.agents import RESUMED, HcDown, again, cmd_agent, hc_agents, hc_start, name_process, named
-from common.conversations import last_of, left_behind, on_disk, open_in, read as conversation
+from common.conversations import in_background, last_of, left_behind, on_disk, open_in, read as conversation
 from common.layouts import MARK, agents_in, changed, forget, pending, read, save, take, within
 from common.names import Titles, branch_at, clean
 from common.runtime import ENTRY, SHELLS, Fail, held, signals_as_found, tmux
@@ -46,6 +46,8 @@ def how(own, path, taken=()):
         session, why = None, "its conversation is not on disk any more"
     if offer and not on_disk(kind, offer):
         offer = ""
+    if kind == "claude" and (job := in_background(session or offer, not session)):
+        return "shell", f"runs on in Claude Code's background, where claude attach {job} shows it", [kind, "attach", job], folder, ""
     words = [kind, *(RESUMED[kind](session, folder) if session else PICKS[kind]([]) if session is None else [])]
     if args is None:
         return "shell", "dev does not know the options it was started with", words, folder, offer
