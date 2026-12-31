@@ -66,7 +66,9 @@ def status(state):
 status("idle")
 got = open(f".dev/got_{os.path.basename(sys.argv[0])}.txt", "a", buffering=1)
 for line in sys.stdin:
-    status("working")
+    does = line.split()[:1] not in (["open"], ["title"])  # What it does by itself, and not for a prompt.
+    if does:
+        status("working")
     print("got: " + line.strip(), flush=True)
     got.write(line)
     word, _, rest = line.strip().partition(" ")
@@ -80,7 +82,7 @@ for line in sys.stdin:
         with open(".dev/ran.txt", "w") as out:
             code = subprocess.run(rest, shell=True, stdout=out, stderr=out).returncode
         os.replace(".dev/ran.txt", f".dev/ran_{code}.txt")
-    if word != "work":
+    if does and word != "work":
         status("blocked" if "block" in line else "done")
 """
 

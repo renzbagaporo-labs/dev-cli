@@ -13,41 +13,52 @@ id>.json, written by the dev that has a pane on the agent, each time it changes.
               fork        it is a copy of another conversation, in which nothing was said yet, and which is not on disk
               title       Codex's terminal title does not have the id
               kind        Codex has it for something dev does not know
-              elsewhere   Antigravity shows one that another Antigravity has open
+              elsewhere   Codex or Antigravity shows one that another process of its kind has open
+              unseen      it worked, and dev saw no conversation of it
+              lost        the dev that had a pane on it could not follow it
               server      Antigravity runs on a server that several share
               plugin      OpenCode runs without dev's plugin, which would say it
               unknown     dev cannot tell for this kind of agent
   last      for null, {session, time} of the one to offer, if any, not to take for the one it is in: the last that was certain,
             or for "background" the one Claude Code's records have as shown
   ended     null, or {time, reason, exit_code, signal} as herdr-core has them, once it was ended: by dev close, a signal, the
-            machine going down. One that you quit has no file any more.
+            machine going down. One that you quit has no file any more, a few seconds later: Antigravity and OpenCode end in
+            the same way when they get a signal, as when the machine goes down, and then herdr-core goes too.
 
-A file without ended is of an agent that runs, or did when all went down; herdr-core tells which, by the id."""
+A file without ended is of an agent that runs, or did when all went down; herdr-core tells which, by the id.
+
+"" is only said where something shows that there is no conversation, null where nothing shows one."""
 
 import contextlib
 import fcntl
 import json
 import os
 import re
+import shlex
+import shutil
+import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 
-from common.agents import TIME, HcDown, hc_agents, hc_events, options_of, parts_of, returns
+from common.agents import TIME, HcDown, hc_agents, hc_call, hc_events, options_of, parts_of, returns
 from common.names import (
-    Titles, agy_folders, agy_open, claude_home, claude_session, codex_home, codex_log, codex_meta, codex_shown, kind_in, opencode_db,
-    opencode_sessions, opencode_shown,
+    Titles, agy_folders, agy_open, claude_home, claude_session, codex_home, codex_log, codex_meta, codex_others, codex_shown, kind_in,
+    opencode_db, opencode_sessions, opencode_shown,
 )
 from common.renames import notes_of, read_notes
-from common.runtime import DATA, Fail, commandline, processes, put, same
+from common.runtime import DATA, ENTRY, Fail, commandline, processes, put, same
 
 OPEN = DATA / "conversations"
 EVERY = 1  # Seconds between two looks at what no event of herdr-core tells.
 # Both agents take away what tells their conversation as they end, also when the machine goes down, and end some seconds later
 # at most, or after hooks of yours. So long what was known holds.
 ENDING = 15
+QUIT = 5  # Seconds that herdr-core is to go on for, for an agent that ended by itself to have been quit by you.
+SELDOM = 10  # Seconds between two looks at what costs more, unless the agent did something.
 # What Codex's terminal title has unless you set it, by its names for them.
 TITLE = ["activity", "thread-name", "project-name"]
 
@@ -99,31 +110,51 @@ def under(terminal, kind):
     return [pid for pid, words in found if kind_in(words) == kind]
 
 
+class Looks:
+    """Whether to look again at what costs more than a file, as all files of a folder or all processes do: as the agent does
+    something, soon after, and seldom else."""
+
+    def __init__(self):
+        self.did, self.since, self.at = None, 0, 0
+
+    def due(self, terminal):
+        did, now = [terminal.get(key) for key in ("title", "status", "turn")], time.monotonic()
+        if did != self.did:
+            self.did, self.since, self.at = did, now, 0
+        if now - self.at < (0 if now - self.since < 3 else SELDOM):
+            return False
+        self.at = now
+        return True
+
+
 class Claude:
     """Reads Claude Code's own record of its process, sessions/<pid>.json."""
 
     def __init__(self, _=None):
-        self.pid, self.spoken = None, set()
+        self.pid, self.spoken, self.looks, self.said = None, set(), Looks(), {}
 
-    def record(self, terminal):
+    def record(self, terminal, due):
         """The record of the agent in the terminal, {} without one."""
         read = lambda pid: claude_session(pid, terminal["created_ms"])
         if own := read(self.pid or terminal["pid"]):
             return own
-        if not claude_home().joinpath("sessions").is_dir():
+        if not due or not claude_home().joinpath("sessions").is_dir():
             return {}
         self.pid = next(filter(read, under(terminal, "claude")), None)
         return read(self.pid) if self.pid else {}
 
     def __call__(self, terminal, args):
         """(session, why, the one to offer when the session is not certain) of the agent in the terminal, as the file has them."""
-        own = self.record(terminal)
+        due = self.looks.due(terminal)
+        own = self.record(terminal, due)
         if not own:
             return None, "starting", ""
         if own.get("parkedJobId"):
             return None, "background", self.shown()
         session = own["sessionId"]
-        said = session in self.spoken or [said_in(log) for log in claude_home().glob(f"projects/*/{session}.jsonl")]
+        if session not in self.spoken and (due or session not in self.said):
+            self.said = {session: [said_in(log) for log in claude_home().glob(f"projects/*/{session}.jsonl")]}
+        said = session in self.spoken or self.said[session]
         if said is True or True in said:
             self.spoken.add(session)
             return session, "", ""
@@ -149,34 +180,67 @@ class Claude:
         return found[0] if len(found) == 1 else ""
 
 
-def codex(terminal, args):
-    """As Claude has it, of the Codex in the terminal, by the id in its title and its files."""
-    if not (session := codex_shown(terminal.get("title"))):
-        return None, "title" if terminal.get("title") else "starting", ""
-    home, seen = codex_home(), set()
-    if not codex_log(home, session):
-        return "", "", ""
-    while log := codex_log(home, session):
-        meta = codex_meta(log)
-        if meta["kind"] == "user" and not meta["sub"]:
-            return session, "", ""
-        # A side chat, or an agent of the conversation's: that is what goes on.
-        seen.add(session)
-        session = meta.get("parent_thread_id") or meta.get("forked_from_id")
-        if not isinstance(session, str) or session in seen or not (meta["kind"] or meta["sub"]):
-            break
-    return None, "kind", ""
+class Codex:
+    """Reads the id in Codex's title, and its files."""
+
+    def __init__(self, _=None):
+        self.looks, self.found, self.logs, self.pids = Looks(), None, {}, []
+
+    def __call__(self, terminal, args):
+        if self.looks.due(terminal):
+            self.found = self.of(codex_shown(terminal.get("title")), terminal)
+        return self.found
+
+    def log(self, session):
+        """Its log, which stays where it is; looking for it takes a look at every day's folder."""
+        if not (known := self.logs.get(session)) or not known.exists():
+            self.logs[session] = codex_log(codex_home(), session)
+        return self.logs[session]
+
+    def own(self, terminal):
+        self.pids = self.pids or under(terminal, "codex")
+        return self.pids
+
+    def of(self, session, terminal):
+        if not session:
+            return None, "title" if terminal.get("title") else "starting", ""
+        seen = set()
+        if codex_others(session, lambda: self.own(terminal)):
+            return None, "elsewhere", session
+        if not self.log(session):
+            return "", "", ""
+        while log := self.log(session):
+            meta = codex_meta(log)
+            if meta["kind"] == "user" and not meta["sub"]:
+                return session, "", ""
+            # A side chat, or an agent of the conversation's: that is what goes on.
+            seen.add(session)
+            session = meta.get("parent_thread_id") or meta.get("forked_from_id")
+            if not isinstance(session, str) or session in seen or not (meta["kind"] or meta["sub"]):
+                break
+        return None, "kind", ""
 
 
 class Agy:
     """Reads which conversation Antigravity holds its lock on. before is the one that was certain when a dev looked last."""
 
     def __init__(self, before=None):
-        self.pid, self.seen = None, bool(before)
+        self.pid, self.seen, self.looks, self.open = None, bool(before), Looks(), (False, set(), set())
+
+    def look(self, terminal):
+        """What agy_open says of Antigravity's own process: what runs it, such as a script of yours, can be of its name too."""
+        if self.pid and os.path.isdir("/proc/self/fd"):
+            self.open = agy_open(self.pid)
+        elif self.looks.due(terminal):
+            for pid in [self.pid] if self.pid else under(terminal, "agy"):
+                self.open = agy_open(pid)
+                if self.open[0]:
+                    self.pid = pid
+                    break
+        return self.open
 
     def __call__(self, terminal, args):
-        self.pid = self.pid or next(iter(under(terminal, "agy")), None)
-        shown, loaded = agy_open(self.pid) if self.pid else (set(), set())
+        there, shown, loaded = self.look(terminal)
         if len(shown) == 1:
             self.seen = True
             return next(iter(shown)), "", ""
@@ -186,7 +250,7 @@ class Agy:
         if loaded:
             return None, "elsewhere", next(iter(loaded)) if len(loaded) == 1 else ""
         # It shows one from the first prompt on, so without one it ends, or has not opened the one it was to go on with.
-        if not self.pid or self.seen or options & {"-c", "--continue", "--conversation", "-r", "--resume"}:
+        if not there or self.seen or options & {"-c", "--continue", "--conversation", "-r", "--resume"}:
             return None, "starting", ""
         return (None, "list", "") if command == "agentview" else ("", "", "")
 
@@ -210,14 +274,33 @@ class OpenCode:
 
 def looks(kind, before=None):
     """What tells the conversation of an agent of this kind, called with its terminal and options."""
-    return {"claude": Claude, "codex": lambda _: codex, "agy": Agy, "opencode": OpenCode}.get(
+    return {"claude": Claude, "codex": Codex, "agy": Agy, "opencode": OpenCode}.get(
         kind, lambda _: lambda *_: (None, "unknown", ""))(before)
+
+
+class Judge:
+    """What a look at an agent is worth: that nothing was said is not to be taken from a conversation that dev only does not see.
+    before is what the file had of the agent."""
+
+    def __init__(self, before):
+        self.listed, self.seen = before.get("why") == "list" and not before.get("session"), before.get("session") is not None
+
+    def __call__(self, terminal, found):
+        if found[0]:
+            self.listed, self.seen = False, True
+        state = (terminal.get("status") or {}).get("state")
+        if found[0] == "" and self.listed:  # You have picked none yet.
+            return None, "list", ""
+        if found[0] == "" and not self.seen and (terminal.get("turn") or state in ("working", "done", "error")):
+            return None, "unseen", ""
+        return found
 
 
 def now_in(agent):
     """(session, why, the one to offer) as the file has them, of the running agent, as live_agents has it."""
-    look = looks(agent["kind"], read(agent["id"]).get("session"))
-    found = look(agent["terminal"], returns(agent["terminal"]).get("args"))
+    before = read(agent["id"])
+    look, judge = looks(agent["kind"], before.get("session")), Judge(before)
+    found = judge(agent["terminal"], look(agent["terminal"], returns(agent["terminal"]).get("args")))
     if agent["kind"] == "codex" and found[1] in ("title", "starting") and agent["session"]:
         return agent["session"], "", ""  # Told by its name, as where you set what the title has.
     return found
@@ -252,22 +335,61 @@ def left_behind(kind, session, path):
 
 
 def take_along(kind, session, path):
-    """Have OpenCode go on with the session in the worktree at path also after a dev rename. Fail when it would not."""
+    """Have OpenCode go on with the session, and its agents with theirs, in the worktree at path also after a dev rename. Fail,
+    with what is left to do, when it would not. By OpenCode's own export and import, as the database is its own: that of a session
+    it has gives it the folder it is run in, and leaves all else."""
     if kind != "opencode" or not (behind := left_behind(kind, session, path)):
         return
     was, folder = behind
     print(f"dev: OpenCode takes its session along to {folder}, which can take some seconds", flush=True)
-    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired), \
-            tempfile.TemporaryDirectory(dir=DATA) as kept:  # With its own commands, as the database is its own.
-        file = Path(kept) / f"{session}.json"
-        with file.open("w") as out:
-            subprocess.run(["opencode", "export", "--pure", session], stdout=out, stderr=subprocess.DEVNULL, cwd=path, timeout=120)
-        said = json.loads(file.read_text())
-        said["info"]["directory"] = folder
-        file.write_text(json.dumps(said))
-        subprocess.run(["opencode", "import", "--pure", str(file)], capture_output=True, cwd=path, timeout=120)
-    if left_behind(kind, session, path):
-        raise Fail(f"OpenCode has its session in {was} still, where the worktree was, and did not take it over to {folder}")
+    root = was, folder
+    try:
+        before = opencode_state(session)
+    except sqlite3.Error as error:
+        raise Fail(f"OpenCode has its session in {was} still, where the worktree was, and dev cannot read its database: {error}")
+    kept = Path(tempfile.mkdtemp(prefix="opencode-", dir=DATA))
+    say = lambda own, at: f"cd {shlex.quote(at)} && opencode import {shlex.quote(str(kept / f'{own}.json'))}"
+    # Those of its agents first, so that one stopped on the way is still seen not to be done.
+    to = {own: root[1] + one["folder"][len(root[0]):] if f"{one['folder']}/".startswith(f"{root[0]}/") else one["folder"]
+          for own, one in reversed(list(before.items()))}
+    done = []
+    try:
+        for own in to:  # All of them, before anything changes.
+            with (kept / f"{own}.json").open("w") as out:
+                said = subprocess.run(["opencode", "export", "--pure", own], stdout=out, stderr=subprocess.PIPE, cwd=path, timeout=120,
+                                      text=True, errors="replace")
+            if said.returncode or len(json.loads((kept / f"{own}.json").read_text())["messages"]) != before[own]["messages"]:
+                raise Fail(f"opencode export did not give all of {own}: {said.stderr.strip()[-300:]}")
+            done.append(own)
+        for own, at in to.items():
+            if not os.path.isdir(at):
+                raise Fail(f"{at} is gone")
+            said = subprocess.run(["opencode", "import", "--pure", str(kept / f"{own}.json")], capture_output=True, cwd=at, timeout=120,
+                                  text=True, errors="replace")
+            if said.returncode:
+                raise Fail(f"opencode import: {(said.stderr or said.stdout).strip()[-300:]}")
+        after = opencode_state(session)
+        if after != {own: {**one, "folder": to[own]} for own, one in before.items()}:
+            raise Fail("the session is not as it was")
+    except (Fail, OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.TimeoutExpired) as error:
+        if len(done) < len(to):
+            shutil.rmtree(kept, ignore_errors=True)
+            raise Fail(f"OpenCode has its session in {was} still, where the worktree was: {error}")
+        raise Fail(f"OpenCode did not take its session over from {was}, where the worktree was: {error}. Its export is in {kept}; by "
+                   "hand:\n\n" + "\n".join(f"  {say(own, at)}" for own, at in to.items()))
+    shutil.rmtree(kept, ignore_errors=True)
+
+
+def opencode_state(session):
+    """{id: what is to stay when it moves, and its folder} of a session of OpenCode's and of all its agents had."""
+    with contextlib.closing(sqlite3.connect(f"{opencode_db().as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+        rows = {row[0]: row[1:] for row in conn.execute("SELECT id, parent_id, title, time_created, directory FROM session")}
+        found = [session]
+        for own in found:
+            found += [other for other, row in rows.items() if row[0] == own and other not in found]
+        count = lambda table, own: conn.execute(f"SELECT count(*) FROM {table} WHERE session_id = ?", (own,)).fetchone()[0]
+        return {own: {"of": rows[own][:3], "messages": count("message", own), "parts": count("part", own), "folder": rows[own][3]}
+                for own in found if own in rows}
 
 
 def open_in(kind, session, own):
@@ -331,40 +453,42 @@ def write(entry):
 
 
 def follow(name, args, stopped):
-    """Keep the file of the agent that runs as name in herdr-core until it ends or stopped, an event, is set."""
-    terminal, look, entry, known = {}, None, {}, time.monotonic()
+    """Keep the file of the agent that runs as name in herdr-core until it ends, stopped, an event, is set, or herdr-core says
+    nothing more: False then, None when it never said how the agent is, else True."""
+    look = None
     for event in hc_events(name, EVERY):
         if stopped.is_set():
-            return
+            return True
         kind, data = event.get("type"), event.get("data") or {}
         if kind == "snapshot":
-            terminal = data
+            terminal, known = data, time.monotonic()
             labels = terminal.get("labels") or {}
             if not (own := labels.get("dev.id")):
-                return
+                return True
             before = read(own)
             entry = {"id": own, "ref": name, "kind": labels.get("dev.kind", ""), "worktree": labels.get("dev.session", ""),
                      "folder": terminal.get("cwd", ""), "args": args if args is not None else before.get("args")}
             kept = {key: before.get(key) for key in ("session", "why", "last", "ended")}
             if not before or before.get("ended"):  # Started just now, or again, by dev rename.
                 kept = {"session": None, "why": "starting", "last": last_of(before), "ended": None}
-            look = looks(entry["kind"], kept["session"])
+            look, judge = looks(entry["kind"], kept["session"]), Judge(kept)
+        elif look is None:
+            continue  # herdr-core has not said how it is yet.
         elif kind == "finished":
-            quit_ = data.get("reason") == "exited" and (data.get("exit_code") in (0, 130) or data.get("signal") == 2)
-            if quit_:
-                with contextlib.suppress(OSError):
-                    (OPEN / f"{entry['id']}.json").unlink()
-            else:
-                write({**entry, **kept, "ended": {"time": time.strftime(TIME), **{
-                    key: data.get(key) for key in ("reason", "exit_code", "signal")}}})
-            return
+            ended = {"time": time.strftime(TIME), **{key: data.get(key) for key in ("reason", "exit_code", "signal")}}
+            write({**entry, **kept, "ended": ended})
+            if data.get("reason") == "exited" and (data.get("exit_code") in (0, 130) or data.get("signal") == 2):
+                start_forgetting(entry["id"])
+            return True
         elif kind == "title":
             terminal["title"] = data.get("title")
         elif kind == "status":
             terminal["status"] = data.get("status")
+        elif kind == "turn":
+            terminal["turn"] = data.get("turn")
         elif kind == "labels" and "dev.session" in (data.get("labels") or {}):
             entry["worktree"] = data["labels"]["dev.session"]
-        session, why, offer = look(terminal, entry["args"])
+        session, why, offer = judge(terminal, look(terminal, entry["args"]))
         if why != "starting":
             known = time.monotonic()
         elif kept["why"] != "starting" and time.monotonic() - known < ENDING:
@@ -378,6 +502,32 @@ def follow(name, args, stopped):
         if {**entry, **now} != {key: value for key, value in read(entry["id"]).items() if key != "time"}:
             write({**entry, **now})
         kept = now
+    return False if look else None
+
+
+def lost(name):
+    """Have the file of the agent name say that nothing is certain any more, as nobody follows it."""
+    for file in OPEN.glob("*.json"):
+        if (entry := read(file.stem)).get("ref") == name and entry.get("session") is not None and not entry.get("ended"):
+            write({**entry, "session": None, "why": "lost", "last": last_of(entry)})
+
+
+def start_forgetting(own):
+    """Have the file of the agent with this id go, detached, should it turn out that you quit it."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.Popen([sys.executable, str(ENTRY), "__quit", own], cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def cmd_quit(own):
+    """dev __quit <id>: remove the file of the agent with this id, which ended by itself, unless herdr-core has ended with it or
+    soon after, as when the machine goes down, or the agent was started again meanwhile."""
+    ended = read(own).get("ended")
+    with contextlib.suppress(Fail, HcDown, OSError):
+        core = hc_call("server.status")["pid"]
+        time.sleep(QUIT)
+        if ended and hc_call("server.status")["pid"] == core and read(own).get("ended") == ended:
+            (OPEN / f"{own}.json").unlink()
 
 
 def last_of(entry):
@@ -390,8 +540,15 @@ def followed(name, args=None):
     """Keep the file of the agent that runs as name in herdr-core during the with block, and until it is written that the agent
     ended, if it did. args are the options it was started with, where they are known."""
     def run():
-        with contextlib.suppress(Fail, HcDown, OSError, ValueError, KeyError, TypeError):
-            follow(name, args, stopped)
+        since = time.monotonic()
+        while not stopped.is_set():
+            with contextlib.suppress(Exception):  # Whatever it is, the next look may do; and the agent runs on.
+                if said := follow(name, args, stopped):
+                    return
+                since = since if said is None else time.monotonic()
+            if time.monotonic() - since > ENDING:
+                lost(name)
+            stopped.wait(1)
 
     stopped = threading.Event()
     thread = threading.Thread(target=run, daemon=True)

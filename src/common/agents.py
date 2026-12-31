@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from common.renames import notes_of, read_notes, take_agent
-from common.runtime import DATA, HERE, Fail, git, held, read_lines, run, same, unmarked
+from common.runtime import DATA, HERE, Fail, git, held, read_lines, run, same, signals_as_found, unmarked
 from common.sessions import client_session, dev_sessions, is_dev_session
 from common.units import in_unit
 
@@ -45,7 +45,7 @@ HEADLESS = {kind: set(words.split()) for kind, words in {
            "mcp mic-serve models plugin plugins remote-control server update usage",
     "cursor": "-p --print -h --help -v --version",
     "opencode": "-h --help -v --version acp agent attach auth completion db debug export github import mcp models plug plugin pr "
-                "providers run serve session stats uninstall upgrade web",
+                "providers run serve session stats uninstall upgrade web help",
     "grok": "-p --single -h --help -v --version",
 }.items()}
 # The options after which an argument is their value; after those in MANY several can be, after those in MAYBE one or none.
@@ -415,8 +415,10 @@ def own_process(kind, real, args):
 
 
 def without_prompts(kind, args):
-    """The options an agent is started with, without the prompt, which is nobody else's to read."""
-    return [word for names, said in parts_of(kind, args) if names and not names & PROMPTS.get(kind, set()) for word in said]
+    """The options an agent is started with, without the prompt, which is nobody else's to read; and that it is started with its
+    list of conversations, which agy has as a command."""
+    return [word for names, said in parts_of(kind, args) if names and not names & PROMPTS.get(kind, set())
+            or kind == "agy" and said == ["agentview"] for word in said]
 
 
 def memory_limit():
@@ -444,6 +446,7 @@ def cmd_agent(kind, args, back=None):
     if not wrap:
         if back:
             raise Fail("dev starts it again only in herdr-core, and in a session of its own, on a terminal")
+        signals_as_found()
         os.execv(real, [kind, *args])
     memory = memory_limit()
     hc_start()
@@ -510,18 +513,22 @@ def cmd_agent(kind, args, back=None):
         """Whether the agent runs; HcSilent or HcDown when herdr-core does not say."""
         return any(terminal["state"] == "live" and terminal["labels"].get("dev.id") == own for terminal in hc_terminals(timeout=5))
 
+    def checkout():
+        return run("git", "rev-parse", "--show-toplevel").stdout.strip()
+
     def noted():
         """The conversation dev rename noted for the agent, None without one."""
         return read_notes(notes).get("agents", {}).get(own) if notes else None
 
     def started():
         """Start the agent; None for one of before that runs still."""
-        nonlocal args, notes
+        nonlocal args, notes, options
         if not back:
             return start(args)
-        from common.conversations import open_in, write
+        from common.conversations import open_in, read, take_along, write
         if runs():
             again_ = next((returns(terminal) for terminal in hc_agents() if terminal["name"] == name), {})
+            options = again_.get("args", read(own).get("args"))  # What it runs with, and not what it is shown with.
             if again_ and not run("ps", "-o", "pid=", "-p", str(again_["pid"]), check=False).stdout.strip():
                 # So that dev rename has this pane start it again.
                 args, notes = again_["args"], Path(again_["notes"])
@@ -529,9 +536,12 @@ def cmd_agent(kind, args, back=None):
             return None
         if back["session"] and (where := open_in(kind, back["session"], own)):
             raise Fail(f"its conversation is open in {where}")
+        if back["session"]:
+            take_along(kind, back["session"], checkout())
         refused = start(args)
         args = options  # Of which dev rename starts it again.
-        write({**back, "ref": name, "worktree": full[3:], "folder": os.getcwd(), "args": options, "ended": None})
+        write({**back, "ref": name, "worktree": full[3:], "folder": os.getcwd(), "args": options, "ended": None,
+               "why": "list" if back["session"] is None else ""})  # Which holds until it shows itself.
         return refused
 
     def show(refused):
@@ -564,8 +574,14 @@ def cmd_agent(kind, args, back=None):
                 if runs():  # Only the pane left it.
                     return print(f"dev: {name} was to end for dev rename; once it has, this goes on with it:\n\n  {by_hand}\n", file=sys.stderr)
                 if session:
-                    from common.conversations import take_along
-                    take_along(kind, session, run("git", "rev-parse", "--show-toplevel").stdout.strip())
+                    from common.conversations import open_in, take_along
+                    # Another can have had it open beside this one, which its own lock hid; that is free soon after the end.
+                    until = time.monotonic() + 3
+                    while (where := open_in(kind, session, own)) and time.monotonic() < until:
+                        time.sleep(0.2)
+                    if where:
+                        raise Fail(f"its conversation is open in {where}")
+                    take_along(kind, session, checkout())
                 refused, begun = start(more), time.monotonic()
             show(refused)
         except (Fail, HcDown, OSError, KeyboardInterrupt) as error:
@@ -589,6 +605,8 @@ def attach(name, kind=None, options=None):
     """Put this terminal on the agent name until it ends, and keep the file on its conversation meanwhile; again after hc
     restarts, which ends every attachment but not the agents. options are those it was started with, where they are known."""
     from common.conversations import followed  # Which imports this.
+    if not hc_binary():
+        raise Fail("herdr-core, which shows it, is not found: neither beside dev nor on PATH")
     name_process(kind or (name.split("-")[1] if "-" in name else name))
     while True:
         try:

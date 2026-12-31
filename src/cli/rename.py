@@ -11,7 +11,7 @@ from pathlib import Path
 from cli.archive import agent_sessions, drop_snapshots
 from common.agents import RESUMED, HcDown, HcRefused, again, hc_agents, hc_call, move_agents, returns
 from common.caller import caller
-from common.conversations import move, now_in
+from common.conversations import move, now_in, open_in
 from common.names import Titles, clean, live_agents, shown_by, what_runs
 from common.renames import all_notes, notes_of, read_notes, refuse_unfinished, take_agent, to_finish, unfinished, write_notes
 from common.repositories import (
@@ -184,6 +184,8 @@ def comes_back(agent, running, doing):
     if own is None:
         raise Fail("nothing tells for certain which conversation it has; when it is quit it says how to resume it"
                    + (f", to which -C {shlex.quote(doing['new'])} is to be added after dev rename" if kind == "codex" else ""))
+    if kind == "opencode" and own and (where := open_in(kind, own, agent["id"])):  # The others know that by what they show.
+        raise Fail(f"its conversation is open in {where} too")
     back = returns(agent["terminal"])
     if not back:
         raise Fail(f"the dev that started it could not tell its worktree, or was of before dev rename{how}")

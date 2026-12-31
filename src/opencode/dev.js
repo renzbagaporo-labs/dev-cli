@@ -12,7 +12,8 @@ function shown(api) {
 
 function report(api) {
   const session = shown(api)
-  if (!session) return `state=idle:app=opencode:msg=${btoa("no session")}`
+  // Only from its first screen it is known that there is none; what others there are, a later OpenCode knows.
+  if (!session) return `state=idle:app=opencode:msg=${btoa(api.route.current.name === "home" ? "no session" : "unknown")}`
   const { state } = api
   const kind = state.session.permission(session)?.length ? "permission" : state.session.question(session)?.length ? "question" : ""
   const busy = ["busy", "retry"].includes(state.session.status(session)?.type)

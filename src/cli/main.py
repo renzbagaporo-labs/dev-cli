@@ -222,9 +222,15 @@ def main(argv):
     if argv[:1] == ["__agent"] and len(argv) > 1:
         from common.agents import cmd_agent
         return cmd_agent(argv[1], argv[2:])
-    if argv == ["__keep"]:
+    if argv in (["__keep"], ["__keep", "--check"]):
         from common.layouts import cmd_keep
-        return cmd_keep()
+        return cmd_keep(*argv[1:])
+    if argv[:1] == ["__quit"] and len(argv) == 2:
+        from common.conversations import cmd_quit
+        return cmd_quit(argv[1])
+    if argv[:1] == ["__told"] and len(argv) == 2:
+        from cli.restore import cmd_told
+        return cmd_told(argv[1])
     if argv[:1] == ["__back"] and len(argv) == 3:
         from cli.restore import cmd_back
         return cmd_back(*argv[1:])

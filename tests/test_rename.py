@@ -1,10 +1,13 @@
 """dev rename: a worktree by another name, with what it holds, its session and its agents."""
 
+import contextlib
 import json
 import os
 import re
 import shlex
 import shutil
+import sqlite3
+import subprocess
 import sys
 import time
 import threading
@@ -24,7 +27,7 @@ from common.runtime import Fail  # noqa: E402
 # a row with the folder it works in, wherever it is started, and what dev's plugin reports, src/opencode/dev.js.
 # As seen of Claude Code 2.1.358, Codex 0.180.0, Antigravity 1.6.7 and OpenCode 1.18.34.
 KEEPS = r"""#!/usr/bin/env python3
-import atexit, base64, fcntl, glob, json, os, sqlite3, sys, time, uuid
+import atexit, base64, fcntl, glob, json, os, signal, sqlite3, sys, time, uuid
 kind, home, args = os.path.basename(sys.argv[0]), os.path.expanduser("~"), sys.argv[1:]
 if kind in ("claude", "codex") and not {"--help", "--version"} & {*args}:
     if "-C" in args:
@@ -65,15 +68,19 @@ def rows(change, *given):
     with sqlite3.connect(store + ("/conversation_summaries.db" if kind == "agy" else "/opencode.db")) as db:
         db.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id text PRIMARY KEY, title text, "
                    "parent_conversation_id text, workspace_uris text)")
-        db.execute("CREATE TABLE IF NOT EXISTS session (id text PRIMARY KEY, title text, directory text, parent_id text, time_updated int)")
+        db.execute("CREATE TABLE IF NOT EXISTS session (id text PRIMARY KEY, title text, directory text, parent_id text, time_created int)")
+        for table in ("message", "part"):
+            db.execute(f"CREATE TABLE IF NOT EXISTS {table} (session_id text)")
         return db.execute(change, given).fetchall()
 if kind == "opencode" and args[:1] == ["export"]:
     [(own, title, at)] = rows("SELECT id, title, directory FROM session WHERE id = ?", args[-1])
-    print(json.dumps({"info": {"id": own, "title": title, "directory": at}, "messages": []}))
+    print(json.dumps({"info": {"id": own, "title": title, "directory": at}, "messages": rows("SELECT * FROM message WHERE session_id = ?", own)}))
     sys.exit(0)
 if kind == "opencode" and args[:1] == ["import"]:
+    if os.path.exists(home + "/noimport"):
+        sys.exit("no room")
     info = json.load(open(args[-1]))["info"]
-    rows("REPLACE INTO session VALUES (?, ?, ?, NULL, 1)", info["id"], info["title"], info["directory"])
+    rows("UPDATE session SET directory = ? WHERE id = ?", os.getcwd(), info["id"])  # Whatever the file says.
     sys.exit(0)
 if kind in ("agy", "opencode") and not {"--help", "--version"} & {*args}:
     flag = "--conversation" if kind == "agy" else "-s"
@@ -89,8 +96,14 @@ if kind in ("agy", "opencode") and not {"--help", "--version"} & {*args}:
             rows("INSERT INTO conversation_summaries VALUES (?, ?, '', ?)", own, "Job " + own[:8], json.dumps(["file://" + os.getcwd()]))
         else:
             rows("INSERT INTO session VALUES (?, ?, ?, NULL, 1)", own, "Job " + own[4:12], os.getcwd())
+            rows("INSERT INTO message VALUES (?)", own)
     with open(home + "/starts.jsonl", "a") as f:
         f.write(json.dumps({"kind": kind, "args": args, "cwd": os.getcwd(), "works": works[0], "own": own}) + "\n")
+    for number in (signal.SIGTERM, signal.SIGHUP):  # Which both end by as if you had quit them.
+        signal.signal(number, lambda *_: os._exit(0))
+    if kind == "agy":
+        rows("SELECT 1")
+        listing = open(store + "/conversation_summaries.db")
     if kind == "agy" and own:
         for folder in ("presence", "conversations"):
             os.makedirs(f"{store}/{folder}", exist_ok=True)
@@ -613,9 +626,36 @@ class AgentTests(RenameCase):
         self.dev("old")
         name = self.start("old", "opencode --agent build", sub="sub")
         [first] = self.starts()
+        database = self.home / ".local/share/opencode/opencode.db"
+
+        def rows(change, *given):
+            with contextlib.closing(sqlite3.connect(database)) as db, db:
+                return db.execute(change, given).fetchall()
+
+        for own, up in (("ses_child", first["own"]), ("ses_grandchild", "ses_child")):  # Its subagents'.
+            rows("INSERT INTO session VALUES (?, 'A look', ?, ?, 7)", own, str(self.wt("old") / "sub"), up)
+        by_hand = subprocess.Popen([sys.executable, str(self.root / "bin/opencode"), "-s", first["own"]], cwd=self.wt("old"), stdin=subprocess.PIPE,
+                                   stdout=subprocess.DEVNULL, env=self.env)
+        self.wait_for(lambda: len(self.starts()) == 2, "the one by hand")
+        self.assertIn(f"open in another OpenCode, process {by_hand.pid} too", self.dev("rename", "old", "new", "--yes", ok=False))
+        by_hand.kill()
+        by_hand.communicate()
+        (self.home / "starts.jsonl").write_text(json.dumps(first) + "\n")
         self.dev("rename", "old", "new", "--yes")
         self.back([name], "proj/new")
         self.assertEqual((["-s", first["own"], "--agent", "build"], f"{self.wt('new')}/sub"), tuple(self.starts()[1][key] for key in ("args", "works")))
+        self.assertEqual({(f"{self.wt('new')}/sub",)}, {*rows("SELECT directory FROM session")})
+        self.assertEqual([], [*(self.home / ".local/share/dev-cli").glob("opencode-*")])
+        (self.home / "noimport").touch()
+        pane = self.live()[name]["labels"]["dev.pane"]
+        self.dev("rename", "new", "newest", "--yes")
+        screen = lambda: self.sh("tmux", "capture-pane", "-pJ", "-S", "-", "-t", pane).stdout
+        self.wait_for(lambda: "no room. Its export is in" in screen(), "it to say so")
+        [kept] = (self.home / ".local/share/dev-cli").glob("opencode-*")
+        self.assertIn(f"cd {self.wt('newest')}/sub && opencode import {kept}/{first['own']}.json", screen())
+        self.assertEqual((2, {}), (len(self.starts()), self.live()))
+        (self.home / "noimport").unlink()
+        self.dev("rename", "newest", "new")
         self.start("new", "agy")
         self.assertIn("have its commands run in the old one", self.dev("rename", "new", "newer", "--yes", ok=False))
         self.assertEqual(3, len(self.starts()))

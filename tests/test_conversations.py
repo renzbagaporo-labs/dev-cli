@@ -1,5 +1,6 @@
 """What dev keeps on disk of the conversation each agent is in."""
 
+import fcntl
 import json
 import os
 import shlex
@@ -144,7 +145,8 @@ class ConversationTests(DevCase):
         self.sh("tmux", "kill-pane", "-t", self.pane)
         time.sleep(0.5)
         self.is_saved(session=ONE, ended=None)
-        self.type_in_new_window("proj/one", f"{sys.executable} {self.program} __attach dev-claude-1")
+        pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/one')}:").stdout.strip()
+        self.sh("tmux", "send-keys", "-t", pane, f"export PATH={self.root / 'bin'}:$PATH; {sys.executable} {self.program} __attach dev-claude-1", "Enter")
         self.said(TWO, YOU)
         self.claude(TWO)
         self.is_saved(session=TWO, args=["--verbose"])
@@ -182,7 +184,9 @@ class ConversationTests(DevCase):
     @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc")
     def test_antigravitys_is_the_one_whose_lock_it_holds_whatever_else_it_has_loaded(self):
         self.start("agy", "--mode plan -i 'a prompt nobody else is to read'")
-        self.is_saved(session="", why="", args=["--mode", "plan"])
+        self.is_saved(session=None, why="starting", args=["--mode", "plan"])  # Nothing shows that this is Antigravity itself.
+        self.agy_opens("conversation_summaries.db")
+        self.is_saved(session="", why="")
         self.agy_opens(f"conversations/{TWO}.db")  # As it does when another Antigravity has that one open.
         self.is_saved(session=None, why="elsewhere")
         self.last(TWO)
@@ -210,12 +214,75 @@ class ConversationTests(DevCase):
         self.assertEqual((None, "plugin", ""), looks("opencode")({"status": None}, []))
         self.assertEqual((None, "starting", ""), looks("opencode")(reports(msg="anything else"), []))
 
+    @unittest.skipUnless(os.path.exists("/proc/locks"), "needs /proc/locks")
+    def test_codex_that_shows_what_another_has_open_is_not_certain(self):
+        self.start("codex")
+        self.codex_has(ONE, thread_source="user")
+        with (self.home / f".codex/thread-writer-locks/{ONE}.lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.title("proj", CUT(ONE))
+            self.is_saved(session=None, why="elsewhere")
+            self.last(ONE)
+        self.is_saved(session=ONE)
+
+    def test_that_nothing_was_said_is_not_taken_from_a_conversation_dev_does_not_see(self):
+        module = fresh("common.conversations")
+        new = lambda: module.Judge({"session": None, "why": "starting"})
+        nothing, idle = ("", "", ""), {"status": {"state": "idle"}, "turn": 0}
+        self.assertEqual(nothing, new()(idle, nothing))
+        for terminal in ({"status": {"state": "working"}, "turn": 0}, {"status": {"state": "idle"}, "turn": 1}):
+            self.assertEqual((None, "unseen", ""), new()(terminal, nothing))
+        judge = new()
+        judge(idle, (ONE, "", ""))
+        self.assertEqual(nothing, judge({"status": {"state": "done"}, "turn": 3}, nothing))  # As after /clear.
+        judge = module.Judge({"session": None, "why": "list"})
+        self.assertEqual((None, "list", ""), judge(idle, nothing))
+        judge(idle, (ONE, "", ""))
+        self.assertEqual(nothing, judge(idle, nothing))
+
+    def test_an_agent_is_followed_again_when_herdr_core_was_slow_or_let_go(self):
+        shown = {"dev.id": "x", "dev.kind": "opencode", "dev.session": "p/o"}
+        snapshot = lambda own: {"type": "snapshot", "data": {"pid": 1, "cwd": "/", "labels": shown, "status": {"state": "idle", "msg": own}}}
+        rounds, files = [[{}, {}, snapshot("ses_a")], [], [{}, snapshot("ses_b")], ValueError], {}
+
+        def events(name, every):
+            if not rounds:
+                time.sleep(0.1)
+                return
+            if (now := rounds.pop(0)) is ValueError:
+                raise ValueError
+            yield from now
+
+        module = fresh("common.conversations", hc_events=events, ENDING=1.5, write=lambda entry: files.update({entry["id"]: entry}),
+                       read=lambda own: files.get(own, {}), OPEN=types.SimpleNamespace(glob=lambda _: [types.SimpleNamespace(stem=own) for own in files]))
+        with module.followed("n", []):
+            self.wait_for(lambda: files.get("x", {}).get("session") == "ses_b", "it to be followed again")
+            self.wait_for(lambda: files["x"]["session"] is None, "that nobody follows it to be said")
+            self.assertEqual(("lost", "ses_b"), (files["x"]["why"], files["x"]["last"]["session"]))
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc")
+    def test_a_script_that_runs_antigravity_is_not_taken_for_it(self):
+        (self.root / "real").mkdir()
+        real = (self.root / "bin/agy").rename(self.root / "real/agy")
+        (self.root / "bin/agy").write_text(f'#!/bin/sh\n{sys.executable} {real} "$@"\nexit 0\n')
+        (self.root / "bin/agy").chmod(0o755)
+        home = self.home / ".gemini/antigravity-cli"
+        (self.root / "gemini/antigravity-cli/presence").mkdir(parents=True)
+        (self.home / ".gemini").symlink_to(self.root / "gemini")  # As where you keep it elsewhere.
+        self.start("agy")
+        self.is_saved(session=None, why="starting")
+        self.agy_opens("conversation_summaries.db")
+        self.is_saved(session="", why="")
+        self.agy_opens(f"conversations/{ONE}.db", f"presence/{ONE}.lock")
+        self.is_saved(session=ONE, why="")
+
     def test_what_says_the_files_a_process_has_open_without_proc(self):
-        lines = f"p12\nfcwd\nn/tmp\nf9\nn{self.home}/.gemini/antigravity-cli/presence/{ONE}.lock\nf10\nn{self.home}/.gemini/antigravity-cli/conversations/{TWO}.db\n"
+        home = os.path.realpath(self.home)
+        lines = f"p12\nfcwd\nn/tmp\nf8\nn{home}/.gemini/antigravity-cli/conversation_summaries.db\nf9\nn{home}/.gemini/antigravity-cli/presence/{ONE}.lock\nf10\nn{home}/.gemini/antigravity-cli/conversations/{TWO}.db\n"
         names = fresh("common.names", run=lambda *_, **__: types.SimpleNamespace(stdout=lines),
                       os=but(os, path=but(os.path, isdir=lambda path: False)))
         names.Titles.AGY = self.home / ".gemini/antigravity-cli"
-        self.assertEqual(({ONE}, {ONE, TWO}), names.agy_open(12))
+        self.assertEqual((True, {ONE}, {ONE, TWO}), names.agy_open(12))
 
     def test_the_codex_title_you_set_stays_and_gets_the_id(self):
         conversations = fresh("common.conversations", codex_home=lambda: self.home / ".codex")

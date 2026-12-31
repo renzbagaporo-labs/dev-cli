@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -152,6 +153,13 @@ def put(file, entry, new=None):
         os.fsync(folder)
     finally:
         os.close(folder)
+
+
+def signals_as_found():
+    """Have what this process turns into end by the signals that Python ignores, as a yes in a pipe does."""
+    for number in (signal.SIGPIPE, getattr(signal, "SIGXFSZ", None)):
+        if number:
+            signal.signal(number, signal.SIG_DFL)
 
 
 def other_release():

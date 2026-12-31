@@ -150,10 +150,10 @@ def opencode_shown(terminal):
 
 
 def agy_open(pid):
-    """(the conversations the Antigravity that is process pid has for itself, by the lock it holds from the first prompt on the
-    one on its screen; all it has loaded)."""
-    found = opened(pid, rf"^{re.escape(str(Titles.AGY))}/(presence|conversations)/([\w-]+)\.(?:lock|db)$", ask=True)
-    return {own for kind, own in found if kind == "presence"}, {own for _, own in found}
+    """(whether process pid has Antigravity's list of conversations open, as Antigravity itself does from its start; the
+    conversations it has for itself, by the lock it holds from the first prompt on the one on its screen; all it has loaded)."""
+    found = opened(pid, rf"^{re.escape(os.path.realpath(Titles.AGY))}/(presence/|conversations/|)([\w-]+)\.(?:lock|db)$", ask=True)
+    return ("", "conversation_summaries") in found, {own for kind, own in found if kind == "presence/"}, {own for kind, own in found if kind}
 
 
 def opened(pid, pattern, ask=False):
@@ -162,7 +162,7 @@ def opened(pid, pattern, ask=False):
     found = set()
     if ask and not os.path.isdir("/proc/self/fd"):
         with contextlib.suppress(OSError, Fail):
-            for line in run("lsof", "-a", "-p", str(pid), "-Fn", check=False).stdout.splitlines():
+            for line in run("lsof", "-n", "-P", "-a", "-p", str(pid), "-Fn", check=False).stdout.splitlines():
                 found |= set(re.findall(pattern, line[1:]))
         return found
     with contextlib.suppress(OSError):
@@ -214,6 +214,18 @@ def codex_loaded(pid):
             if pids := held.get(f"{device}:{file.stat().st_ino}"):
                 (ours if str(pid) in pids else others).add(file.stem)
     return folder, ours, others
+
+
+def codex_others(session, own):
+    """Whether another Codex than the processes that own gives has the session open, by the lock on it, where the system tells who has one;
+    not the server that several share, which has theirs."""
+    with contextlib.suppress(OSError):
+        folder = codex_home() / "thread-writer-locks"
+        at = f"{lock_device(folder)}:{(folder / f'{session}.lock').stat().st_ino}"
+        pids = {words[4] for words in map(str.split, Path("/proc/locks").read_text().splitlines())
+                if words[1:2] == ["FLOCK"] and words[5] == at}
+        return bool(pids) and not pids & {*own()} and not any(serves(commandline(pid)) for pid in pids)
+    return False
 
 
 def codex_log(folder, session):
@@ -414,7 +426,7 @@ class Titles:
             # One it made itself stays there after /clear, when it is the last session's.
             name = clean(own.get("name") or "") if own.get("nameSource") == "user" else ""
             return own["sessionId"], name or self.of_session(kind, own["sessionId"])
-        session = agy_open(pid)[0] if kind == "agy" else ()
+        session = agy_open(pid)[1] if kind == "agy" else ()
         if len(session) == 1:
             return (only := next(iter(session))), self.of_session(kind, only)
         return "", ""
