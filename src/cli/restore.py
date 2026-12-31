@@ -14,12 +14,13 @@ from pathlib import Path
 from cli.tell import KINDS
 from common.agents import RESUMED, HcDown, again, cmd_agent, hc_agents, hc_start, name_process, named
 from common.conversations import left_behind, on_disk, open_in, read as conversation
-from common.layouts import MARK, agents_in, changed, forget, pending, read, save, within
+from common.layouts import MARK, agents_in, changed, forget, pending, read, save, take, within
 from common.names import Titles, branch_at, clean
 from common.runtime import ENTRY, SHELLS, Fail, held, signals_as_found, tmux
 from common.sessions import keyed, made_session
 
 brought = set()  # The sessions this dev brought something back in, whose agents may not be in their panes yet.
+told = {}  # {a session this dev opened: what is to be said on its screen, which hides what was said before}
 # What opens an agent's own list of its conversations, with the options it was started with; OpenCode has it only inside.
 PICKS = {"claude": lambda given: ["--resume", *given], "codex": lambda given: ["resume", *given],
          "agy": lambda given: [*given, "agentview"], "opencode": lambda given: given}
@@ -140,6 +141,12 @@ def opened(name, path, said=""):
     """The session name for the checkout at path, made when missing, with what is to be brought back in it when said, asked's
     answer, is "yes", and that let go when it is "no", with how to go on by hand said here and in the first pane. Else it waits."""
     with held("restore", "another dev that brings a session back"):
+        if full := keyed(name):
+            take(path, True)  # What ended in another tmux server.
+            if said == "yes" and not pending(path, True) and not there(full):
+                told[full] = f"dev: another dev was told not to bring back what {name} had open, so there is nothing to bring back"
+                print(told[full], file=sys.stderr)
+                said = ""
         if said == "yes":
             hc = bool(waits := pending(path, bool(keyed(name)))) and bool(agents_in(waits["windows"]))
             if hc:
@@ -161,7 +168,8 @@ def opened(name, path, said=""):
                 saved.pop("restore", None)
             forget(name, path)
         elif waits:
-            print(f"dev: {waiting(name, waits, path)}", file=sys.stderr)
+            told[full] = f"dev: {waiting(name, waits, path)}"
+            print(told[full], file=sys.stderr)
         return full
 
 
@@ -262,12 +270,13 @@ def cmd_back(path, mark):
     shell as tmux has it."""
     name_process("dev")
     begun, number, at = mark.split(".")
-    saved, pane = read(path), {}
+    pane, root = {}, path
     if (waits := pending(path, True) or {}).get("mark") == begun:
         pane = waits["windows"][int(number)]["panes"][int(at)]
     else:
-        pane = next((pane for window in saved.get("windows", []) for pane in window["panes"] if pane.get("back") == mark), {})
-    folder = within(pane.get("folder") or path, saved.get("folder"), path)
+        pane, root = next(((pane, state["folder"]) for state in read(path).get("open", {}).values() for window in state["windows"]
+                           for pane in window["panes"] if pane.get("back") == mark), ({}, path))
+    folder = within(pane.get("folder") or path, root, path)
     if os.path.isdir(folder):
         os.chdir(folder)
         os.environ["PWD"] = folder

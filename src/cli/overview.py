@@ -79,9 +79,10 @@ def worktrees_of(tree):
         first, _, rest = name.partition("/")
         found.append({"repo": next((repo_name for repo_name in [*tree.shown, *tree.failed] if slug(repo_name) == first), first), "name": name,
                       "label": rest or name, "main": False, "folder": tree.agents[name][0]["folder"], "listed": False})
+    probed = {}
     for one in found:
         one["open"], one["agents"], one["failed"] = one["name"] in tree.live, tree.agents.get(one["name"], []), False
-        waits = one["listed"] and pending(one["folder"], one["open"])
+        waits = one["listed"] and pending(one["folder"], one["open"], probed)
         one["waits"] = size(waits["windows"]) if waits else ""
         one["gone"] = not one["open"] and not os.path.isdir(one["folder"])
     # One whose worktrees could not be listed is not one without: a row says so, and nothing else.

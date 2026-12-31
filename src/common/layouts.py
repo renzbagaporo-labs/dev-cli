@@ -5,14 +5,15 @@ tells no program of a cd or of what is started in a pane, and a hook set on a se
 the file FILE of the folder git has for the worktree, or of the main checkout's .git, which goes where the worktree goes, and
 ends with it. JSON:
 
-  time            when it was written
-  server, session tmux's and the id of the session there
-  folder          the worktree's then; what lies in it is taken to be there still when it has another name since
-  windows         [{name, "" while it follows what runs in the window; layout, as tmux has it; active; zoomed; panes}], in order
+  open            {the socket of a tmux server: what its session for the checkout has open}, as you can have several:
+    time            when that was written
+    server, session tmux's and the id of the session there
+    folder          the worktree's then; what lies in it is taken to be there still when it has another name since
+    loose           the ids of the agents that ran on without a pane
+    windows         [{name, "" while it follows what runs in the window; layout, as tmux has it; active; zoomed; panes}], in order
                   and panes [{pane, its id in tmux; folder; active; and, where there was more than a shell, agent, the id of one,
                   whose conversation common/conversations.py keeps, or ran, the command lines that ran there; back, its mark
                   when dev brought it back}]
-  loose           the ids of the agents that ran on without a pane
   restore         what a session before had, not brought back yet nor declined: {mark, time, folder, windows}
 
 What ends as a whole, by tmux kill-session or as the machine goes down, is to be seen in what was there last. So what vanishes
@@ -51,7 +52,7 @@ MARK = r"[0-9a-f]{8}\.\d+\.\d+"  # Of a pane dev brings back, on its command lin
 RUNNERS = {"env", "timeout", "nice", "nohup", "sudo", "time", "stdbuf", "npx", "bunx", "caffeinate", "setsid", "exec"}
 FIELDS = ("session_id", "session_name", "window_id", "window_name", "automatic-rename", "window_layout", "window_active",
           "window_zoomed_flag", "pane_id", "pane_pid", "pane_active", "pid", "start_time", "pane_current_command",
-          "window_activity", "session_path", "pane_current_path", "pane_start_command")
+          "window_activity", "socket_path", "session_path", "pane_current_path", "pane_start_command")
 
 
 def file_of(path):
@@ -77,8 +78,7 @@ def changed(path):
         before = json.dumps(saved)
         yield saved
         if json.dumps(saved) != before and (file := file_of(path)):
-            if saved.keys() & {"windows", "restore"}:
-                saved["time"] = time.strftime(TIME)
+            if saved.get("open") or saved.get("restore"):
                 put(file, saved)
             else:
                 with contextlib.suppress(FileNotFoundError):
@@ -116,7 +116,8 @@ class Look:
             self.active.append(row.pop("window_activity"))
             self.raw.append(row)
             one = self.sessions.setdefault(row["session_id"], {
-                "full": row["session_name"], "folder": row["session_path"], "server": f"{row['pid']}-{row['start_time']}", "windows": {}})
+                "full": row["session_name"], "folder": row["session_path"], "server": f"{row['pid']}-{row['start_time']}",
+                "socket": row["socket_path"], "windows": {}})
             one["windows"].setdefault(row["window_id"], []).append(row)
 
     def scan(self):
@@ -149,13 +150,24 @@ class Keeper:
     """Tells what a Look has as it is saved. A program counts once it was there twice, as most that you type end at once."""
 
     def __init__(self):
-        self.seen = set()
+        self.seen, self.given = set(), {}
+
+    def name(self, row):
+        """The name you gave the window of the row, "" for one that has what tmux gave it: that follows what runs there, unless
+        you have tmux name none, and then only a window whose name was given has a setting of its own for it."""
+        if row["automatic-rename"] == "1":
+            return ""
+        window = row["pid"], row["window_id"], row["window_name"]
+        if window not in self.given:
+            self.given[window] = tmux("show-options", "-gwqv", "automatic-rename", check=False).stdout.strip() != "off" or bool(
+                tmux("show-options", "-wqv", "-t", row["window_id"], "automatic-rename", check=False).stdout.strip())
+        return row["window_name"] if self.given[window] else ""
 
     def windows(self, look, one, saved, agents, at_once=False):
-        """The windows of one, a session of the look, given what is saved for it and agents, {the name in herdr-core: the id}
-        of those whose conversation is kept. At once, what a pane runs counts at first sight."""
-        same_one = saved.get("server") == one["server"]
-        before = {pane["pane"]: pane for window in saved.get("windows", []) for pane in window["panes"]} if same_one else {}
+        """The windows of one, a session of the look, given what is saved for its checkout and agents, {the name in herdr-core:
+        the id} of those whose conversation is kept. At once, what a pane runs counts at first sight."""
+        was = state_of(saved, one)
+        before = {pane["pane"]: pane for window in was.get("windows", []) for pane in window["panes"]} if was.get("server") == one["server"] else {}
         marked = {f"{saved['restore']['mark']}.{w}.{p}": pane for w, window in enumerate(saved["restore"]["windows"])
                   for p, pane in enumerate(window["panes"])} if saved.get("restore") else {}
         marked.update({pane["back"]: pane for pane in before.values() if pane.get("back")})
@@ -165,7 +177,7 @@ class Keeper:
             place = {f"%{number}": at for at, number in enumerate(order)}
             panes = [self.pane(look, row, before.get(row["pane_id"], {}), marked, agents, at_once)
                      for row in sorted(rows, key=lambda row: place.get(row["pane_id"], 0))]
-            found.append({"name": "" if rows[0]["automatic-rename"] == "1" else rows[0]["window_name"], "layout": rows[0]["window_layout"],
+            found.append({"name": self.name(rows[0]), "layout": rows[0]["window_layout"],
                           "active": rows[0]["window_active"] == "1", "zoomed": rows[0]["window_zoomed_flag"] == "1", "panes": panes})
         return found
 
@@ -189,16 +201,34 @@ class Keeper:
         return {**pane, **({"ran": ran} if ran else {})}
 
     def saved_as(self, look, one, saved, at_once=False):
-        """All that is to be saved for one, as windows has it."""
+        """What is to be saved of one, as windows has it."""
         kept = conversations_of(one["full"][3:])
         agents = {entry["ref"]: entry["id"] for entry in sorted(kept["all"], key=lambda entry: str(entry.get("time")))}
         windows = self.windows(look, one, saved, agents, at_once)
         shown = {agents.get(look.shown(row["pane_pid"])) for row in look.raw}
-        loose = [own for own in kept["running"] if own not in shown | {*agents_in(windows)}]
+        elsewhere = {own for socket, state in saved.get("open", {}).items() if socket != one["socket"] for own in agents_in(state["windows"])}
+        loose = [own for own in kept["running"] if own not in shown | elsewhere | {*agents_in(windows)}]
         if loose:
             live = running()
-            loose = [own for own in loose if own in (saved.get("loose", []) if live is None else live)]
+            loose = [own for own in loose if own in (state_of(saved, one).get("loose", []) if live is None else live)]
         return {"server": one["server"], "folder": one["folder"], "windows": windows, "loose": loose}
+
+
+def state_of(saved, one):
+    """What is saved for the server that one, a session of a Look, is of, {} without anything."""
+    return saved.get("open", {}).get(one["socket"], {})
+
+
+def goes_on(state, socket, probed):
+    """Whether the session whose state that is, in the tmux server at the socket, is there still. probed has what was found of
+    the servers so far, {the socket: the sessions there}."""
+    if socket not in probed:
+        said = tmux("-S", socket, "list-sessions", "-F", "#{pid}-#{start_time} #{session_id}", check=False)
+        probed[socket] = None if said.returncode else {*said.stdout.splitlines()}
+    if probed[socket] is not None:
+        return f"{state['server']} {state['session']}" in probed[socket]
+    # It does not answer: it is gone, or its socket was deleted, or it is of another version than the tmux on PATH.
+    return Path((commandline(state["server"].partition("-")[0]) or [""])[0]).name.startswith("tmux")
 
 
 def running():
@@ -222,6 +252,10 @@ def agents_in(windows):
     return [pane["agent"] for window in windows for pane in window["panes"] if pane.get("agent")]
 
 
+def agents_of(state):
+    return {*agents_in(state["windows"]), *state["loose"]}
+
+
 def says(windows, folder):
     """Whether windows are more than shells in the folder, each in a window you gave no name."""
     panes = [pane for window in windows for pane in window["panes"]]
@@ -233,52 +267,75 @@ def within(folder, root, path):
     return str(path) + folder[len(root):] if root and f"{folder}/".startswith(f"{root}/") else folder
 
 
-def pending(path, opened):
-    """What there is to bring back in the checkout at path, as restore of the file has it, None for nothing; opened is whether
-    its session is open, whose own windows are then none of it. An agent that you quit is a shell, and what lay in the folder the
-    worktree had lies in the one it has."""
-    saved = read(path)
-    left, last = saved.get("restore"), saved if not opened and saved.get("windows") else None
-    if last and not last.get("loose") and not says(last["windows"], last.get("folder", "")):
-        last = None
-    if not (left or last):
+def pending(path, opened, probed=None):
+    """What there is to bring back in the checkout at path, as restore of the file has it, None for nothing: of sessions that have
+    ended, and not what one has open still, in this tmux server or another. opened is whether its session is open here, to
+    whose windows it then comes. An agent that you quit is a shell, and what lay in the folder the worktree had lies in the one it
+    has. probed is as goes_on has it, for who asks for several."""
+    saved, probed = read(path), {} if probed is None else probed
+    left, states = saved.get("restore"), saved.get("open", {})
+    on = {socket for socket, state in states.items() if goes_on(state, socket, probed)}
+    shown = {own for socket in on for own in agents_of(states[socket])}
+    windows, times = [], [left["time"]] if left else []
+    for state in (state for socket, state in states.items() if socket not in on):
+        loose = [own for own in state["loose"] if own not in shown]
+        if loose or says(state["windows"], state["folder"]):
+            windows += placed(state["windows"], state["folder"], path)
+            windows += [{"name": "", "layout": "", "active": False, "zoomed": False, "panes": [
+                {"folder": conversation(own).get("folder", ""), "active": True, "agent": own}]} for own in loose]
+            times.append(state["time"])
+            shown |= {*loose}
+    if not (left or windows):
         return None
-    windows = [*last["windows"], *({"name": "", "layout": "", "active": False, "zoomed": False, "panes": [
-        {"folder": conversation(own).get("folder", ""), "active": True, "agent": own}]} for own in last.get("loose", []))] if last else []
-    # What was brought back in part, and is in the session that has ended since, is not to come twice.
-    for number, window in enumerate(left["windows"] if left else []):
-        of_it = lambda pane: pane.get("back", "").startswith(f"{left['mark']}.{number}.")
-        if sum(of_it(pane) for one in windows for pane in one["panes"]) != len(window["panes"]):
-            windows = [one for one in windows if not any(map(of_it, one["panes"]))] + [window]
-        else:  # What comes last, once its panes are there.
-            windows = [{**one, **{key: window[key] for key in ("layout", "active", "zoomed")}} if any(map(of_it, one["panes"])) else one
-                       for one in windows]
+    begun = placed(left["windows"], left["folder"], path) if left else []
+    of_it = lambda pane, number="": pane.get("back", "").startswith(f"{left['mark']}.{number}")
+    if left and (opened or not windows):  # Its marks and numbers hold, by which what is there already is known.
+        windows = begun + [one for one in windows if not any(map(of_it, one["panes"]))]
+    else:  # What was brought back in part, and is in the session that has ended since, is not to come twice.
+        for number, window in enumerate(begun):
+            part = lambda pane: of_it(pane, f"{number}.")
+            if sum(part(pane) for one in windows for pane in one["panes"]) != len(window["panes"]):
+                windows = [one for one in windows if not any(map(part, one["panes"]))] + [window]
+            else:  # What comes last, once its panes are there.
+                windows = [{**one, **{key: window[key] for key in ("layout", "active", "zoomed")}} if any(map(part, one["panes"])) else one
+                           for one in windows]
     seen, found = set(), []
     for window in windows:
-        root, panes = (left if left and any(window is one for one in left["windows"]) else last).get("folder"), []
+        panes = []
         for pane in window["panes"]:
             pane = {key: value for key, value in pane.items() if key in ("folder", "active", "agent", "ran")}
             if (own := pane.get("agent")) and (own in seen or not conversation(own)):
                 del pane["agent"]
             seen.add(own)
-            panes.append({**pane, "folder": within(pane["folder"], root, path)})
+            panes.append(pane)
         found.append({**window, "panes": panes})
-    if left and not last:  # Its marks hold, by which what is there already is known.
-        return {**left, "folder": str(path), "windows": found}
-    if not says(found, path):
+    same_one = left and (opened or windows == begun)
+    if not same_one and not says(found, path):
         return None
-    return {"mark": secrets.token_hex(4), "time": saved.get("time"), "folder": str(path), "windows": found}
+    return {"mark": left["mark"] if same_one else secrets.token_hex(4), "time": max(times), "folder": str(path), "windows": found}
 
 
-def take(path):
-    """Have what is to be brought back wait in the file, as a session is made for the checkout at path, which gets windows of its
-    own; that, None for nothing."""
+def placed(windows, root, path):
+    """The windows with the folders of their panes as within has them."""
+    return [{**window, "panes": [{**pane, "folder": within(pane["folder"], root, path)} for pane in window["panes"]]} for window in windows]
+
+
+def take(path, opened=False):
+    """Have what is to be brought back wait in the file, in place of what the sessions that ended had open, as one is made for the
+    checkout at path, or is open; that, None for nothing."""
     with changed(path) as saved:
-        waits = pending(path, False)
-        saved.clear()
+        probed = {}
+        waits = pending(path, opened, probed)
+        saved["open"] = {socket: state for socket, state in saved.get("open", {}).items() if goes_on(state, socket, probed)}
+        saved.pop("restore", None)
         if waits:
             saved["restore"] = waits
     return waits
+
+
+def put_state(saved, socket, own, state):
+    """Have saved say that the session with the id own in the server at the socket has the state."""
+    saved.setdefault("open", {})[socket] = {**state, "session": own, "time": time.strftime(TIME)}
 
 
 def save(full, done=False):
@@ -288,8 +345,7 @@ def save(full, done=False):
     if one:
         look.scan()
         with changed(one["folder"]) as saved:
-            now = Keeper().saved_as(look, one, saved, at_once=True)
-            saved.update({**now, "session": own})
+            put_state(saved, one["socket"], own, Keeper().saved_as(look, one, saved, at_once=True))
             if done:
                 saved.pop("restore", None)
 
@@ -299,7 +355,7 @@ def forget(name, path):
     of agents that run or are in what is saved for the checkout at path."""
     kept = {terminal["labels"].get("dev.id") for terminal in hc_agents()}
     saved = read(path) if path else {}
-    kept |= {*agents_in(saved.get("windows", [])), *saved.get("loose", []), *agents_in((saved.get("restore") or {}).get("windows", []))}
+    kept = kept.union(agents_in((saved.get("restore") or {}).get("windows", [])), *map(agents_of, saved.get("open", {}).values()))
     for entry in conversations_of(name)["all"]:
         if entry.get("worktree") == name and entry["id"] not in kept:
             for file in OPEN.glob(f"{entry['id']}.json*"):
@@ -343,40 +399,40 @@ class Saving:
                 with contextlib.suppress(OSError, Fail, KeyError, TypeError):  # Of the others all the same.
                     self.session(look, own, one, now)
             for own in [own for own in self.waiting if own not in look.sessions]:  # Ended, but not with the server.
-                folder, state, since, before = self.waiting[own]
+                one, state, since, before = self.waiting[own]
                 if now - since >= SETTLE:
                     del self.waiting[own]
-                    with contextlib.suppress(OSError), changed(folder) as saved:
-                        if saved == before:  # Else dev close has saved it, or it waits to be brought back.
-                            saved.update(state)
+                    with contextlib.suppress(OSError), changed(one["folder"]) as saved:
+                        if state_of(saved, one) == before:  # Else dev close has saved it, or it waits to be brought back.
+                            put_state(saved, one["socket"], own, state)
             self.keeper.seen &= look.commands.keys()
         if now - self.swept >= SWEEP and not self.waiting:
             self.swept = now
             for one in look.sessions.values():  # As of an agent that ended without a pane, or in one where you went on.
                 with contextlib.suppress(OSError, Fail):  # When herdr-core does not say which run, the next time.
-                    forget(one["full"][3:], one["folder"])
+                    os.path.isdir(one["folder"]) and forget(one["full"][3:], one["folder"])
         return bool(look.sessions)
 
     def session(self, look, own, one, now):
         if not os.path.isdir(one["folder"]):
             return
         saved = read(one["folder"])
-        if saved.get("windows") and (saved.get("server"), saved.get("session")) != (one["server"], own):
+        was = state_of(saved, one)
+        if was and (was["server"], was["session"]) != (one["server"], own):
             take(one["folder"])  # That of a session before, for which nothing took it.
-            saved = read(one["folder"])
+            saved, was = read(one["folder"]), {}
         state = self.keeper.saved_as(look, one, saved)
-        if saved.get("windows") and vanished(saved["windows"], state["windows"]):
+        if was and vanished(was["windows"], state["windows"]):
             _, waits, since, _ = self.waiting.get(own, (None, None, now, None))
             fewer = waits is None or vanished(waits["windows"], state["windows"])
-            self.waiting[own] = one["folder"], {**state, "session": own}, now if fewer else since, saved
+            self.waiting[own] = one, state, now if fewer else since, was
             if fewer or now - since < SETTLE:
                 return
         self.waiting.pop(own, None)
-        if saved.get("windows") and rows(saved["windows"]) == rows(state["windows"]) and saved.get("loose") == state["loose"] \
-                and saved.get("folder") == state["folder"]:
+        if was and rows(was["windows"]) == rows(state["windows"]) and (was["loose"], was["folder"]) == (state["loose"], state["folder"]):
             return
         with changed(one["folder"]) as saved:
-            saved.update({**state, "session": own})
+            put_state(saved, one["socket"], own, state)
 
 
 def lock_for_keeping():
