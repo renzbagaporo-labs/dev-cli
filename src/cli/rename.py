@@ -52,13 +52,16 @@ def cmd_rename(names, yes):
             refusals(main, file, doing)
             if moves:
                 ended = end(main, doing, file, asked)
-                note(main, doing, file)
-            write_notes(file, {**read_notes(file), "doing": {**doing, "commit": commit_of(main, doing["from"])}})
         try:
+            if not stopped:
+                if moves:
+                    note(main, doing, file)
+                write_notes(file, {**read_notes(file), "doing": {**doing, "commit": commit_of(main, doing["from"])}})
             finish(main, read_notes(file)["doing"], file)
-        except (Fail, OSError) as error:
+        except (Fail, OSError, KeyboardInterrupt) as error:
+            error = "you stopped it" if isinstance(error, KeyboardInterrupt) else error
             if not dict(unfinished(main)).get(file):
-                raise Fail(f"nothing is renamed: {error}")
+                raise Fail(f"nothing is renamed: {error}{start_again(ended)}")
             raise Fail(f"not all is renamed: {error}\nWhen that is put right, this does the rest:\n\n  {to_finish(doing)}\n")
     print(f"dev: {session(main, doing['old'])} is now {session(main, doing['new'])}, in {doing['new']}, on branch {doing['to']}"
           if moves else f"dev: the branch of {doing['new']} is now {doing['to']}")
@@ -264,10 +267,14 @@ def end(main, doing, file, asked):
                     ended.pop()
                     raise
             wait_for_end(agent)
-    except (Fail, HcDown) as error:
-        raise Fail(f"nothing is renamed: {error}" + (
-            f"\n\nThese should start again in their panes, with their conversations, once they have ended: {', '.join(ended)}. "
-            "One that does not has the command for it in its pane." if ended else ""))
+    except (Fail, HcDown, KeyboardInterrupt) as error:
+        raise Fail(f"nothing is renamed: {'you stopped it' if isinstance(error, KeyboardInterrupt) else error}{start_again(ended)}")
+
+
+def start_again(ended):
+    """What is said of the agents that were told to end, by their names, "" without any."""
+    return (f"\n\nThese should start again in their panes, with their conversations, once they have ended: {', '.join(ended)}. "
+            "One that does not has the command for it in its pane.") if ended else ""
 
 
 def wait_for_end(agent):

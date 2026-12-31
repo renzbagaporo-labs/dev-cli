@@ -73,6 +73,8 @@ def rows(change, *given):
             db.execute(f"CREATE TABLE IF NOT EXISTS {table} (session_id text)")
         return db.execute(change, given).fetchall()
 if kind == "opencode" and args[:1] == ["export"]:
+    while os.path.exists(home + "/slow"):
+        time.sleep(0.05)
     [(own, title, at)] = rows("SELECT id, title, directory FROM session WHERE id = ?", args[-1])
     print(json.dumps({"info": {"id": own, "title": title, "directory": at}, "messages": rows("SELECT * FROM message WHERE session_id = ?", own)}))
     sys.exit(0)
@@ -675,6 +677,34 @@ def meet(method, given):
         self.assertEqual(0, said.returncode, said.stderr)
         self.wait_for(lambda: "its conversation is open in another OpenCode" in self.sh("tmux", "capture-pane", "-pJ", "-t", pane).stdout, "it to say so")
         self.assertEqual((2, {}), (len(self.starts()), self.live()))
+
+    def test_agents_start_elsewhere_while_opencode_takes_its_conversation_along(self):
+        self.dev("old")
+        self.dev("other")
+        name = self.start("old", "opencode")
+        pane, slow = self.live()[name]["labels"]["dev.pane"], self.home / "slow"
+        slow.touch()
+        self.dev("rename", "old", "new", "--yes")
+        self.wait_for(lambda: "takes its session along" in self.sh("tmux", "capture-pane", "-pJ", "-t", pane).stdout, "it to begin")
+        self.start("other", "claude")
+        self.assertNotIn(name, self.live())
+        slow.unlink()
+        self.wait_for(lambda: name in self.live(), "it to come back")
+        self.assertEqual(str(self.wt("new")), self.starts()[-1]["works"])
+
+    def test_ctrl_c_right_after_the_yes_says_what_became_of_the_agents(self):
+        self.dev("old")
+        names = [self.start("old", "claude"), self.start("old", "codex")]
+        said = self.meeting("""import signal
+def meet(method, given):
+    if method == "terminal.kill" and seen.count(method) == 2:
+        os.kill(os.getpid(), signal.SIGINT)
+        time.sleep(1)""", "old", "new")
+        self.assertIn("nothing is renamed: you stopped it", said.stderr)
+        self.assertIn("should start again in their panes", said.stderr)
+        self.back(names, "proj/old")
+        self.dev("rename", "old", "new", "--yes")
+        self.back(names, "proj/new")
 
     def test_you_are_asked_once_with_what_each_agent_shows(self):
         self.dev("old")

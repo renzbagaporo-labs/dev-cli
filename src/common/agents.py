@@ -520,12 +520,32 @@ def cmd_agent(kind, args, back=None):
         """The conversation dev rename noted for the agent, None without one."""
         return read_notes(notes).get("agents", {}).get(own) if notes else None
 
+    def away(session):
+        """Whether the agent would go on with the session in the folder the worktree had before a dev rename."""
+        from common.conversations import left_behind
+        return bool(session) and kind == "opencode" and bool(left_behind(kind, session, checkout()))
+
+    def along(session):
+        """Have the session go on where the worktree is now, which can take minutes: so not under the lock all agents start by,
+        but one of its own."""
+        from common.conversations import open_in, take_along
+        with held(f"conversation-{session}", "another dev that has the same conversation go on in the worktree's folder"):
+            if where := open_in(kind, session, own):
+                raise Fail(f"its conversation is open in {where}")
+            take_along(kind, session, checkout())
+
+    def ended_by_itself():
+        """Whether the agent is known to have ended without dev ending it: then what a dev rename that was killed noted of it is not
+        to start it again."""
+        from common.conversations import read
+        return (read(own).get("ended") or {}).get("reason") == "exited"
+
     def started():
-        """Start the agent; None for one of before that runs still."""
+        """Start the agent; None for one of before that runs still, and False when its session has to be taken along first."""
         nonlocal args, notes, options
         if not back:
             return start(args)
-        from common.conversations import open_in, read, take_along, write
+        from common.conversations import open_in, read, write
         if runs():
             again_ = next((returns(terminal) for terminal in hc_agents() if terminal["name"] == name), {})
             options = again_.get("args", read(own).get("args"))  # What it runs with, and not what it is shown with.
@@ -536,9 +556,11 @@ def cmd_agent(kind, args, back=None):
             return None
         if back["session"] and (where := open_in(kind, back["session"], own)):
             raise Fail(f"its conversation is open in {where}")
-        if back["session"]:
-            take_along(kind, back["session"], checkout())
+        if away(back["session"]):
+            return False
         refused = start(args)
+        if notes:
+            take_agent(notes, own)  # That of a dev rename that went down with the agent, and which this start has done.
         args = options  # Of which dev rename starts it again.
         write({**back, "ref": name, "worktree": full[3:], "folder": os.getcwd(), "args": options, "ended": None,
                "why": "list" if back["session"] is None else ""})  # Which holds until it shows itself.
@@ -557,34 +579,50 @@ def cmd_agent(kind, args, back=None):
             raise Fail(f"{kind} was not started, as systemd did not put it under the limit that git config dev.agentMemory sets: "
                        f"{said or 'its unit was made, but it was not moved there'}")
 
-    with starting(None if back else "another agent to start"):  # Until it runs, so that no other takes its names.
-        refused = started()
+    while True:
+        with starting("another agent to start"):  # Until it runs, so that no other takes its names.
+            refused = started()
+        if refused is not False:
+            break
+        along(back["session"])
     show(refused)
     while (session := noted()) is not None:
-        by_hand = shlex.join([kind, *(RESUMED[kind](session, ".") if session else [])])
+        if ended_by_itself():
+            with starting("dev rename"):
+                take_agent(notes, own)
+            return
+        by_hand, ours = shlex.join([kind, *(RESUMED[kind](session, ".") if session else [])]), False
         try:
             with contextlib.suppress(Fail):  # In the pane's folder as it is, which has no name for certain until dev rename is done.
                 by_hand = shlex.join([kind, *again(kind, args, session, ".")[0]])
-            with starting("dev rename"):
-                folder = os.getcwd()  # Where that is by now, whatever it was called.
-                more, _ = again(kind, args, session, folder)
-                by_hand = f"cd {shlex.quote(folder)} && {shlex.join([kind, *more])}"
-                if take_agent(notes, own) is None:
-                    return  # dev close ended it.
-                if runs():  # Only the pane left it.
-                    return print(f"dev: {name} was to end for dev rename; once it has, this goes on with it:\n\n  {by_hand}\n", file=sys.stderr)
-                if session:
-                    from common.conversations import open_in, take_along
-                    # Another can have had it open beside this one, which its own lock hid; that is free soon after the end.
-                    until = time.monotonic() + 3
-                    while (where := open_in(kind, session, own)) and time.monotonic() < until:
-                        time.sleep(0.2)
-                    if where:
-                        raise Fail(f"its conversation is open in {where}")
-                    take_along(kind, session, checkout())
-                refused, begun = start(more), time.monotonic()
+            while True:
+                with starting("dev rename"):
+                    ours, folder = True, os.getcwd()  # Where that is by now, whatever it was called.
+                    more, _ = again(kind, args, session, folder)
+                    by_hand = f"cd {shlex.quote(folder)} && {shlex.join([kind, *more])}"
+                    if noted() is None:
+                        return  # dev close ended it.
+                    if runs():  # Only the pane left it.
+                        take_agent(notes, own)
+                        return print(f"dev: {name} was to end for dev rename; once it has, this goes on with it:\n\n  {by_hand}\n", file=sys.stderr)
+                    if not away(session):
+                        if session:
+                            from common.conversations import open_in
+                            # Another can have had it open beside this one, which its own lock hid; that is free soon after the end.
+                            until = time.monotonic() + 3
+                            while (where := open_in(kind, session, own)) and time.monotonic() < until:
+                                time.sleep(0.2)
+                            if where:
+                                raise Fail(f"its conversation is open in {where}")
+                        take_agent(notes, own)
+                        refused, begun = start(more), time.monotonic()
+                        break
+                along(session)
             show(refused)
         except (Fail, HcDown, OSError, KeyboardInterrupt) as error:
+            if ours:  # The lock was had, so no dev rename that goes on waits for it.
+                with starting("another agent to start"):
+                    take_agent(notes, own)
             why = "you stopped it" if isinstance(error, KeyboardInterrupt) else str(error) or type(error).__name__
             raise Fail(f"{kind} was not started again after dev rename: {why}; by hand, unless "
                        f"dev ls -l has it running:\n\n  {by_hand}\n")
