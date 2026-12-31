@@ -168,7 +168,8 @@ class Keeper:
         the id} of those whose conversation is kept. At once, what a pane runs counts at first sight."""
         was = state_of(saved, one)
         before = {pane["pane"]: pane for window in was.get("windows", []) for pane in window["panes"]} if was.get("server") == one["server"] else {}
-        marked = {f"{saved['restore']['mark']}.{w}.{p}": pane for w, window in enumerate(saved["restore"]["windows"])
+        marked = {f"{saved['restore']['mark']}.{w}.{p}": pane
+                  for w, window in enumerate(placed(saved["restore"]["windows"], saved["restore"]["folder"], one["folder"]))
                   for p, pane in enumerate(window["panes"])} if saved.get("restore") else {}
         marked.update({pane["back"]: pane for pane in before.values() if pane.get("back")})
         found = []
@@ -184,13 +185,15 @@ class Keeper:
     def pane(self, look, row, before, marked, agents, at_once):
         pid, mark = row["pane_pid"], re.search(rf" __back .* ({MARK})\W*$", row.get("pane_start_command", ""))
         pane = {"pane": row["pane_id"], "folder": row.get("pane_current_path", ""), "active": row["pane_active"] == "1"}
+        own = agents.get(look.shown(pid))
         if mark:
             pane["back"] = mark[1]
+        if mark and not own:
             words = look.commands.get(pid, [])
             if "__back" in words or Path((words or ["tmux"])[0]).name.startswith("tmux"):  # It has not come to its shell yet.
                 what = marked.get(mark[1], {})
                 return {**pane, **{key: what[key] for key in ("agent", "ran", "folder") if key in what}}
-        if own := agents.get(look.shown(pid)):
+        if own:
             return {**pane, "agent": own}
         programs = look.programs(pid)
         ran = [shlex.join(without_prompt(words)) for one in programs if (at_once or one in self.seen)
@@ -228,7 +231,13 @@ def goes_on(state, socket, probed):
     if probed[socket] is not None:
         return f"{state['server']} {state['session']}" in probed[socket]
     # It does not answer: it is gone, or its socket was deleted, or it is of another version than the tmux on PATH.
-    return Path((commandline(state["server"].partition("-")[0]) or [""])[0]).name.startswith("tmux")
+    pid, _, start = state["server"].partition("-")
+    said = run("ps", "-o", "etime=", "-p", pid, check=False).stdout.strip()  # As [[days-]hours:]minutes:seconds.
+    if not said or not Path((commandline(pid) or [""])[0]).name.startswith("tmux"):
+        return False
+    days, _, clock = said.rpartition("-")
+    seconds = sum(int(part) * 60 ** at for at, part in enumerate(reversed(clock.split(":")))) + int(days or 0) * 86400
+    return abs(time.time() - seconds - int(start)) < 60  # Else one that has the number of one that is gone.
 
 
 def running():
@@ -375,6 +384,11 @@ def vanished(before, now):
                for window in before for pane in window["panes"])
 
 
+def unloosed(before, now):
+    """The agents that ran without a pane in the state before, and neither do so nor have one in the state now."""
+    return [own for own in before["loose"] if own not in agents_of(now)]
+
+
 class Saving:
     """The state of dev __keep between two looks."""
 
@@ -402,6 +416,8 @@ class Saving:
                 one, state, since, before = self.waiting[own]
                 if now - since >= SETTLE:
                     del self.waiting[own]
+                    # Those without a pane were ended with the session, by dev close say; of one you quit nothing is kept.
+                    state = {**state, "loose": state["loose"] + [agent for agent in unloosed(before, state) if conversation(agent)]}
                     with contextlib.suppress(OSError), changed(one["folder"]) as saved:
                         if state_of(saved, one) == before:  # Else dev close has saved it, or it waits to be brought back.
                             put_state(saved, one["socket"], own, state)
@@ -422,9 +438,10 @@ class Saving:
             take(one["folder"])  # That of a session before, for which nothing took it.
             saved, was = read(one["folder"]), {}
         state = self.keeper.saved_as(look, one, saved)
-        if was and vanished(was["windows"], state["windows"]):
+        fewer_in = lambda before: vanished(before["windows"], state["windows"]) or bool(unloosed(before, state))
+        if was and fewer_in(was):
             _, waits, since, _ = self.waiting.get(own, (None, None, now, None))
-            fewer = waits is None or vanished(waits["windows"], state["windows"])
+            fewer = waits is None or fewer_in(waits)
             self.waiting[own] = one, state, now if fewer else since, was
             if fewer or now - since < SETTLE:
                 return
