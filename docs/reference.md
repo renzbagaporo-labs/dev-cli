@@ -344,8 +344,8 @@ proj/feat was cut off, with this open by its last change of 2026-12-31 14:02:
   0  a shell
   1  api: proj-claude-fix-the-login: goes on with its conversation
   2  proj-codex-add-tests: not certain which conversation it was in, so its own
-       list opens; had finished; likely "Add tests", 01a2cb69-…
-  3  2 panes, 1 beside 2:
+       list opens; likely "Add tests", 01a2cb69-…
+  3  2 panes:
      1  a shell in web, with what ran there, which is not started:
           npm run dev
      2  a shell in web
@@ -353,11 +353,11 @@ proj/feat was cut off, with this open by its last change of 2026-12-31 14:02:
 Bring it back? [Y/n]
 ```
 
-- A session that you ended yourself, by `dev close` or in a tmux that runs on, is said to be `closed by you`, with the time; anything else, such as a reboot, a crash or `tmux kill-server`, has `cut off` it. `dev ls` and `dev -a` say which as well, and have those cut off first.
-- For each agent it says what that did last, where it is known: it was at work, was waiting for your answer, or had finished. `dev ls -l` says so too, and `dev -a` in its foot.
+- A session that you ended yourself, by `dev close` or in a tmux that runs on, is said to be `closed by you`, with the time; anything else, such as a reboot, a crash or `tmux kill-server`, has `cut off` it. `dev ls` and `dev -a` say which as well, and have those cut off first; when it was and how much there is, `dev ls -l` says.
+- An agent that was at work or waiting for your answer as it ended is said to have been, where that is known. `dev ls -l` says so too, and `dev -a` in its foot.
 - `tmux kill-session` on the only session of a tmux ends that tmux too, so it counts as `cut off`.
 - The windows have the numbers they had, where those are free, and the one that was in front is in front. When an agent waited for your answer, `dev` says in which window.
-- `dev` and `dev ls` say when something is to be restored in other repositories, which `dev -a` and `dev ls -a` show.
+- `dev` without a branch says above its list when something is to be restored in other repositories, which `dev -a` and `dev ls -a` show.
 - Where tmux names a window by what runs in it, one with an agent has the agent's kind, such as `claude`. A name you give stays.
 - A pane where `dev` asks which conversation to go on with is `busy: codex asks`, say, in `dev ls`.
 - What ran in a shell stays with its pane until something else runs there or you close it, however often the session is brought back.

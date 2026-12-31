@@ -521,7 +521,8 @@ def follow(name, args, stopped):
             continue  # herdr-core has not said how it is yet.
         elif kind == "finished":
             ended = {"time": time.strftime(TIME), **{key: data.get(key) for key in ("reason", "exit_code", "signal")}}
-            write({**entry, **kept, "ended": ended, **({"state": left[0]} if time.monotonic() - left[1] < STOPPING else {})})
+            write({**entry, **kept, "ended": ended, **(
+                {"state": left[0]} if kept["state"] not in ("working", "blocked") and time.monotonic() - left[1] < STOPPING else {})})
             if data.get("reason") == "exited" and (data.get("exit_code") in (0, 130) or data.get("signal") == 2):
                 start_forgetting(entry["id"])
             return True

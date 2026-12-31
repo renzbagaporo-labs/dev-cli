@@ -296,7 +296,7 @@ def cmd_pick():
         return
     lines = [f"{session(main, e['worktree'])}\t{label(e)}\t{e['worktree']}"
              for e in dev_worktrees(main) if os.path.isdir(e["worktree"])]
-    choice = pick(lines, marked=True)
+    choice = pick(lines, marked=True, note=elsewhere(main))
     if choice:
         enter(reopened(main, choice[0], choice[2]), choice[2])
 
