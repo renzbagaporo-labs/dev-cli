@@ -228,6 +228,9 @@ def main(argv):
     if argv[:1] == ["__quit"] and len(argv) == 2:
         from common.conversations import cmd_quit
         return cmd_quit(argv[1])
+    if argv == ["__uncovered"]:
+        from common.conversations import cmd_uncovered
+        return cmd_uncovered()
     if argv[:1] == ["__told"] and len(argv) == 2:
         from cli.restore import cmd_told
         return cmd_told(argv[1])

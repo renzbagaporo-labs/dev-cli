@@ -354,6 +354,9 @@ Bring it back? [Y/n]
 - `n` opens a plain session and lets the rest go. The commands that go on with the agents by hand are printed, and stand in the first pane of the new session. Ctrl-C opens nothing and loses nothing.
 - Without a terminal to ask on, as from a script, `dev` opens a plain session and says that the rest waits. The next `dev <branch>` on a terminal asks, and then adds it to the open session. `dev ls` (`to restore`, with `-l` what it is) and `dev -a` show where something waits.
 - A restore that was stopped on the way asks again and brings back what is missing.
+- When another `dev` renamed or removed the worktree while you were asked, nothing is opened, and `dev` says so. When another one was told `n` meanwhile, a later Enter opens the session and says that nothing is left to bring back.
+- With several tmux servers, a worktree can have a session in each. What is open in one is not offered in another until that session has ended.
+- A worktree whose folder you deleted is made again by `dev <branch>`, and what was open in it waits as before. When the folder it was in is missing too, as with a disk that is not mounted, `dev <branch>` and `dev rm` change nothing and say so.
 
 What becomes of each agent:
 
@@ -368,7 +371,7 @@ What becomes of each agent:
 | Any other kind, or one started with an option `dev` does not know | Opens a shell with a line that says what ran, and how to resume it where `dev` knows |
 | One you quit yourself (`/exit`, Ctrl-C, Ctrl-D) | Nothing: it is a shell. An agent that ends without an error counts as quit when `herdr-core` goes on for five seconds more, as Antigravity and OpenCode end that way too when the machine goes down; so does one of those two that you end with `kill` |
 | One that crashed or was killed while the session went on | As one that ended, until you run something else in its pane |
-| One `dev` has no record of, as one that has run since before `dev` kept their conversations | Nothing: it is a shell. Quit it and start it again, and it is covered |
+| One `dev` has no record of, as one that has run since before `dev` kept their conversations | Nothing: it is a shell. Quit it and start it again, and it is covered. `dev ls -l` says which these are, and so does `dev update` |
 
 - An agent is started with the variables a new login shell of yours has. What you set by hand in the old shell, or a virtualenv that was active there, is not among them. When you quit it, you are in a shell.
 - Other programs are never started. Their command line is shown above the prompt of a shell in their folder.

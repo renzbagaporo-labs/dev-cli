@@ -532,6 +532,20 @@ def cmd_quit(own):
             (OPEN / f"{own}.json").unlink()
 
 
+def uncovered(own):
+    """Whether nothing keeps the conversation of the running agent with this id, as that of one a release of dev started that
+    kept none."""
+    return bool(own) and not read(own)
+
+
+def cmd_uncovered():
+    """dev __uncovered: once a release is installed, say which agents that run it does not bring back."""
+    with contextlib.suppress(Fail, HcDown):
+        if count := sum(uncovered(terminal["labels"].get("dev.id")) for terminal in hc_agents()):
+            print(f"dev: agents that run since before dev kept their conversations, {count} of them, come back after a restart "
+                  "only once you quit them and start them again; dev ls -a -l shows which")
+
+
 def last_of(entry):
     """{session, time} of the last conversation that was certain by what a file had, None without one."""
     return {"session": entry["session"], "time": entry.get("time")} if entry.get("session") else entry.get("last")

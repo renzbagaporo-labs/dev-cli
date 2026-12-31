@@ -533,11 +533,11 @@ def cmd_attach(name):
     attach(refs.get(name, name))
 
 
-def what_runs(full, agents):
+def what_runs(full, agents, more=lambda agent: ""):
     """A line for each program in the panes of the open session full, None without one, that is none of agents, the
-    session's by live_agents, and one for each of those: for dev ls -l and refusals."""
+    session's by live_agents, and one for each of those, with more of it: for dev ls -l and refusals."""
     return (busy_lines(full, besides=shown_by(agents)) if full else []) + [
-        f"{agent['pane'] or 'no pane'}  {agent['name'] or agent['kind']}  {agent['state']}" for agent in agents]
+        f"{agent['pane'] or 'no pane'}  {agent['name'] or agent['kind']}  {agent['state']}{more(agent)}" for agent in agents]
 
 
 def shown_by(agents):

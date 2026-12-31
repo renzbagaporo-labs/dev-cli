@@ -7,6 +7,7 @@ import os
 import pty
 import re
 import shlex
+import shutil
 import signal
 import struct
 import subprocess
@@ -78,8 +79,10 @@ class RestoreCase(DevCase):
         self.sh("tmux", "kill-server", check=False)
 
     def saved(self, name="one"):
+        """What the file has, with what is of the first tmux server beside the rest."""
         with contextlib.suppress(OSError, ValueError, AttributeError):
-            return json.loads(layouts.file_of(self.wt(name)).read_text())
+            saved = json.loads(layouts.file_of(self.wt(name)).read_text())
+            return {**saved, **next(iter(saved.get("open", {}).values()), {})}
         return {}
 
     def windows(self, name="one"):
@@ -322,7 +325,7 @@ class SettleTests(unittest.TestCase):
 
         class Looks:
             def __init__(self):
-                self.sessions = None if case.pane_ids is None else {"$1": {"full": "d0 proj/one", "folder": "/", "server": "s"}} if case.pane_ids else {}
+                self.sessions = None if case.pane_ids is None else {"$1": {"full": "d0 proj/one", "folder": "/", "server": "s", "socket": "a"}} if case.pane_ids else {}
                 self.raw, self.active, self.commands = [*(case.pane_ids or [])], [], {}
 
             def scan(self):
@@ -342,7 +345,7 @@ class SettleTests(unittest.TestCase):
     def at(self, now, panes):
         self.now, self.pane_ids = now, panes
         self.saving.step()
-        return len(self.files["windows"])
+        return len(self.files["open"]["a"]["windows"])
 
     def test_what_vanishes_is_forgotten_only_once_the_rest_stayed(self):
         self.assertEqual(3, self.at(0, ["%1", "%2", "%3"]))
@@ -360,7 +363,7 @@ class SettleTests(unittest.TestCase):
     def test_what_another_dev_saved_meanwhile_stays(self):
         self.at(0, ["%1", "%2", "%3"])
         self.at(2, ["%1"])
-        self.files["windows"] = self.files["windows"][:2]
+        self.files["open"]["a"]["windows"] = self.files["open"]["a"]["windows"][:2]
         self.assertEqual(2, self.at(9, []))
 
 
@@ -767,9 +770,9 @@ class RestoreTests(RestoreCase):
         self.wait_for(lambda: self.full("proj/one") and "restore" not in self.saved() and len(self.windows()) == 2, "it to go on")
         folder, mark = str(self.wt("one")), "abcdabcd"
         one = {"name": "mine", "layout": "", "active": True, "zoomed": False}
-        with unittest.mock.patch.object(layouts, "read", lambda _: {
-                "folder": folder, "windows": [{**one, "panes": [{"pane": "%1", "folder": folder, "active": True, "back": f"{mark}.0.0", "ran": ["since"]}]}],
-                "restore": {"mark": mark, "folder": folder, "windows": [{**one, "panes": [{"folder": folder, "active": True, "ran": ["before"]}]}]}}):
+        with unittest.mock.patch.object(layouts, "read", lambda _: {"open": {str(self.root / "gone"): {
+                "server": "1-1", "session": "$1", "time": "", "loose": [], "folder": folder, "windows": [{**one, "panes": [{"pane": "%1", "folder": folder, "active": True, "back": f"{mark}.0.0", "ran": ["since"]}]}]}},
+                "restore": {"mark": mark, "time": "", "folder": folder, "windows": [{**one, "panes": [{"folder": folder, "active": True, "ran": ["before"]}]}]}}):
             self.assertEqual([["since"]], [pane["ran"] for window in layouts.pending(self.wt("one"), False)["windows"] for pane in window["panes"]])
 
     def test_killed_anywhere_the_same_command_brings_the_rest_back_once(self):
@@ -812,8 +815,10 @@ class RestoreTests(RestoreCase):
         self.sh("tmux", "kill-server")
         time.sleep(layouts.EVERY + 1)
         with layouts.changed(self.wt("one")) as saved:
-            saved.update(folder=str(self.wt("one")), windows=[window(pane(0, back="ab.0.0"), active=True), window(
-                pane(0, back="ab.1.0"), pane(1, back="ab.1.1"), layout="0000,made")], restore={
+            [state] = saved["open"].values()
+            state.update(windows=[window(pane(0, back="ab.0.0"), active=True), window(
+                pane(0, back="ab.1.0"), pane(1, back="ab.1.1"), layout="0000,made")])
+            saved.update(restore={
                     "mark": "ab", "time": "", "folder": str(self.wt("one")), "windows": [
                         window(pane(0)), window(pane(0), pane(1), active=True, zoomed=True, layout="0000,saved")]})
         waits = layouts.pending(self.wt("one"), False)["windows"]
@@ -844,7 +849,7 @@ class RestoreTests(RestoreCase):
         self.dev("main")
         self.sh("tmux", "new-window", "-t", f"={self.full('proj')}:", "-n", "mine", "-c", str(self.main))
         file = self.main / ".git/dev-session"
-        self.wait_for(lambda: file.exists() and len(json.loads(file.read_text())["windows"]) == 2, "it to be saved")
+        self.wait_for(lambda: file.exists() and len(next(iter(json.loads(file.read_text())["open"].values()))["windows"]) == 2, "it to be saved")
         self.dev("close", "main")
         self.dev("name", "other")
         self.assertIn("other had this open", self.reopen("\n", "main"))
@@ -854,3 +859,192 @@ class RestoreTests(RestoreCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ElsewhereTests(RestoreCase):
+    """What is open in another tmux server, and what another dev did meanwhile."""
+
+    @contextlib.contextmanager
+    def server(self, which):
+        """tmux, for the test and for dev, is the server which during the block."""
+        env, self.env = self.env, {**self.env, "PATH": f"{self.root / which}:{self.env['PATH']}"}
+        try:
+            yield
+        finally:
+            self.env = env
+
+    def another(self, which="other"):
+        """Have a second tmux server to be had by server(which)."""
+        (self.root / which).mkdir()
+        tmux = self.root / which / "tmux"
+        tmux.write_text((self.root / "bin/tmux").read_text().replace("tmux.sock", f"{which}.sock"))
+        tmux.chmod(0o755)
+        self.addCleanup(self.sh, str(tmux), "kill-server", check=False)
+
+    def test_what_is_open_in_another_tmux_server_is_no_session_of_before(self):
+        self.another()
+        self.dev("one")
+        self.window("first")
+        ref = self.agent("claude", "a")
+        self.certain(1)
+        names = lambda: sorted(sorted(window["name"] for window in state["windows"]) for state in self.saved().get("open", {}).values())
+        self.wait_for(lambda: names() == [["", "a", "first"]], "the first")
+        with self.server("other"):
+            self.assertNotIn("open before", self.dev("one"))
+            self.window("second")
+            self.wait_for(lambda: len(names()) == 2, "both to be saved")
+        for n in range(3):  # Each writes, one after the other.
+            self.window(f"first{n}")
+            with self.server("other"):
+                self.window(f"second{n}")
+            time.sleep(layouts.EVERY + 0.5)
+        both = [["", "a", "first", "first0", "first1", "first2"], ["", "second", "second0", "second1", "second2"]]
+        self.wait_for(lambda: names() == both, "both as they are")
+        self.assertNotIn("restore", self.saved())
+        self.assertEqual([[], []], [state["loose"] for state in self.saved()["open"].values()])
+        self.assertNotIn("to restore", self.dev("ls"))
+        self.sh("tmux", "kill-server")
+        with self.server("other"):  # The one that goes on shows what the ended one had, and gets it.
+            self.wait_for(lambda: "to restore: 6 windows, 1 agent" in self.dev("ls"), "it to be offered")
+            said = self.reopen()
+            self.assertIn("first2", said)
+            self.assertNotIn("second", said)
+            self.wait_for(lambda: len(self.panes()) == 11, "all of both")
+            self.assertEqual([ref], [*self.live()])
+            self.wait_for(lambda: "restore" not in self.saved() and len(names()) == 1, "nothing to wait")
+        self.assertNotIn("open before", self.dev("one"))
+
+    def meanwhile(self, *args):
+        """dev one on a terminal that is asked, answered yes only after dev with these args ran elsewhere; what it said."""
+        self.dev("one")
+        self.window("mine")
+        self.wait_for(lambda: len(self.windows()) == 2, "the window")
+        self.go_down_quietly()
+        terminal = self.asked()
+        self.dev(*args)
+        terminal.type("\n")
+        return terminal
+
+    def go_down_quietly(self):
+        self.sh("tmux", "kill-server")
+        self.wait_for(lambda: self.sh("tmux", "list-sessions", check=False).returncode, "tmux to be gone")
+
+    def test_a_worktree_renamed_or_removed_while_you_were_asked_is_not_made_again(self):
+        terminal = self.meanwhile("rename", "one", "two", "--yes")
+        self.wait_for(lambda: "was renamed meanwhile, to two" in terminal.text(), "it to say so")
+        self.assertFalse(self.wt("one").exists() or self.branch_exists("one"))
+        terminal = self.asked("two")
+        self.dev("rm", "two")
+        terminal.type("\n")
+        self.wait_for(lambda: "was removed meanwhile" in terminal.text(), "it to say so")
+        self.assertFalse(self.wt("two").exists() or self.branch_exists("two"))
+
+    def test_a_yes_after_a_no_elsewhere_is_told_that_nothing_waits_any_more(self):
+        self.dev("one")
+        self.window("mine")
+        self.wait_for(lambda: len(self.windows()) == 2, "the window")
+        self.go_down_quietly()
+        late = self.asked()
+        self.reopen("n\n")
+        self.wait_for(lambda: self.full("proj/one") and "restore" not in self.saved(), "the no")
+        late.type("\n")
+        self.wait_for(lambda: "another dev was told not to bring back" in late.text(), "it to say so")
+
+    def test_a_worktree_on_a_disk_that_is_not_there_is_left_alone(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.certain(1)
+        self.go_down()
+        root = self.home / ".local/share/dev-cli/worktrees"
+        away, had = root.with_name("away"), {f.name: f.read_bytes() for f in (self.main / ".git/worktrees/one").iterdir() if f.is_file()}
+        kept = self.conversations()
+        for unmounted in ("folder", "link"):
+            root.rename(away)
+            if unmounted == "link":
+                root.symlink_to("/nowhere")
+            for args in (["one"], ["rm", "one"]):
+                self.assertIn("a disk that is not mounted", self.dev(*args, ok=False))
+            self.assertEqual(had, {f.name: f.read_bytes() for f in (self.main / ".git/worktrees/one").iterdir() if f.is_file()})
+            self.assertEqual(kept, self.conversations())
+            root.is_symlink() and root.unlink()
+            away.rename(root)
+        self.reopen()
+        self.wait_for(lambda: len(self.live()) == 1, "the agent")
+
+    def test_what_a_folder_deleted_by_hand_had_open_waits_still(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.certain(1)
+        [own] = self.ids().values()
+        self.go_down()
+        shutil.rmtree(self.wt("one"))
+        self.assertIn("2 windows, 1 agent open before, which wait", self.dev("one"))
+        self.reopen()
+        self.wait_for(lambda: [*self.ids().values()] == [own], "the agent")
+
+    def test_only_a_name_you_gave_is_one(self):
+        (self.home / ".tmux.conf").write_text("set -g automatic-rename off\n")
+        self.dev("one")
+        self.sh("tmux", "set-option", "-g", "automatic-rename", "off")  # As the server of the test may have read no file.
+        self.window()
+        self.wait_for(lambda: len(self.windows()) == 2, "the window")
+        self.assertEqual(["", ""], [window["name"] for window in self.windows()])
+        self.go_down_quietly()
+        self.assertNotIn("open before", self.dev("one"))
+        self.sh("tmux", "set-option", "-g", "automatic-rename", "off")
+        self.window("given")
+        self.sh("tmux", "rename-window", "-t", self.window(), "typed")
+        self.wait_for(lambda: [window["name"] for window in self.windows()] == ["", "given", "typed"], "the names")
+
+    def test_a_note_of_a_dev_rename_that_was_killed_starts_no_agent_you_quit(self):
+        self.dev("one")
+        ref = self.agent("claude", "a")
+        self.certain(1)
+        [own], [session] = self.ids().values(), [one["session"] for one in self.conversations().values()]
+        file = conversations.notes_of(self.wt("one"))
+
+        def quit_():
+            [pane] = [t["labels"]["dev.pane"] for t in self.live().values()]
+            self.sh("tmux", "send-keys", "-t", pane, "C-d")
+            self.wait_for(lambda: not self.live(), "it to end")
+            time.sleep(3)
+            self.assertEqual({}, self.live())
+            self.assertEqual({}, json.loads(file.read_text()).get("agents", {}))
+        file.write_text(json.dumps({"agents": {own: session}}))  # It was killed once it had ended the agent, and then all went down.
+        self.go_down()
+        self.reopen()
+        self.back({ref: own})
+        quit_()
+        self.agent("claude", "b")
+        [own] = self.ids().values()
+        file.write_text(json.dumps({"agents": {own: session}}))  # It was killed before it ended this one.
+        quit_()
+
+    def test_what_dev_close_ended_stays_while_herdr_core_goes_on(self):
+        self.dev("two")
+        self.start_agent(f"={self.full('proj/two')}:")
+        self.dev("one")
+        for kind in ("claude", "codex", "agy", "opencode"):
+            self.agent(kind, kind)
+        self.wait_for(lambda: len(self.conversations()) == 5, "the conversations")
+        had = {own for own, one in self.conversations().items() if one["worktree"] == "proj/one"}
+        self.dev("close", "-f", "one")
+        time.sleep(10)
+        self.assertEqual(set(), had - {*self.conversations()})
+        self.assertIn("4 agents", self.dev("ls"))
+
+    def test_an_agent_from_before_conversations_were_kept_is_said_not_to_come_back(self):
+        self.dev("one")
+        name = self.agent("claude", "a")
+        self.certain(1)
+        self.assertNotIn("does not come back", self.dev("ls", "-l"))
+        self.assertEqual("", self.dev("__uncovered"))
+        for file in (self.home / ".local/share/dev-cli/conversations").glob("*.json"):  # As when nothing follows it.
+            pid = self.sh("pgrep", "-f", f"{self.program} __agent claude").stdout.split()[0]
+            os.kill(int(pid), signal.SIGSTOP)
+            self.addCleanup(self.sh, "kill", "-CONT", pid, check=False)
+            file.unlink()
+        self.assertIn("idle, does not come back after a restart until you quit it", self.dev("ls", "-l"))
+        self.assertIn(name, self.live())
+        said = self.sh(sys.executable, str(self.program.with_name("dev-install")), "--copies").stdout
+        self.assertIn("since before dev kept their conversations, 1 of them", said)

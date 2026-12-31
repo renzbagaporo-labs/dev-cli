@@ -477,7 +477,10 @@ def main():
     if args.tag == "":
         parser.error("--tag needs a tag; leave it out for none")
     if args.copies:
-        sys.exit(0 if copy_out() else 1)
+        done = copy_out()
+        with contextlib.suppress(OSError, subprocess.SubprocessError):  # What this release has to say of what runs still.
+            subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "dev"), "__uncovered"], stderr=subprocess.DEVNULL, timeout=20)
+        sys.exit(0 if done else 1)
     with locked() as lock:
         install(args.tag, args.update, lock)
 

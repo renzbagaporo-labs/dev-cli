@@ -8,6 +8,7 @@ from pathlib import Path
 
 from cli.branches import base_of, born, default_ref
 from cli.restore import described, size
+from common.conversations import uncovered
 from common.layouts import pending
 from common.names import Titles, live_agents, shown_by, what_runs
 from common.repositories import dev_worktrees, label, main_checkout, registered_mains, repo, worktrees
@@ -109,15 +110,20 @@ def table(header, rows, details):
             print(f"  {line}")
 
 
+def not_kept(agent):
+    """What dev ls -l says of an agent that would not come back after a restart, "" of any other."""
+    return ", does not come back after a restart until you quit it and start it again" if uncovered(agent["id"]) else ""
+
+
 def busy_state(full, agents, long, details):
     """The busy word and those of agents, its own, for the state column, and with long the detail lines, of the open session
     full, or None: then what runs on without it."""
     names = list(dict.fromkeys(busy(full, besides=shown_by(agents)))) if full else []
     if long and full:
         # The share link on a line of its own, as a long one wraps badly in a column.
-        details.append((full, [page_url(full[3:]), *what_runs(full, agents)]))
+        details.append((full, [page_url(full[3:]), *what_runs(full, agents, not_kept)]))
     elif long and agents:
-        details.append((f"{agents[0]['worktree']}, closed", what_runs(None, agents)))
+        details.append((f"{agents[0]['worktree']}, closed", what_runs(None, agents, not_kept)))
     words = [(f"{a['kind']}: {a['state']}", "yellow" if a["state"] == "blocked" else "cyan") for a in agents]
     if agents and not full:
         words.insert(0, ("no session", "red"))
@@ -129,7 +135,7 @@ def busy_state(full, agents, long, details):
 
 def ls_rows(main, opened, agents, long, details):
     """A row per worktree of main, then a row per open session, of opened, of the repo left without one."""
-    rows, listed = [], set()
+    rows, listed, probed = [], set(), {}
     ours, live = [e["worktree"] for e in dev_worktrees(main)], {name: full for full, name, _ in opened}
     for entry in worktrees(main):
         path = entry["worktree"]
@@ -152,7 +158,7 @@ def ls_rows(main, opened, agents, long, details):
                     state.append(("merged", "green"))
                 if unfetched_submodules(path):
                     state.append(("no submodules", "dim"))
-        if path in ours and (waits := pending(path, bool(full))):
+        if path in ours and (waits := pending(path, bool(full), probed)):
             state.append((f"to restore: {size(waits['windows'])}", "cyan"))
             if long:
                 details.append((f"{name}, to restore", described(waits, path)))
