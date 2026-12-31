@@ -451,6 +451,7 @@ def cmd_agent(kind, args, back=None):
             raise Fail("dev starts it again only in herdr-core, and in a session of its own, on a terminal")
         signals_as_found()
         os.execv(real, [kind, *args])
+    name_process(kind)
     if (memory := memory_limit()) and (why := without()):
         print(f"dev: {kind} runs without the limit of git config dev.agentMemory: {why}", file=sys.stderr)
     hc_start()

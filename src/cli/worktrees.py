@@ -198,6 +198,11 @@ def open_worktree(main, branch, base):
         # is made, rather than switch into it.
         name = session_for(main, None, branch)
         one_name(name, main)
+        for file, folder in all_notes(main):
+            if str(path) in read_notes(file).get("folders", []) and not same(folder, gone or "") and layouts.left_waiting(folder):
+                now = label(find(entries, folder) or {"worktree": folder})
+                raise Fail(f"{path} was renamed to {folder}, and an agent was stopped before it had its conversation there; dev {now} "
+                           f"has it go on, and then dev {branch} can make a new worktree here")
         stale = keyed(name)
         refuse_running(name, branch, stale,
                        f"{stale}, whose worktree is gone, is open still, and this runs there, each after its window.pane; finish it "
