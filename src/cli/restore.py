@@ -1,6 +1,5 @@
 """Bringing back what a session had open when it ended, once you say so as you open it again."""
 
-import base64
 import contextlib
 import itertools
 import json
@@ -11,6 +10,7 @@ import select
 import shlex
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 from pathlib import Path
@@ -258,8 +258,24 @@ def opened(name, path, said=""):
         lines = by_hand(waits, path) if said == "no" and (waits := pending(path, bool(keyed(name)))) else ""
         if lines:
             print(lines)
-        full = made_session(name, path, lambda waits: [
-            "--", sys.executable, str(ENTRY), "__told", base64.urlsafe_b64encode(lines.encode()).decode()] if lines else ())
+        files = []
+
+        def tells(waits):
+            """Has the first pane say it too, from a file, as tmux takes no long command line."""
+            if not lines:
+                return ()
+            number, file = tempfile.mkstemp(prefix="told-", dir=DATA)
+            files.append(file)
+            with open(number, "w", encoding="utf-8", errors="surrogateescape") as out:
+                out.write(lines)
+            return ["--", sys.executable, str(ENTRY), "__told", file]
+
+        try:
+            full = made_session(name, path, tells)
+        except BaseException:
+            for file in files:
+                Path(file).unlink(missing_ok=True)
+            raise
         waits = pending(path, True)
         if waits and said == "no":
             with changed(path) as saved:
@@ -301,10 +317,14 @@ def by_hand(waits, path):
         "\n".join(described(waits, path, by_hand=True)) + "\n"
 
 
-def cmd_told(said):
-    """dev __told <base64>: in a session's first pane, what dev said before it opened that, and then a shell as tmux has it."""
+def cmd_told(file):
+    """dev __told <file>: in a session's first pane, what dev said before it opened that, which the file has and which goes with
+    this, and then a shell as tmux has it."""
     name_process("dev")
-    print(base64.urlsafe_b64decode(said).decode(), flush=True)
+    with contextlib.suppress(OSError):
+        said = Path(file).read_text(encoding="utf-8", errors="surrogateescape")
+        Path(file).unlink()
+        print(said.encode(errors="replace").decode(), flush=True)
     shell()
 
 

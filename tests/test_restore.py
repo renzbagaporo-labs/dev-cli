@@ -461,8 +461,9 @@ class RestoreTests(RestoreCase):
         self.dev("one")
         (self.wt("one") / "sub").mkdir()
         self.agent("claude --verbose", "a")
-        long = "sleep 4321 " + " ".join(["0"] * 60)
-        first = self.window("web", self.wt("one") / "sub", long)
+        long = "sleep 4321 " + " ".join(["0"] * 9000)  # More than tmux takes on a command line.
+        (self.root / "long.sh").write_text(f"exec {long}\n")
+        first = self.window("web", self.wt("one") / "sub", f"sh {self.root / 'long.sh'}")
         self.sh("tmux", "split-window", "-h", "-t", first, "-c", str(self.main), "sleep 4322")
         self.certain(1)
         self.wait_for(lambda: sum(bool(pane.get("ran")) for window in self.windows() for pane in window["panes"]) == 2, "both programs")
@@ -471,6 +472,7 @@ class RestoreTests(RestoreCase):
         terminal.type("n\n")
         self.wait_for(lambda: self.client_session() == "proj/one", "the session")
         self.wait_for(lambda: "sleep 4322" in self.screens(), "it in the pane")
+        self.assertEqual([], [*(self.home / ".local/share/dev-cli").glob("told-*")])
         for said in (terminal.text().partition("not brought back")[2], self.screens()):
             for part in (f"cd {self.wt('one')} && claude --resume {self.starts()[0]['own']} --verbose", "1 a: proj-claude-one-1: goes on with its conversation",
                          f"2 web: 2 panes, 1 beside 2: 1 a shell in sub, with what ran there: {long}", f"2 a shell in {self.main}, with what ran there:", "sleep 4322"):
