@@ -1,7 +1,9 @@
 """dev <branch>, dev and dev name: opening a worktree, picking one, and the repository's name."""
 
 import contextlib
+import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,10 +19,10 @@ from common.names import refuse_running, unseen
 from common import renames
 from common.renames import all_notes, notes_of, read_notes, settled, take_over
 from common.repositories import (
-    claimed, configured_name, dev_worktrees, everywhere, find, foreign, label, main_checkout, named, names_of, owner, reachable, record, repo, repo_lock,
-    require_repo, valid_name, worktrees,
+    claimed, common_dir, configured_name, dev_worktrees, everywhere, find, foreign, label, main_checkout, named, names_of, owner,
+    reachable, record, repo, repo_lock, require_repo, valid_name, worktrees,
 )
-from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, held, ident, refuse, run, same, slug, tmux
+from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, held, ident, put, refuse, run, same, slug, tmux
 from common.sessions import (
     client_session, clients_of, dev_sessions, keyed, kill_session, message, one_name, pick, session,
     session_for,
@@ -148,20 +150,25 @@ def open_worktree(main, branch, base):
                        f"first, then dev {branch} replaces the session, or dev close -f {branch} ends it:")
         if stale:
             kill_session(stale)
-        had = {}
-        if gone:  # What it had open, and is its own by dev rename, is in git's folder for it, which goes.
+        # What it had open, and is its own by dev rename, from when it goes with git's folder for it until the next has it.
+        kept = Path(common_dir(main)) / f"dev-kept-{ident(branch)}"
+        if gone:
             file = next((file for file, folder in all_notes(main) if same(folder, gone)), None)
             for one in (layouts.FILE, renames.FILE) if file else ():
-                with contextlib.suppress(FileNotFoundError):
-                    had[one] = file.with_name(one).read_bytes()
+                with contextlib.suppress(FileNotFoundError, ValueError):
+                    had = json.loads(file.with_name(one).read_text())
+                    kept.mkdir(mode=0o700, exist_ok=True)
+                    put(kept / one, had)
             # prune would skip the locked entry, and clear others too.
             git(main, "worktree", "remove", "-f", "-f", gone)
-        else:
+        elif not kept.exists():
             forget(name, None)
         add(main, branch, path, base)
-        for one, data in had.items():
-            with open(notes_of(path).with_name(one), "wb", opener=lambda file, flags: os.open(file, flags, 0o600)) as file:
-                file.write(data)
+        if kept.exists():
+            for one in (layouts.FILE, renames.FILE):
+                with contextlib.suppress(FileNotFoundError, ValueError):
+                    put(notes_of(path).with_name(one), json.loads((kept / one).read_text()))
+            shutil.rmtree(kept)
         run_hook(main, path)
     dev = path / ".dev"
     if os.path.lexists(dev) and not dev.exists():

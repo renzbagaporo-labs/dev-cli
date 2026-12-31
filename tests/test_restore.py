@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import signal
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -321,6 +322,7 @@ class SettleTests(unittest.TestCase):
 
     def setUp(self):
         self.now, self.files, self.pane_ids, self.raw = 0.0, {}, ["%1", "%2", "%3"], []
+        self.loose = []
         case = self
 
         class Looks:
@@ -335,11 +337,11 @@ class SettleTests(unittest.TestCase):
         def changed(path):
             yield self.files
 
-        self.module = fresh("common.layouts", Look=Looks, changed=changed, read=lambda path: json.loads(json.dumps(self.files)),
+        self.module = fresh("common.layouts", Look=Looks, changed=changed, conversation=lambda own: {"id": own}, read=lambda path: json.loads(json.dumps(self.files)),
                             time=but(time, monotonic=lambda: self.now))
         self.saving = self.module.Saving()
         self.saving.keeper = types.SimpleNamespace(seen=set(), saved_as=lambda look, one, saved: {
-            "server": "s", "folder": "/", "loose": [], "windows": [
+            "server": "s", "folder": "/", "loose": [*self.loose], "windows": [
                 {"name": "", "layout": "", "panes": [{"pane": pane}]} for pane in self.pane_ids]})
 
     def at(self, now, panes):
@@ -359,6 +361,24 @@ class SettleTests(unittest.TestCase):
         self.assertEqual({}, self.saving.waiting)  # So dev __keep ends.
         self.at(10, ["%1", "%2", "%3"])
         self.assertEqual([3, 3, 1], [self.at(12, ["%1"]), self.at(14, []), self.at(18, [])])  # You closed the last one too.
+
+    def test_an_agent_without_a_pane_that_ends_as_its_session_does_is_kept(self):
+        loose = lambda: self.files["open"]["a"]["loose"]
+        self.loose = ["x"]
+        self.at(0, ["%1"])
+        self.loose = []
+        self.at(2, ["%1"])
+        self.assertEqual(["x"], loose())  # dev close ends it, and then the session.
+        self.at(4, [])
+        self.at(12, [])
+        self.assertEqual(["x"], loose())
+        self.setUp()
+        self.loose = ["x"]
+        self.at(0, ["%1"])
+        self.loose = []
+        for now in (2, 4, 8):
+            self.at(now, ["%1"])
+        self.assertEqual([], loose())  # The session went on without it.
 
     def test_what_another_dev_saved_meanwhile_stays(self):
         self.at(0, ["%1", "%2", "%3"])
@@ -1048,3 +1068,117 @@ class ElsewhereTests(RestoreCase):
         self.assertIn(name, self.live())
         said = self.sh(sys.executable, str(self.program.with_name("dev-install")), "--copies").stdout
         self.assertIn("since before dev kept their conversations, 1 of them", said)
+
+
+class LeftoverTests(RestoreCase):
+    """What a restore meets where folders, conversations and servers are not as they were."""
+
+    def kept(self, **more):
+        """Have the file of the one agent say more; what it has then."""
+        [file] = (self.home / ".local/share/dev-cli/conversations").glob("*.json")
+        entry = {**json.loads(file.read_text()), **more}
+        file.write_text(json.dumps(entry))
+        return entry
+
+    def rows(self, change, *given):
+        with contextlib.closing(sqlite3.connect(self.home / ".local/share/opencode/opencode.db")) as db, db:
+            return db.execute(change, given).fetchall()
+
+    def test_a_likely_antigravity_of_before_a_rename_is_not_offered(self):
+        self.dev("one")
+        self.agent("agy --sandbox", "a")
+        self.certain(1)
+        [own] = [start["own"] for start in self.starts()]
+        self.go_down()
+        self.kept(session=None, why="lost", last={"session": own, "time": ""})
+        self.dev("rename", "one", "two")
+        self.reopen("\n", "two", size=(40, 200))
+        self.wait_for(lambda: "Enter opens Antigravity's own list" in self.screens("two"), "the question")
+        said = self.screens("two")
+        self.assertIn(f"would have its commands run in {self.wt('one')}, where the worktree was", said)
+        self.assertIn(f"--conversation {own}", said)
+        self.assertNotIn("y this one", said)
+
+    def test_an_opencode_session_that_is_gone_is_not_taken_for_nothing_said(self):
+        self.dev("one")
+        self.agent("opencode", "a")
+        self.certain(1)
+        [own] = [start["own"] for start in self.starts()]
+        self.go_down()
+        self.rows("DELETE FROM session WHERE id = ?", own)
+        (self.wt("one") / ".dev/fresh").touch()
+        self.reopen(size=(40, 200))
+        self.wait_for(lambda: "Enter opens OpenCode" in self.screens(), "the question")
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "Enter")
+        self.wait_for(lambda: len(self.starts()) == 2, "it to start")
+        time.sleep(3)
+        [entry] = self.conversations().values()
+        self.assertEqual((None, own), (entry["session"], (entry["last"] or {}).get("session")))
+
+    def test_an_opencode_that_was_started_outside_a_repository_comes_back(self):
+        (self.home / "plain/.dev").mkdir(parents=True)
+        self.dev("one")
+        self.agent("opencode", "a", folder=self.home / "plain")
+        self.certain(1)
+        ids = self.ids()
+        self.go_down()
+        self.reopen(size=(40, 200))
+        self.back(ids)
+        self.assertEqual(str(self.home / "plain"), self.starts()[-1]["works"])
+
+    def test_opencode_whose_folder_is_gone_goes_on_in_the_worktrees_and_its_agents_in_theirs(self):
+        self.dev("one")
+        for name in ("sub", "other"):
+            (self.wt("one") / name / ".dev").mkdir(parents=True)
+        self.agent("opencode", "a", folder=self.wt("one") / "sub")
+        self.certain(1)
+        [own], ids = [start["own"] for start in self.starts()], self.ids()
+        self.rows("INSERT INTO session VALUES ('ses_child', 'A look', ?, ?, 7)", str(self.wt("one") / "other"), own)
+        self.go_down()
+        shutil.rmtree(self.wt("one") / "sub")
+        self.dev("rename", "one", "two")
+        self.reopen("\n", "two", size=(40, 200))
+        self.wait_for(lambda: self.ids() == ids or "By hand" in self.screens("two"), "it")
+        self.assertEqual({own: str(self.wt("two")), "ses_child": str(self.wt("two") / "other")}, dict(self.rows("SELECT id, directory FROM session")),
+                         self.screens("two"))
+        self.wait_for(lambda: self.ids() == ids, "it to come back")
+
+    def test_a_pane_brought_back_has_the_new_folder_after_a_rename(self):
+        self.dev("one")
+        (self.wt("one") / "sub/.dev").mkdir(parents=True)
+        self.agent("claude", "a", folder=self.wt("one") / "sub")
+        self.certain(1)
+        ids = self.ids()
+        self.go_down()
+        self.reopen()
+        self.back(ids)
+        self.dev("rename", "one", "two", "--yes")
+        self.wait_for(lambda: len(self.starts()) == 3, "it to start again")
+        time.sleep(layouts.EVERY + 1)
+        self.assertEqual(str(self.wt("two") / "sub"), self.windows("two")[1]["panes"][0]["folder"])
+
+    def test_what_was_open_is_not_lost_when_the_worktree_cannot_be_made_again(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.certain(1)
+        ids = self.ids()
+        self.go_down()
+        shutil.rmtree(self.wt("one"))
+        git = self.root / "bin/git"
+        git.write_text(f"""#!/bin/sh
+case " $* " in *" worktree add "*) echo no room >&2; exit 1;; esac
+exec {shutil.which("git")} "$@"
+""")
+        git.chmod(0o755)
+        self.assertIn("no room", self.dev("one", ok=False))
+        git.unlink()
+        self.assertIn("2 windows, 1 agent open before, which wait", self.dev("one"))
+        self.reopen()
+        self.back(ids)
+        self.assertEqual([], [*(self.main / ".git").glob("dev-kept-*")])
+
+    def test_a_tmux_that_has_the_pid_of_one_that_is_gone_is_not_that_one(self):
+        self.dev("one")
+        pid, start = self.sh("tmux", "display-message", "-p", "#{pid} #{start_time}").stdout.split()
+        goes_on = lambda server: layouts.goes_on({"server": server, "session": "$0"}, str(self.root / "nowhere"), {})
+        self.assertEqual([True, False], [goes_on(f"{pid}-{start}"), goes_on(f"{pid}-{int(start) - 4000}")])
