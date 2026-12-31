@@ -10,7 +10,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from cli.restore import asked, opened, size
+from cli.restore import asked, did, opened, size, when
 from cli.worktrees import enter, exclude_dev, open_worktree, reopened
 from common.agents import HcDown, hc_call
 from common.layouts import pending
@@ -83,18 +83,19 @@ def worktrees_of(tree):
     for one in found:
         one["open"], one["agents"], one["failed"] = one["name"] in tree.live, tree.agents.get(one["name"], []), False
         waits = one["listed"] and pending(one["folder"], one["open"], probed)
-        one["waits"] = size(waits["windows"]) if waits else ""
+        one["waits"] = f"{', '.join(filter(None, (when(waits), did(waits['windows']))))}: {size(waits['windows'])}" if waits else ""
+        one["cut"] = bool(waits) and not waits.get("closed")
         one["gone"] = not one["open"] and not os.path.isdir(one["folder"])
     # One whose worktrees could not be listed is not one without: a row says so, and nothing else.
     found += [{"repo": name, "name": slug(name), "label": "worktrees not listed", "main": False, "folder": "", "listed": False,
-               "open": False, "agents": [], "failed": True, "gone": True, "waits": ""} for name in tree.failed if not tree.repos.get(name)]
+               "open": False, "agents": [], "failed": True, "gone": True, "waits": "", "cut": False} for name in tree.failed if not tree.repos.get(name)]
     ranks = {}
     for one in found:
         one["agents"] = sorted(one["agents"], key=lambda agent: agent["state"] != "blocked")
         waits = any(agent["state"] == "blocked" for agent in one["agents"])
         one["rank"] = 0 if waits else 1 if one["open"] or one["agents"] or one["failed"] else 2
         ranks[one["repo"]] = min(one["rank"], ranks.get(one["repo"], 2))
-    return sorted(found, key=lambda one: (one["rank"] == 2, one["rank"] < 2 and ranks[one["repo"]], one["repo"].casefold(),
+    return sorted(found, key=lambda one: (one["rank"] == 2, one["rank"] == 2 and not one["cut"], one["rank"] < 2 and ranks[one["repo"]], one["repo"].casefold(),
                                           one["repo"], one["rank"], not one["main"], one["label"].casefold(), one["name"]))
 
 
@@ -105,7 +106,7 @@ def rows_of(worktrees, words=(), keep=None):
     rows, heading = [], None
     has = lambda *text: all(word in " ".join(text).lower() for word in words)
     for one in worktrees:
-        said = one["repo"], one["name"], one["label"], "" if one["open"] else "no session" if one["agents"] else "closed"
+        said = one["repo"], one["name"], one["label"], "" if one["open"] else "no session" if one["agents"] else "closed, cut off" if one["cut"] else "closed"
         own = {"key": ("worktree", one["repo"], one["name"]), "hit": has(*said), "worktree": one, "agent": None}
         if one["gone"]:
             own["key"], own["hit"] = None, False  # There is nothing to go to but its agents.
@@ -114,8 +115,8 @@ def rows_of(worktrees, words=(), keep=None):
                  for agent in one["agents"]]
         under = [row for row in under if row["hit"] or row["key"] == keep]
         if own["hit"] or under or one["failed"] and has(*said) or own["key"] and own["key"] == keep:
-            if heading != (heading := (one["repo"], one["rank"] == 2)):
-                rows.append({"key": None, "hit": False, "worktree": one, "agent": None, "heading": True})
+            if heading != (heading := (one["repo"], one["rank"] == 2 and (", cut off" if one["cut"] else ", closed"))):
+                rows.append({"key": None, "hit": False, "worktree": one, "agent": None, "heading": one["repo"] + (heading[1] or "")})
             rows += [own, *under]
     return rows
 
@@ -328,7 +329,7 @@ class List:
     def draw_row(self, line, width, row, chosen):
         one, agent, right = row["worktree"], row["agent"], ("", "")
         if row.get("heading"):
-            return self.put(line, 0, one["repo"] + (", closed" if one["rank"] == 2 else ""), "bold", width)
+            return self.put(line, 0, row["heading"], "bold", width)
         if agent:
             kinds = max(len(other["kind"]) for wt in self.worktrees for other in wt["agents"])
             left = f"    {agent['kind']:<{kinds}} {agent['short'] or agent['title']}"
@@ -341,7 +342,7 @@ class List:
             if one["agents"] and not one["open"]:
                 right = "no worktree" if one["gone"] else "no session", "red"
             elif one["waits"]:
-                right = "to restore", "dim"
+                right = "cut off" if one["cut"] else "closed by you", "yellow" if one["cut"] else "dim"
         room = width - len(right[0]) - 2
         left = fit(left, room)
         if chosen:

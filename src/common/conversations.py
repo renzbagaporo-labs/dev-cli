@@ -22,7 +22,7 @@ id>.json, written by the dev that has a pane on the agent, each time it changes.
               unknown     dev cannot tell for this kind of agent
   last      for null, {session, time} of the one to offer, if any, not to take for the one it is in: the last that was certain,
             or for "background" the one that goes on there
-  state     idle, working or blocked, as dev has an agent's, and as it was when it ended; running while nothing tells
+  state     idle, working or blocked, as dev has an agent's, and as it was when it ended; unknown while nothing tells
   ended     null, or {time, reason, exit_code, signal} as herdr-core has them, once it was ended: by dev close, a signal, the
             machine going down. One that you quit has no file any more, a few seconds later: Antigravity and OpenCode end in
             the same way when they get a signal, as when the machine goes down, and then herdr-core goes too.
@@ -46,9 +46,9 @@ import threading
 import time
 from pathlib import Path
 
-from common.agents import TIME, HcDown, agent_word, hc_agents, hc_call, hc_events, options_of, parts_of, returns
+from common.agents import RESUMED, TIME, HcDown, agent_word, hc_agents, hc_binary, hc_call, hc_events, options_of, parts_of, returns
 from common.names import (
-    Titles, agy_folders, agy_open, claude_home, claude_jobs, claude_moved, claude_session, codex_home, codex_log, codex_meta, codex_others, codex_shown, clean, kind_in,
+    Titles, live_agents, agy_folders, agy_open, claude_home, claude_jobs, claude_moved, claude_session, codex_home, codex_log, codex_meta, codex_others, codex_shown, clean, kind_in,
     opencode_db, opencode_sessions, opencode_shown,
 )
 from common.renames import notes_of, read_notes
@@ -562,18 +562,21 @@ def cmd_quit(own):
             (OPEN / f"{own}.json").unlink()
 
 
-def uncovered(own):
-    """Whether nothing keeps the conversation of the running agent with this id, as that of one a release of dev started that
-    kept none."""
-    return bool(own) and not read(own)
+def uncovered(agent):
+    """What to say of an agent, as live_agents has it, whose conversation nothing keeps, "" of any other: one that a release of
+    dev started that kept none, or that runs outside herdr-core, as in a shell whose dev-shell.bash is of before dev had its kind."""
+    if agent["ref"]:
+        return "" if agent["id"] and read(agent["id"]) else ", does not come back after a restart until you quit it and start it again"
+    return ", runs outside herdr-core, so does not come back after a restart" + (
+        " until you quit it and start it in a new window" if agent["kind"] in RESUMED and hc_binary() else "")
 
 
 def cmd_uncovered():
     """dev __uncovered: once a release is installed, say which agents that run it does not bring back."""
     with contextlib.suppress(Fail, HcDown):
-        if count := sum(uncovered(terminal["labels"].get("dev.id")) for terminal in hc_agents()):
-            print(f"dev: agents that run since before dev kept their conversations, {count} of them, come back after a restart "
-                  "only once you quit them and start them again; dev ls -a -l shows which")
+        if count := sum(bool(uncovered(agent)) for agents in live_agents(Titles()).values() for agent in agents):
+            print(f"dev: agents that run since before dev kept their conversations, or outside herdr-core, {count} of them, come back "
+                  "after a restart only once you quit them and start them again, in a new window; dev ls -a -l shows which")
 
 
 def last_of(entry):

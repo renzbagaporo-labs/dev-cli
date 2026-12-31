@@ -16,7 +16,7 @@ from pathlib import Path
 from cli.tell import KINDS
 from common.agents import RESUMED, HcDown, again, cmd_agent, hc_agents, hc_start, name_process, named
 from common.conversations import in_background, last_of, left_behind, on_disk, open_in, read as conversation
-from common.layouts import MARK, agents_in, changed, forget, pending, read, save, take, within
+from common.layouts import MARK, agents_in, changed, forget, lost_in, pending, read, save, take, within
 from common.names import Titles, branch_at, clean
 from common.runtime import ENTRY, SHELLS, Fail, held, signals_as_found, tmux
 from common.sessions import keyed, made_session
@@ -32,6 +32,8 @@ def how(own, path, taken=()):
     """What way_on has, and what the agent did when it was cut off."""
     does, said, words, folder, offer = way_on(own, path, taken)
     cut = {"working": "was at work when it was cut off", "blocked": "was waiting for your answer when it was cut off"}
+    if conversation(own).get("session"):
+        cut["idle"] = "had finished"
     more = cut.get(conversation(own).get("state")) if does != "shown" else ""
     return does, f"{said}; {more}" if more else said, words, folder, offer
 
@@ -78,6 +80,12 @@ def way_on(own, path, taken):
     if session is None:
         return "list", why, PICKS[kind](given), folder, offer
     return "new", "nothing was said in it yet: starts anew", given, folder, ""
+
+
+def lost(pane, kind):
+    """What is said of the agent of this kind that was in the pane, as lost_in has it, and the command for its own list."""
+    why = "it ran since before dev kept conversations" if pane.get("lost") else "it ran outside herdr-core"
+    return f"{KINDS.get(kind, kind)} was here, which dev cannot bring back, as {why}", shlex.join([kind, *PICKS.get(kind, lambda given: given)([])])
 
 
 def of_before(kind, session, path):
@@ -147,6 +155,12 @@ def described(waits, path, by_hand=False):
                     lines.append(f"{indent}dev __attach {conversation(own)['ref']}")
                 elif by_hand and words:
                     lines.append(f"{indent}cd {shlex.quote(folder)} && {shlex.join(words if words[0] == kind else [kind, *words])}")
+            elif kind := lost_in(pane):
+                said, command = lost(pane, kind)
+                wrapped(f"{head}a shell{where}: {said}; its own list has the conversation", first, indent)
+                if by_hand:
+                    lines.append(f"{indent}cd {shlex.quote(folder_of(pane, path))} && {command}")
+                lines += [f"{indent}{shown(line)}" for line in pane.get("ran", ())]
             elif pane.get("ran"):
                 wrapped(f"{head}a shell{where}, with what ran there{'' if by_hand else ', which is not started'}:", first, indent)
                 lines += [f"{indent}{line if by_hand or len(line) < columns - 11 else line[:columns - 14] + '...'}" for line in map(shown, pane["ran"])]
@@ -155,9 +169,30 @@ def described(waits, path, by_hand=False):
     return lines
 
 
+def when(waits):
+    """How what waits came to its end: "cut off", or "closed by you" and when."""
+    return f"closed by you {minute(waits['closed'])}" if waits.get("closed") else "cut off"
+
+
+def minute(time_):
+    return str(time_)[:16].replace("T", " ")
+
+
+def did(windows):
+    """What the agents in windows last did, for those of which it is known: 1 was at work, 2 had finished."""
+    found = [conversation(own).get("state") for own in agents_in(windows)]
+    return ", ".join(f"{found.count(state)} {words}" for state, words in (
+        ("working", "was at work"), ("blocked", "waited for your answer"), ("idle", "had finished")) if state in found)
+
+
+def folder_of(pane, path):
+    """The pane's folder, or the worktree's where that is gone."""
+    return pane["folder"] if os.path.isdir(pane["folder"]) else str(path)
+
+
 def size(windows):
     """What windows are in short: 3 windows, 2 agents."""
-    counts = (len(windows), "window"), (len(agents_in(windows)), "agent")
+    counts = (len(windows), "window"), (len(agents_in(windows)) + sum(bool(lost_in(pane)) for one in windows for pane in one["panes"]), "agent")
     return ", ".join(f"{count} {what}{'s' * (count != 1)}" for count, what in counts if count)
 
 
@@ -167,8 +202,10 @@ def asked(name, path):
     waits = pending(path, bool(keyed(name)))
     if not waits or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return ""
-    since = str(waits.get("time") or "")[:16].replace("T", " ")
-    print(f"{name} had this open{since and f', by its last change of {since}'}:\n")
+    if waits.get("closed"):
+        print(f"{name} was {when(waits)}, with this open:\n")
+    else:
+        print(f"{name} was cut off, with this open by its last change of {minute(waits.get('time'))}:\n")
     print("\n".join(described(waits, path)))
     print()
     while True:
@@ -316,6 +353,9 @@ def cmd_back(path, mark):
         os.environ["PWD"] = folder
     else:
         print(f"dev: {clean(folder)}, where this was, is gone; this is the worktree's folder\n")
+    if kind := lost_in(pane):
+        said, command = lost(pane, kind)
+        print(f"dev: {said}. Its own list has the conversation:\n\n  {command}\n")
     if pane.get("ran"):
         print("dev: this ran here, and is not started again:\n\n" + "\n".join(f"  {shown(line)}" for line in pane["ran"]) + "\n")
     if pane.get("agent"):

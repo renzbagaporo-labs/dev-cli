@@ -10,7 +10,7 @@ from cli.archive import archive_sessions, latest_archive, new_archive
 from cli.branches import born, remove_branch
 from cli.restore import opened
 from common.agents import kill_agents
-from common.conversations import left_running
+from common.conversations import left_running, uncovered
 from common.layouts import forget, save
 from common.names import refuse_running, still_running
 from common.renames import settled
@@ -282,16 +282,18 @@ def close(main, name, open_name, full, force):
     """End the session open_name, that is full or None, which you called name, with force also what runs in it."""
     if not force:
         refuse_running(open_name, name, full, f"tmux session {full} is still running, window.pane and command; dev close -f "
-                                              "ends it anyway:")
+                                              "ends it anyway:", uncovered)
     # An agent outlives its pane in hc: ended with the session, not left running in the background.
     agents = still_running(open_name, full)[0] if force else []
     if full:
         with contextlib.suppress(OSError, Fail):  # It ends all the same.
-            save(full)
+            save(full, closed=True)
         path = next((path for one, _, path in dev_sessions() if one == full), "")
+        gone = [f"{agent['name'] or agent['kind']}" for agent in agents if uncovered(agent)]
         kill_agents(agents)  # First, as Claude Code says only then what it leaves.
         on = left_running(path) if path else ""
-        return end_session([], full, main, f"closed session {full}; the worktree stays, dev opens it again" + (f"\ndev: {on}" if on else ""))
+        return end_session([], full, main, f"closed session {full}; the worktree stays, dev opens it again" + (f"\ndev: {on}" if on else "") + (
+            f"\ndev: {len(gone)} of its agents dev cannot bring back, but its kind's own list has the conversation: {', '.join(gone)}" if gone else ""))
     if not agents:
         raise Fail(f"no open session for {name}; dev ls lists the open ones")
     kill_agents(agents)

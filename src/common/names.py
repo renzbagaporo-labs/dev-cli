@@ -566,18 +566,18 @@ def shown_by(agents):
     return set().union(*(agent["under"] for agent in agents))
 
 
-def still_running(name, full):
+def still_running(name, full, more=lambda agent: ""):
     """(the agents of the session name, what_runs in it), without the agent that runs dev in a pane of its own."""
     if not full and keyed(name):  # That of another repository, which gives its sessions the same names.
         return [], []
     agents = [agent for agent in live_agents(Titles()).get(name, []) if agent["ref"] or agent["pid"] not in ancestors()]
-    return agents, what_runs(full, agents)
+    return agents, what_runs(full, agents, more)
 
 
-def refuse_running(name, wanted, full, message=""):
+def refuse_running(name, wanted, full, message="", more=lambda agent: ""):
     """Fail while something runs in the session name, the open one full or None, that you called wanted; message is for an
     open one."""
-    lines = still_running(name, full)[1]
+    lines = still_running(name, full, more)[1]
     refuse("\n".join(lines), message if full else
            f"{name} has no open session, but these agents run on there; dev __attach <the agent's name> puts this terminal on "
            f"one, and dev close -f {wanted} ends them:")

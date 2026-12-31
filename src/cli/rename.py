@@ -176,7 +176,8 @@ def comes_back(agent, running, doing):
     how = f"; after dev rename, {shlex.join([kind, *RESUMED[kind](own, doing['new'])])} goes on with its conversation" \
         if own and kind != "opencode" else ""
     if agent["state"] != "idle":
-        raise Fail(f"it is {agent['state']}, not idle{how}")
+        why = {"working": "it is at work; wait until it has finished, or quit it", "blocked": "it waits for your answer"}
+        raise Fail(why.get(agent["state"], "nothing tells whether it is idle; quit it") + how)
     if why == "background":
         raise Fail("it was moved to the background with the left arrow, and nothing tells which conversation it shows since. Quit "
                    "it, and after dev rename pick the conversation in the list of claude --resume" + (

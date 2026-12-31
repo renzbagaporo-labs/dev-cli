@@ -173,7 +173,7 @@ dev ls -la
 | `merged` | Non-main worktree whose commits are all in its base and whose base has moved past it (based on last fetch) |
 | `no submodules` | Non-main worktree with `.gitmodules` that has uninitialized top-level submodules |
 | `busy: <names>` | Open session running more than idle shells and agents; shows up to two process names, then `+N` |
-| `<kind>: <state>` | [Agent](#which-agents-there-are) in the session (`idle`, `working`, `blocked`, or `running` when nothing tells) |
+| `<kind>: <state>` | [Agent](#which-agents-there-are) in the session (`idle`, `working`, `blocked`, or `unknown` when nothing tells) |
 | `missing` | Worktree directory (or session path outside a repository) does not exist on disk |
 | `broken` | `git status` failed in the worktree |
 | `not managed by dev` | Non-main worktree not locked by `dev`, or in a copy of a main checkout one of the original's |
@@ -338,12 +338,12 @@ dev close -f feat/my-fix
 When you open a worktree or the main checkout whose session ended with more in it than shells in its folder (an agent, a program, another folder, a window you named, or one with several panes), `dev` shows what that was and asks once:
 
 ```text
-proj/feat had this open, by its last change of 2026-12-31 14:02:
+proj/feat was cut off, with this open by its last change of 2026-12-31 14:02:
 
   0  a shell
   1  api: proj-claude-fix-the-login: goes on with its conversation
-  2  proj-codex-add-tests: not certain which conversation it was in, so its own
-       list opens; likely "Add tests", 01a2cb69-…
+  2  proj-codex-add-tests: not certain which conversation it was in; had
+       finished, so its own list opens; likely "Add tests", 01a2cb69-…
   3  2 panes, 1 beside 2:
      1  a shell in web, with what ran there, which is not started:
           npm run dev
@@ -352,6 +352,9 @@ proj/feat had this open, by its last change of 2026-12-31 14:02:
 Bring it back? [Y/n]
 ```
 
+- A session that you ended yourself, by `dev close` or in a tmux that runs on, is said to be `closed by you`, with the time; anything else, such as a reboot, a crash or `tmux kill-server`, has `cut off` it. `dev ls` and `dev -a` say which as well, and have those cut off first.
+- For each agent it says what that did last, where it is known: it was at work, was waiting for your answer, or had finished. `dev ls -l` says so too, and `dev -a` in its foot.
+- What ran in a shell stays with its pane until something else runs there or you close it, however often the session is brought back.
 - Enter brings it back: the windows in their order, with the names you gave them, their layout, folders, active panes and zoom. A folder that is gone becomes the worktree's.
 - `n` opens a plain session and lets the rest go. All of what was shown is printed once more, with the commands that go on with the agents by hand and those of the programs whole, and stands in the first pane of the new session: `dev` keeps it nowhere else. Ctrl-C opens nothing and loses nothing.
 - Without a terminal to ask on, as from a script, `dev` opens a plain session and says that the rest waits. The next `dev <branch>` on a terminal asks, and then adds it to the open session. `dev ls` (`to restore`, with `-l` what it is) and `dev -a` show where something waits.
@@ -374,7 +377,7 @@ What becomes of each agent:
 | Any other kind, or one started with an option `dev` does not know | Opens a shell with a line that says what ran, and how to resume it where `dev` knows |
 | One you quit yourself (`/exit`, Ctrl-C, Ctrl-D) | Nothing: it is a shell. An agent that ends without an error counts as quit when `herdr-core` goes on for five seconds more, as Antigravity and OpenCode end that way too when the machine goes down; so does one of those two that you end with `kill` |
 | One that crashed or was killed while the session went on | As one that ended, until you run something else in its pane |
-| One `dev` has no record of, as one that has run since before `dev` kept their conversations | Nothing: it is a shell. Quit it and start it again, and it is covered. `dev ls -l` says which these are, and so does `dev update` |
+| One `dev` has no record of, as one that has run since before `dev` kept their conversations, or that runs outside `herdr-core`, as an OpenCode does in a shell you opened before `dev` had it run there | Nothing: it is a shell. The question and the pane say which agent was there, and the command for its own list. Quit such a one and start it again in a new window, and it is covered. `dev ls -l`, `dev close` and `dev update` say which these are |
 
 - One that was at work as it ended, or waited for your answer, is said to have been, in the question and in its pane. It goes on with the conversation and waits there: tell it to go on.
 - An agent is started with the variables a new login shell of yours has. What you set by hand in the old shell, or a virtualenv that was active there, is not among them. When you quit it, you are in a shell.
@@ -424,7 +427,7 @@ proj, closed
   docs/gauge
 ```
 
-- A repository with a blocked agent comes first, and in it the worktree with that agent; closed worktrees come last, below a heading of their own. `●` marks the worktree whose session you are in.
+- A repository with a blocked agent comes first, and in it the worktree with that agent; closed worktrees come last, below headings of their own, first those whose session was cut off with something to restore. `●` marks the worktree whose session you are in.
 - An agent is shown by its kind, its [name without the repository and kind](#agent-names), and its state. The foot has the whole name of the one you chose, for `dev tell`, and its session's title.
 - The list begins at the first blocked agent, else at the worktree you are in. Agents and states are looked at every 2 seconds and worktrees every 10; the choice stays on what you chose, also when it moves in the list or no longer has the words you typed.
 - What you type searches the repository, the worktree's name and branch, the agent's kind, name, title, and state, and `closed`, `no session`, and `no window`. A row has to have every word, in any order.
@@ -568,7 +571,7 @@ When a dev session is open, `dev` serves a web page showing every named reposito
 - The sidebar, the header, and the files show an agent by its logo and its [name without the repository and kind](#agent-names), such as `move-the-gauge-connector`. Its tooltip has its session's whole title and its whole name. An agent outside `herdr-core` has no name and shows its terminal title, else its kind (numbered when several of the same kind in one worktree show the same).
 - The copy button beside an agent in the header copies its whole name, such as `power-board-codex-move-the-gauge-connector`; in the sidebar it appears when you point at the agent or move the focus to it. An agent `dev` did not start in `herdr-core` has no such name and no button.
 - An agent whose turn ended in an error, as at a usage limit, waits at its prompt and is `idle`.
-- `idle`, `working`, and `blocked` states appear for agents `dev` started in `herdr-core`; other agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`) are detected from the tmux session's pane processes and are only `running`.
+- `idle`, `working`, and `blocked` states appear for agents `dev` started in `herdr-core`; other agents (`claude`, `codex`, `agy`, `cursor`, `opencode`, `grok`) are detected from the tmux session's pane processes, and their state is `unknown`.
 - On slow links, image thumbnails lazy-load as cards enter view, two at a time, skipping images over 3 MB, and each image is cached immutably; unchanged `/state` polls return HTTP 304 (a few hundred bytes) and pause while the tab is hidden.
 - If `dev` stops answering, the page displays an offline banner and resumes automatically once `dev` responds again.
 

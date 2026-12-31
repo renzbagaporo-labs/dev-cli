@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from cli.branches import base_of, born, default_ref
-from cli.restore import described, size
+from cli.restore import described, size, when
 from common.conversations import jobs_in, uncovered
 from common.layouts import pending
 from common.names import Titles, live_agents, shown_by, what_runs
@@ -110,20 +110,15 @@ def table(header, rows, details):
             print(f"  {line}")
 
 
-def not_kept(agent):
-    """What dev ls -l says of an agent that would not come back after a restart, "" of any other."""
-    return ", does not come back after a restart until you quit it and start it again" if uncovered(agent["id"]) else ""
-
-
 def busy_state(full, agents, long, details):
     """The busy word and those of agents, its own, for the state column, and with long the detail lines, of the open session
     full, or None: then what runs on without it."""
     names = list(dict.fromkeys(busy(full, besides=shown_by(agents)))) if full else []
     if long and full:
         # The share link on a line of its own, as a long one wraps badly in a column.
-        details.append((full, [page_url(full[3:]), *what_runs(full, agents, not_kept)]))
+        details.append((full, [page_url(full[3:]), *what_runs(full, agents, uncovered)]))
     elif long and agents:
-        details.append((f"{agents[0]['worktree']}, closed", what_runs(None, agents, not_kept)))
+        details.append((f"{agents[0]['worktree']}, closed", what_runs(None, agents, uncovered)))
     words = [(f"{a['kind']}: {a['state']}", "yellow" if a["state"] == "blocked" else "cyan") for a in agents]
     if agents and not full:
         words.insert(0, ("no session", "red"))
@@ -159,7 +154,7 @@ def ls_rows(main, opened, agents, long, details):
                 if unfetched_submodules(path):
                     state.append(("no submodules", "dim"))
         if path in ours and (waits := pending(path, bool(full), probed)):
-            state.append((f"to restore: {size(waits['windows'])}", "cyan"))
+            state.append((f"to restore: {size(waits['windows'])}, {when(waits)}", "cyan" if waits.get("closed") else "yellow"))
             if long:
                 details.append((f"{name}, to restore", described(waits, path)))
         if jobs := jobs_in(path):
@@ -225,4 +220,5 @@ def cmd_ls(long=False, everything=False):
             rows.append([(full[:2], "bold"), (name, None), (path, "dim"), state + busy_state(full, agents.get(name, []), long, details)])
         table(["KEY", "SESSION", "PATH", "STATE"], rows, details)
         return
+    rows.sort(key=lambda row: not any(word.startswith("to restore") and word.endswith("cut off") for word, _ in row[-1]))
     table(["KEY", "WORKTREE", "BRANCH", "AGE"] + ["SIZE", ".DEV"] * long + ["STATE"], rows, details)

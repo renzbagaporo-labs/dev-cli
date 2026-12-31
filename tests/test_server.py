@@ -383,7 +383,7 @@ class ServerTests(DevCase):
         # One dev did not start tells no state, and its title is its pane's.
         self.named_sleeper(self.root / "codex-linux")
         self.type_in_new_window("proj/feat1", f"{self.root}/codex-linux 300")
-        codex = {"kind": "codex", "title": "", "state": "running", "session": "", "pane": "1.0", "name": "", "short": "", "ref": "", "id": ""}
+        codex = {"kind": "codex", "title": "", "state": "unknown", "session": "", "pane": "1.0", "name": "", "short": "", "ref": "", "id": ""}
         self.wait_for(lambda: agents()[1:] == [codex], "the other agent")
         self.write(".codex/session_index.jsonl", {"id": "a", "thread_name": "<b>Sort</b> the parser"})
         self.sh("tmux", "select-pane", "-t", f"={self.full('proj/feat1')}:1.0", "-T", "\u280b <b>Sort</b> the parser | proj")

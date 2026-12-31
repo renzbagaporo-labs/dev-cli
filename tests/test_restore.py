@@ -25,7 +25,7 @@ from support import DEV, DevCase, Terminal, but, fresh
 from test_rename import KEEPS
 
 sys.path.insert(0, str(DEV.parent))
-from common import conversations, layouts  # noqa: E402
+from common import agents, conversations, layouts  # noqa: E402
 
 
 class RestoreCase(DevCase):
@@ -384,7 +384,7 @@ class RestoreTests(RestoreCase):
         self.assertIn("to restore: 4 windows, 2 agents", self.dev("ls"))
         self.assertIn("sleep 4321", self.dev("ls", "-l"))
         said = self.reopen(size=(20, 70))
-        for part in ("proj/one had this open", "1 a: proj-claude-one-1: goes on with its conversation", " in sub: goes on with its conversation",
+        for part in ("proj/one was cut off, with this open by its last change of 2", "1 a: proj-claude-one-1: goes on with its conversation", " in sub: goes on with its conversation",
                      "3 many: 3 panes, (1 above 2) beside 3: 1 a shell in sub, with what ran there, which is not started: sleep 4321",
                      f"2 a shell in {self.main} 3 a shell in {self.main}"):
             self.assertIn(part, said)
@@ -488,7 +488,7 @@ class RestoreTests(RestoreCase):
         self.go_down()
         said = self.reopen(size=(40, 200))
         for part in ("work: proj-claude-one-1: goes on with its conversation; was at work when it was cut off",
-                     "block: proj-claude-one-2: goes on with its conversation; was waiting for your answer when it was cut off 3 rest: proj-claude-one-3: goes on with its conversation Bring"):
+                     "block: proj-claude-one-2: goes on with its conversation; was waiting for your answer when it was cut off 3 rest: proj-claude-one-3: goes on with its conversation; had finished Bring"):
             self.assertIn(part, said)
         self.wait_for(lambda: "was at work when it was cut off" in self.screens(), "it in the pane")
 
@@ -499,13 +499,82 @@ class RestoreTests(RestoreCase):
         ids = self.ids()
         self.go_down()
         terminal = Terminal(self, sys.executable, str(DEV), "-a")
-        self.wait_for(lambda: "to restore" in terminal.text(), "the list")
+        self.wait_for(lambda: "proj, cut off" in terminal.text(), "the list")
         terminal.type("one")
-        self.wait_for(lambda: "2 windows, 1 agent to restore, which Enter asks about" in terminal.text(), "the choice")
+        self.wait_for(lambda: "proj/one: cut off, 1 had finished: 2 windows, 1 agent to restore, which Enter asks about" in terminal.text(), "the choice")
         terminal.type("\r")
         self.wait_for(lambda: "[Y/n]" in terminal.text(), "the question")
         terminal.type("\n")
         self.back(ids)
+
+    def test_what_ran_in_a_shell_stays_with_its_pane_until_something_else_ran_there(self):
+        self.dev("one")
+        self.window("web", line="sleep 4321")
+        self.window("other")
+        ran = lambda: [pane.get("ran") for window in self.windows() for pane in window["panes"]]
+        self.wait_for(lambda: ran() == [None, ["sleep 4321"], None], "the program")
+        for _ in range(2):
+            self.go_down()
+            self.assertIn("with what ran there, which is not started: sleep 4321", self.reopen())
+            self.wait_for(lambda: "not started again:\n\n  sleep 4321" in self.screens() and "restore" not in self.saved(), "it to be back")
+            time.sleep(layouts.EVERY + 1)
+            self.assertEqual([None, ["sleep 4321"], None], ran())
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:web", "sleep 1234", "Enter")
+        self.wait_for(lambda: ran()[1] == ["sleep 1234"], "the other program")
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:web", "C-c")
+        self.wait_for(lambda: ran() == [None, None, None], "nothing to be kept")
+
+    def test_what_you_closed_is_told_from_what_was_cut_off(self):
+        self.dev("other")
+        for name in ("a1", "b2", "c3", "d4"):
+            self.dev(name)
+            self.window("mine", session=name)
+            self.wait_for(lambda: len(self.windows(name)) == 2, "the window")
+        self.dev("close", "b2")
+        self.assertRegex(self.ls()["proj/b2"]["state"], r"to restore: 2 windows, closed by you \d{4}-\d\d-\d\d \d\d:\d\d")
+        self.sh("tmux", "kill-session", "-t", f"={self.full('proj/c3')}")
+        self.assertIn("closed by you", self.ls()["proj/c3"]["state"])
+        self.wait_for(lambda: self.saved("c3").get("closed"), "that to be kept, also for when this tmux is gone")
+        self.go_down()
+        said = {name: row["state"] for name, row in self.ls().items() if "to restore" in row["state"]}
+        self.assertEqual(["proj/a1", "proj/d4"], [name for name, state in said.items() if "cut off" in state])
+        self.assertEqual(["proj/b2", "proj/c3"], [name for name, state in said.items() if "closed by you" in state])
+        order = [line for line in self.dev("ls").splitlines() if "to restore" in line]
+        self.assertEqual(["cut off", "cut off", "closed by", "closed by"], [("cut off" if "cut off" in line else "closed by") for line in order])
+        self.assertRegex(self.reopen("n\n", "b2"), r"proj/b2 was closed by you \S+ \S+, with this open:")
+        self.assertIn("proj/a1 was cut off, with this open by its last change", self.reopen("\n", "a1"))
+        # Opened again, it is closed by you no more.
+        self.wait_for(lambda: self.has_session("proj/a1") and "restore" not in self.saved("a1") and len(self.windows("a1")) == 2, "it to be back")
+        self.go_down()
+        self.assertIn("cut off", self.ls()["proj/a1"]["state"])
+
+    def test_an_agent_dev_cannot_bring_back_is_said_to_have_been_there(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.certain(1)
+        # One in a shell without dev's function for it, as of before dev had one.
+        self.window("b", line=f"PATH={self.root}/bin:$PATH opencode -m x/y")
+        self.wait_for(lambda: len(self.windows()) == 3 and self.windows()[2]["panes"][0].get("ran"), "the one outside")
+        for file in (self.home / ".local/share/dev-cli/conversations").glob("*.json"):  # As when nothing follows it.
+            pid = str(agents.returns(next(iter(self.live().values())))["pid"])
+            os.kill(int(pid), signal.SIGSTOP)
+            self.addCleanup(self.sh, "kill", "-CONT", pid, check=False)
+            self.wait_for(lambda: "T" in self.sh("ps", "-o", "stat=", "-p", pid).stdout, "dev to stand still")
+            file.unlink()
+        self.wait_for(lambda: self.windows()[1]["panes"][0].get("lost") == "claude", "the other")
+        self.assertRegex(self.dev("ls", "-l"), r"opencode  unknown, runs outside herdr-core, so does not come back after a restart until you quit it and "
+                                               "start it in a new window")
+        self.assertRegex(self.sh(sys.executable, str(self.program), "__uncovered").stdout, "outside herdr-core, 2 of them")
+        self.assertIn("runs outside herdr-core", self.dev("close", "one", ok=False))
+        out = self.dev("close", "-f", "one")
+        self.assertIn("2 of its agents dev cannot bring back", out)
+        self.assertIn("to restore: 3 windows, 2 agents, closed by you", self.dev("ls"))
+        said = self.reopen(size=(40, 200))
+        for part in ("1 a: a shell: Claude Code was here, which dev cannot bring back, as it ran since before dev kept conversations",
+                     "2 b: a shell: OpenCode was here, which dev cannot bring back, as it ran outside herdr-core; its own list has the conversation opencode -m x/y"):
+            self.assertIn(part, said)
+        self.wait_for(lambda: "Claude Code was here" in self.screens() and "OpenCode was here" in self.screens(), "the panes to say so")
+        self.assertIn("claude --resume", self.screens())
 
     def test_what_waits_comes_to_a_session_that_is_open_and_again_after_that_ended(self):
         self.dev("one")
@@ -915,7 +984,7 @@ class RestoreTests(RestoreCase):
         self.wait_for(lambda: file.exists() and len(next(iter(json.loads(file.read_text())["open"].values()))["windows"]) == 2, "it to be saved")
         self.dev("close", "main")
         self.dev("name", "other")
-        self.assertIn("other had this open", self.reopen("\n", "main"))
+        self.assertIn("other was cut off, with this open", self.reopen("\n", "main"))
         self.wait_for(lambda: self.full("other") and "restore" not in json.loads(file.read_text()), "it to be back")
         self.assertEqual(2, len(self.sh("tmux", "list-windows", "-t", f"={self.full('other')}").stdout.splitlines()))
 
@@ -1103,14 +1172,15 @@ class ElsewhereTests(RestoreCase):
         self.assertNotIn("does not come back", self.dev("ls", "-l"))
         self.assertEqual("", self.dev("__uncovered"))
         for file in (self.home / ".local/share/dev-cli/conversations").glob("*.json"):  # As when nothing follows it.
-            pid = self.sh("pgrep", "-f", f"{self.program} __agent claude").stdout.split()[0]
+            pid = str(agents.returns(next(iter(self.live().values())))["pid"])
             os.kill(int(pid), signal.SIGSTOP)
             self.addCleanup(self.sh, "kill", "-CONT", pid, check=False)
+            self.wait_for(lambda: "T" in self.sh("ps", "-o", "stat=", "-p", pid).stdout, "dev to stand still")
             file.unlink()
         self.assertIn("idle, does not come back after a restart until you quit it", self.dev("ls", "-l"))
         self.assertIn(name, self.live())
         said = self.sh(sys.executable, str(self.program.with_name("dev-install")), "--copies").stdout
-        self.assertIn("since before dev kept their conversations, 1 of them", said)
+        self.assertIn("since before dev kept their conversations, or outside herdr-core, 1 of them", said)
 
 
 class LeftoverTests(RestoreCase):

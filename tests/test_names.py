@@ -35,7 +35,7 @@ class NameTests(DevCase):
 
     def listed(self):
         """The names dev ls -l shows."""
-        return sorted(re.findall(r"(?m)^  (?:no pane|\d+\.\d+)  (\S+)  (?:idle|working|blocked|running)$", self.dev("ls", "-l")))
+        return sorted(re.findall(r"(?m)^  (?:no pane|\d+\.\d+)  (\S+)  (?:idle|working|blocked|unknown)(?:, .*)?$", self.dev("ls", "-l")))
 
     def shows(self, *names):
         self.wait_for(lambda: self.listed() == sorted(names), f"dev ls -l to show {names}, not {self.listed()}")
@@ -190,7 +190,7 @@ class NameTests(DevCase):
         self.sh("tmux", "send-keys", "-t", pane, f"export PATH={self.root / 'bin'}:$PATH; {sys.executable} {DEV} __agent claude", "Enter")
         self.wait_for(lambda: "proj-claude-two-1" in self.listed(), "the agent")
         self.assertEqual(3, len(self.listed()))
-        self.assertIn("agent: running", self.dev("ls"))  # Of no kind.
+        self.assertIn("agent: unknown", self.dev("ls"))  # Of no kind.
         self.dev("close", "-f", "one")
         self.wait_for(lambda: self.listed() == ["proj-claude-two-1"], "only the other to run")
 
@@ -531,10 +531,10 @@ class NameTests(DevCase):
         self.wait_for(lambda: self.run_with("herdr-core attach dev-claude-1") == 2, "the second attachment")
         self.wait_for(lambda: self.run_with("claude -p look at it"), "the headless run")
         # On macOS sh becomes the shell it stands for, bash say.
-        self.wait_for(lambda: re.fullmatch(r"busy: \w*sh, sleep claude: idle codex: running", self.ls()["proj/one"]["state"]), "each once")
+        self.wait_for(lambda: re.fullmatch(r"busy: \w*sh, sleep claude: idle codex: unknown", self.ls()["proj/one"]["state"]), "each once")
         said = self.dev("close", "one", ok=False)
-        for line in ("1.0  proj-claude-one-1  idle", "3.0  codex  running", f"4.0  sh {self.root}/council.sh", "5.0  sleep 300"):
-            self.assertEqual(1, said.splitlines().count(line), said)
+        for line in ("1.0  proj-claude-one-1  idle", "3.0  codex  unknown", f"4.0  sh {self.root}/council.sh", "5.0  sleep 300"):
+            self.assertEqual(1, sum(one.partition(",")[0] == line for one in said.splitlines()), said)
         self.assertEqual(5, len(said.splitlines()), said)
 
     def test_an_agent_shown_in_another_session_stays_its_own_sessions(self):

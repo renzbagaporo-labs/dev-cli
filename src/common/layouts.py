@@ -14,8 +14,11 @@ ends with it. JSON:
                   zoomed; panes}], in order
                   and panes [{pane, its id in tmux; folder; active; and, where there was more than a shell, agent, the id of one,
                   whose conversation common/conversations.py keeps, or ran, the command lines that ran there; back, its mark
-                  when dev brought it back}]
-  restore         what a session before had, not brought back yet nor declined: {mark, time, folder, windows}
+                  when dev brought it back; lost, the kind of an agent whose conversation nothing keeps; over, true where
+                  ran and lost are what dev did not start again, and nothing else ran there since}]
+    closed          when you ended the session, not there while it is open or when something else ended it
+  restore         what a session before had, not brought back yet nor declined: {mark, time, closed, folder, windows}, closed ""
+                  where something was cut off
 
 What ends as a whole, by tmux kill-session or as the machine goes down, is to be seen in what was there last. So what vanishes
 is only taken for closed by you once the rest has been there for SETTLE seconds since."""
@@ -33,7 +36,7 @@ import sys
 import time
 from pathlib import Path
 
-from common.agents import HEADLESS, TIME, HcDown, hc_agents, hc_call, parts_of, without_prompts
+from common.agents import HEADLESS, TIME, HcDown, hc_agents, hc_call, headless, parts_of, without_prompts
 from common.conversations import OPEN, read as conversation
 from common.names import kind_in, program_at
 from common.renames import notes_of, read_notes, take_agent
@@ -187,22 +190,29 @@ class Keeper:
     def pane(self, look, row, before, marked, agents, at_once):
         pid, mark = row["pane_pid"], re.search(rf" __back .* ({MARK})\W*$", row.get("pane_start_command", ""))
         pane = {"pane": row["pane_id"], "folder": row.get("pane_current_path", ""), "active": row["pane_active"] == "1"}
-        own = agents.get(look.shown(pid))
+        ref = look.shown(pid)
+        own = agents.get(ref)
+        if mark and not before:
+            before = left_there(marked.get(mark[1], {}))
         if mark:
             pane["back"] = mark[1]
         if mark and not own:
             words = look.commands.get(pid, [])
             if "__back" in words or Path((words or ["tmux"])[0]).name.startswith("tmux"):  # It has not come to its shell yet.
-                what = marked.get(mark[1], {})
-                return {**pane, **{key: what[key] for key in ("agent", "ran", "folder") if key in what}}
+                what = left_there(marked.get(mark[1], {}))
+                return {**pane, **{key: what[key] for key in ("agent", "ran", "lost", "over", "folder") if key in what}}
         if own:
             return {**pane, "agent": own}
+        if of := re.match(r"dev-([a-z]+)-", ref):
+            return {**pane, "lost": of[1]}
         programs = look.programs(pid)
         ran = [shlex.join(without_prompt(words)) for one in programs if (at_once or one in self.seen)
                and (words := list(filter(None, commandline(one))))]
         self.seen.update(programs)
         if not ran and (own := before.get("agent")) and conversation(own):
             return {**pane, "agent": own}  # It was ended, but not by you, who would have quit it; and you went on with nothing else.
+        if not ran and before.get("over"):
+            return {**pane, **{key: before[key] for key in ("ran", "lost", "over") if key in before}}
         return {**pane, **({"ran": ran} if ran else {})}
 
     def saved_as(self, look, one, saved, at_once=False):
@@ -217,6 +227,20 @@ class Keeper:
             live = running()
             loose = [own for own in loose if own in (state_of(saved, one).get("loose", []) if live is None else live)]
         return {"server": one["server"], "folder": one["folder"], "windows": windows, "loose": loose}
+
+
+def left_there(pane):
+    """The pane as it is once dev has brought it back, in which nothing it does not start runs."""
+    return {**pane, "over": True} if pane.get("ran") or pane.get("lost") else pane
+
+
+def lost_in(pane):
+    """The kind of the agent that was in the pane and that dev cannot bring back, "" without one."""
+    for line in pane.get("ran", ()):
+        words = shlex.split(line)
+        if (kind := kind_in(words)) and not headless(kind, words[program_at(words) + 1:]):
+            return kind
+    return pane.get("lost", "")
 
 
 def state_of(saved, one):
@@ -270,7 +294,8 @@ def agents_of(state):
 def says(windows, folder):
     """Whether windows are more than shells in the folder, each in a window you gave no name."""
     panes = [pane for window in windows for pane in window["panes"]]
-    return any(window.get("name") or len(window["panes"]) > 1 for window in windows) or any(pane.get("agent") or pane.get("ran") or not same(pane["folder"] or folder, folder) for pane in panes)
+    return any(window.get("name") or len(window["panes"]) > 1 for window in windows) or any(
+        pane.get("agent") or pane.get("ran") or pane.get("lost") or not same(pane["folder"] or folder, folder) for pane in panes)
 
 
 def within(folder, root, path):
@@ -299,19 +324,23 @@ def pending(path, opened, probed=None):
     has. probed is as goes_on has it, for who asks for several."""
     saved, probed = read(path), {} if probed is None else probed
     left, states = saved.get("restore"), saved.get("open", {})
+    closed = [left.get("closed", "")] if left else []  # Of each part when you closed it, "" for one that was cut off.
     on = {socket for socket, state in states.items() if goes_on(state, socket, probed)}
     shown = {own for socket in on for own in agents_of(states[socket])}
     windows, times = [], [left["time"]] if left else []
-    for state in (state for socket, state in states.items() if socket not in on):
+    for socket, state in ((socket, state) for socket, state in states.items() if socket not in on):
         loose = [own for own in state["loose"] if own not in shown]
         if loose or says(state["windows"], state["folder"]):
             windows += placed(state["windows"], state["folder"], path)
             windows += map(alone, loose)
             times.append(state["time"])
+            by_you = any(one.startswith(f"{state['server']} ") for one in probed[socket] or ())  # The others there go on.
+            closed.append(state.get("closed") or (state["time"] if by_you else ""))
             shown |= {*loose}
     if more := [own for own in left_waiting(path) if own not in agents_in(windows + (left["windows"] if left else []))]:
         windows += map(alone, more)
         times.append(max(str(conversation(own).get("time") or "") for own in more))
+        closed.append("")
     if not (left or windows):
         return None
     begun = placed(left["windows"], left["folder"], path) if left else []
@@ -330,7 +359,7 @@ def pending(path, opened, probed=None):
     for window in windows:
         panes = []
         for pane in window["panes"]:
-            pane = {key: value for key, value in pane.items() if key in ("folder", "active", "agent", "ran")}
+            pane = {key: value for key, value in pane.items() if key in ("folder", "active", "agent", "ran", "lost")}
             if (own := pane.get("agent")) and (own in seen or not conversation(own)):
                 del pane["agent"]
             seen.add(own)
@@ -339,7 +368,8 @@ def pending(path, opened, probed=None):
     same_one = left and (opened or windows == begun)
     if not same_one and not says(found, path):
         return None
-    return {"mark": left["mark"] if same_one else secrets.token_hex(4), "time": max(times), "folder": str(path), "windows": found}
+    return {"mark": left["mark"] if same_one else secrets.token_hex(4), "time": max(times), "closed": max(closed) if all(closed) else "",
+            "folder": str(path), "windows": found}
 
 
 def placed(windows, root, path):
@@ -363,19 +393,21 @@ def take(path, opened=False):
     return waits
 
 
-def put_state(saved, socket, own, state):
-    """Have saved say that the session with the id own in the server at the socket has the state."""
-    saved.setdefault("open", {})[socket] = {**state, "session": own, "time": time.strftime(TIME)}
+def put_state(saved, socket, own, state, closed=False):
+    """Have saved say that the session with the id own in the server at the socket has the state, and closed that you end it."""
+    now = time.strftime(TIME)
+    saved.setdefault("open", {})[socket] = {**state, "session": own, "time": now, **({"closed": now} if closed else {})}
 
 
-def save(full, done=False):
-    """Save what the session full has open now, without waiting for what vanished; done lets what waited to be brought back go."""
+def save(full, done=False, closed=False):
+    """Save what the session full has open now, without waiting for what vanished; done lets what waited to be brought back go,
+    and closed says that you end it."""
     look = Look()
     one, own = next(((one, own) for own, one in (look.sessions or {}).items() if one["full"] == full), (None, ""))
     if one:
         look.scan()
         with changed(one["folder"]) as saved:
-            put_state(saved, one["socket"], own, Keeper().saved_as(look, one, saved, at_once=True))
+            put_state(saved, one["socket"], own, Keeper().saved_as(look, one, saved, at_once=True), closed)
             if done:
                 saved.pop("restore", None)
 
@@ -401,7 +433,8 @@ def rows(windows):
 def vanished(before, now):
     """Whether a pane, or what ran in it, that was in the windows before is not in those now."""
     there = {pane["pane"]: pane for window in now for pane in window["panes"]}
-    return any(pane["pane"] not in there or pane.get("ran") and not (there[pane["pane"]].get("ran") or there[pane["pane"]].get("agent"))
+    does = lambda pane, *more: any(map(pane.get, ("ran", "lost", *more)))
+    return any(pane["pane"] not in there or does(pane) and not does(there[pane["pane"]], "agent")
                for window in before for pane in window["panes"])
 
 
@@ -416,14 +449,17 @@ class Saving:
     def __init__(self):
         self.keeper, self.last, self.scanned, self.waiting = Keeper(), (None, None), 0, {}
         self.swept = time.monotonic()
+        self.open, self.gone = {}, {}  # {id: a session}, as last seen, and those that ended since, with when.
         self.once_more = False  # After a change, for a program to be seen twice.
 
     def step(self):
-        """Look, and save what changed; whether a session of dev's is open."""
+        """Look, and save what changed; whether a session of dev's is open, or has ended just now."""
         look, now = Look(), time.monotonic()
         if look.sessions is None:  # The server is gone, and all ended with it.
-            self.waiting = {}
+            self.waiting, self.gone = {}, {}
             return False
+        self.gone.update({own: (one, now) for own, one in self.open.items() if own not in look.sessions})
+        self.open = look.sessions
         kept = OPEN.stat().st_mtime_ns if OPEN.is_dir() else 0
         said = json.dumps(look.raw), kept
         fresh = said != self.last[0]
@@ -443,12 +479,18 @@ class Saving:
                         if state_of(saved, one) == before:  # Else dev close has saved it, or it waits to be brought back.
                             put_state(saved, one["socket"], own, state)
             self.keeper.seen &= look.commands.keys()
+        for own, (one, since) in [*self.gone.items()]:  # By you, as tmux goes on without it: a machine that goes down ends that soon.
+            if now - since >= SETTLE and own not in self.waiting:
+                del self.gone[own]
+                with contextlib.suppress(OSError), changed(one["folder"]) as saved:
+                    if (state := state_of(saved, one)) and (state["server"], state["session"]) == (one["server"], own):
+                        state.setdefault("closed", state["time"])
         if now - self.swept >= SWEEP and not self.waiting:
             self.swept = now
             for one in look.sessions.values():  # As of an agent that ended without a pane, or in one where you went on.
                 with contextlib.suppress(OSError, Fail):  # When herdr-core does not say which run, the next time.
                     os.path.isdir(one["folder"]) and forget(one["full"][3:], one["folder"])
-        return bool(look.sessions)
+        return bool(look.sessions or self.gone)
 
     def session(self, look, own, one, now):
         if not os.path.isdir(one["folder"]):
@@ -459,6 +501,11 @@ class Saving:
             take(one["folder"])  # That of a session before, for which nothing took it.
             saved, was = read(one["folder"]), {}
         state = self.keeper.saved_as(look, one, saved)
+        if was.get("closed"):  # dev close is about to end it.
+            with contextlib.suppress(OSError):
+                if time.time() - file_of(one["folder"]).stat().st_mtime < SETTLE:
+                    self.last = None, None
+                    return
         fewer_in = lambda before: vanished(before["windows"], state["windows"]) or bool(unloosed(before, state))
         if was and fewer_in(was):
             _, waits, since, _ = self.waiting.get(own, (None, None, now, None))
@@ -468,7 +515,7 @@ class Saving:
                 return
         self.waiting.pop(own, None)
         file = file_of(one["folder"])
-        if was and rows(was["windows"]) == rows(state["windows"]) and (was["loose"], was["folder"]) == (state["loose"], state["folder"]):
+        if was and not was.get("closed") and rows(was["windows"]) == rows(state["windows"]) and (was["loose"], was["folder"]) == (state["loose"], state["folder"]):
             return
         with changed(one["folder"]) as saved:
             # Another dev may have saved since this looked, as once it brought all back: then the next look tells. The clock of

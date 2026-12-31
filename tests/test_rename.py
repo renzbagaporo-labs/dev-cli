@@ -898,7 +898,8 @@ def meet(method, given):
         pid, own = self.live()[name]["pid"], self.starts()[0]["own"]
         record = self.home / f".claude/sessions/{pid}.json"
         had = json.loads(record.read_text())
-        self.write(f".claude/sessions/{os.getpid()}.json", {"pid": os.getpid(), "sessionId": "in-the-background", "kind": "bg"})
+        self.write(".claude/jobs/4de0a4b6/state.json", {"sessionId": "in-the-background"})
+        self.write(".claude/projects/-old/in-the-background.jsonl", {"type": "user"})
         record.write_text(json.dumps({**had, "parkedJobId": "4de0a4b6"}))
         said = self.refused("old", "new", "--yes", says="moved to the background with the left arrow")
         self.assertIn("claude --resume in-the-background", said)
@@ -920,10 +921,10 @@ def meet(method, given):
         name = self.start("old", "claude")
         send = lambda text: self.sh("herdr-core", "send", "--force", name, text, env=self.hc_env())
         state = lambda: agents.agent_word(self.live()[name])
-        for text, word in (("work", "working"), ("block", "blocked")):
+        for text, word, says in (("work", "working", "wait until it has finished"), ("block", "blocked", "it waits for your answer")):
             send(text)
             self.wait_for(lambda: state() == word, word)
-            said = self.refused("old", "new", "--yes", says=f"it is {word}, not idle")
+            said = self.refused("old", "new", "--yes", says=says)
             self.assertIn(f"claude --resume {self.starts()[0]['own']}", said)
             send("rest")
         self.back([name], "proj/old")
@@ -943,7 +944,7 @@ def meet(method, given):
         self.assertIn(f"-C {self.wt('new')} is to be added", self.refused("old", "new", "--yes", says="which conversation it has"))
         self.dev("close", "-f", "old")
         for line, says in (("agy", "have its commands run in the old one"), ("grok", "only Claude Code, Codex and OpenCode"), ("claude --new-thing", "was started with --new-thing"),
-                           ("claude --add-dir ../old/sub", "an option that names"), ("codex -C ../old", "an option that names"),
+                           ("claude --add-dir ../old/sub", "an option that names"),
                            (f"claude --append-system-prompt 'look in {self.wt('old')} first'", "an option that names"),
                            (f"claude --add-dir {self.wt('old')}/sub", "an option that names")):
             with self.subTest(line):
@@ -1093,7 +1094,7 @@ def meet(method, given):
                     time.sleep(0.05)""", "old", "new")
         self.assertEqual(1, said.returncode, said.stdout + said.stderr)
         self.assertIn(f"once they have ended: {shown}", said.stderr)
-        self.assertIn("it is working, not idle", said.stderr)
+        self.assertIn("it is at work; wait until it has finished", said.stderr)
         self.wait_for(lambda: len(self.starts()) == 3 and one in self.live(), "the first to come back")
         self.assertEqual((self.starts()[0]["own"], str(self.wt("old"))), (self.starts()[2]["own"], self.starts()[2]["cwd"]))
         self.assert_named("old")

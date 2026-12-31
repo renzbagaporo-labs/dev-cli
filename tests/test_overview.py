@@ -31,7 +31,7 @@ class Choice(unittest.TestCase):
     def there(self, *names, agents=()):
         """Have the feed bring open worktrees with these names, each with agents."""
         self.feed.worktrees = [{"repo": "proj", "name": f"proj/{name}", "label": name, "main": False, "folder": "/", "listed": True,
-                                "failed": False, "open": True, "gone": False, "waits": "", "rank": 1, "agents": [
+                                "failed": False, "open": True, "gone": False, "waits": "", "cut": False, "rank": 1, "agents": [
                                     {"ref": ref, "at": "", "pane": "", "kind": "claude", "name": ref, "short": ref, "title": "", "state": "idle"}
                                     for ref in agents]} for name in names]
         self.feed.fresh.set()
