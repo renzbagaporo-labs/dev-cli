@@ -431,7 +431,7 @@ def agent_back(own, path):
     print(f"dev: {name}: {said}{left_at(own, does)}\n")
     typed = f"  cd {shlex.quote(folder)} && {shlex.join(words if words[:1] == [kind] else [kind, *words])}\n"
     if does == "shell":
-        if kind != "opencode" and (file := notes_of(path)):  # Any other goes on by hand from where it was.
+        if words and kind != "opencode" and (file := notes_of(path)):  # Any other goes on by hand, by what is printed.
             with held("agents"):
                 take_agent(file, own)
         return print(typed) if words else None
