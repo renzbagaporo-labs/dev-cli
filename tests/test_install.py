@@ -632,7 +632,7 @@ class PrivateTests(InstallCase):
                     return self.say(test.refuses, **test.also)
                 if path == f"{base}/releases?per_page=1":
                     return self.say(200, b"[]")
-                if path == f"{base}/contents/src/dev-install":
+                if path == f"{base}/contents/src/dev-install" and self.headers.get("Accept") == "application/vnd.github.raw+json":
                     return self.say(200, test.program.read_bytes())
                 last = test.github / "latest"
                 if path == f"{base}/releases/latest" and last.exists():
@@ -882,29 +882,58 @@ class PrivateTests(InstallCase):
         self.assertIn(str(self.token), self.install(ok=False, env={"GH_TOKEN": self.SECRET}))
         self.assertEqual([], self.asked)
 
-    def test_the_commands_the_docs_have_for_a_first_install(self):
+    def test_the_commands_the_readme_has_for_a_first_install(self):
         self.private()
         self.release("v1")
-        for file in ("README.md", "docs/reference.md"):
-            blocks = [block.split("```")[0] for block in (REPO / file).read_text().split("```bash\n")[1:]]
-            [by_gh] = [block for block in blocks if "gh release download" in block]
-            keep, by_curl = [block for block in blocks if "/github-token" in block]
-            self.gh(f'case "$1" in auth) echo {self.SECRET};; release) cat "{self.program}";; esac')
-            self.token.unlink(missing_ok=True)
-            self.sh("bash", "-euc", by_gh)
-            self.assert_installed("v1")
-            self.assertIn(f"release download --repo {self.REPO} --pattern dev-install --output -\n", (self.root / "gh.txt").read_text())
-            self.gh()
+        blocks = [block.split("```")[0] for block in (REPO / "README.md").read_text().split("```bash\n")[1:]]
+        [by_gh] = [block for block in blocks if "gh release download" in block]
+        keep, by_curl = [block for block in blocks if "/github-token" in block]
+        run = lambda block, **given: self.sh("bash", "-euc", f"set -o pipefail\n{block.replace('https://api.github.com', self.api)}", **given)
+
+        def updating(block):
+            self.assertTrue(block.endswith("| python3 -\n"))
+            return block.replace("python3 -\n", "python3 - --update\n")
+
+        def gone():
             self.link.unlink()
             shutil.rmtree(self.releases)
-            self.put("bin/curl", f'#!/bin/sh\necho "$*" >>"{self.root}/argv.txt"\nPATH="{os.environ["PATH"]}" exec curl "$@"\n')
-            self.sh("bash", "-euc", keep, given=f"{self.SECRET}\n")
-            self.sh("bash", "-euc", "set -o pipefail\n" + by_curl.replace("https://api.github.com", self.api))
-            self.assert_installed("v1")
-            self.assertEqual((f"{self.SECRET}\n", 0o600), (self.token.read_text(), self.token.stat().st_mode & 0o777))
-            self.assertNotIn(self.SECRET, (self.root / "argv.txt").read_text())
-            self.link.unlink()
-            shutil.rmtree(self.releases)
+
+        self.gh(f'case "$1" in auth) echo {self.SECRET};; release) cat "{self.program}";; esac')
+        run(by_gh)
+        self.assert_installed("v1")
+        self.assertIn(f"release download --repo {self.REPO} --pattern dev-install --output -\n", (self.root / "gh.txt").read_text())
+        # Over an installed one, and with a pin.
+        self.install("--tag", "v1")
+        self.release("v2")
+        self.assertIn("pinned to v1", self.sh("bash", "-uc", updating(by_gh), check=False).stderr)
+        run(by_gh)
+        self.assert_installed("v1")
+        run(updating(by_gh))
+        self.assert_installed("v2")
+        gone()
+        run(updating(by_gh))
+        self.assert_installed("v2")
+        # With curl, a file of before that others can read, and a repository that has another name since.
+        self.gh()
+        self.put("bin/curl", f'#!/bin/sh\necho "$*" >>"{self.root}/argv.txt"\nPATH="{os.environ["PATH"]}" exec curl "$@"\n')
+        self.token.touch()
+        self.token.chmod(0o644)
+        for self.moved, typed in ((False, f"{self.SECRET}\n"), (True, f"\n  {self.SECRET} \n\n")):
+            with self.subTest(typed=typed):
+                gone()
+                self.assertTrue(keep.endswith("\ncat > ~/.config/dev-cli/github-token\n"), "last, or it takes what is pasted after it")
+                run(keep, given=typed)
+                self.assertEqual((typed, 0o600), (self.token.read_text(), self.token.stat().st_mode & 0o777))
+                run(by_curl)
+                self.assert_installed("v2")
+        self.assertIn("/repositories/1/contents/src/dev-install", [path for path, _ in self.asked])
+        self.assertNotIn(self.SECRET, (self.root / "argv.txt").read_text())
+
+    def test_the_api_is_asked_through_the_environments_proxy(self):
+        self.token.write_text(self.SECRET)
+        self.program.write_text(self.program.read_text().replace(f'"{self.api}"', '"http://api.example.invalid"'))
+        self.install(ok=False, env={"http_proxy": self.api})
+        self.assertIn(f"http://api.example.invalid/repos/{self.REPO}/releases/latest", [path for path, _ in self.asked])
 
 
 class RunningTests(InstallCase):

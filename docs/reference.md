@@ -752,6 +752,7 @@ dev update
 - `dev update` installs the latest release and reports which release it replaced, or reports that the latest release is already installed; `dev` never checks for updates on its own.
 - `dev-install --tag <tag>` installs that release (older or newer) and pins it in `$XDG_CONFIG_HOME/dev-cli/pin.json`, causing `dev update` to refuse.
 - Running `dev-install` without `--tag` clears `pin.json`, keeps the currently installed release (repairing any missing or modified files), and installs the latest release only when none is installed.
+- `dev-install --update` is what `dev update` runs: it installs the latest release over the installed one, or as the first, and refuses while one is pinned.
 - To roll back a broken release, run `dev-install --tag <previous-tag>` from the previous release's folder still kept in `releases/`.
 - `dev --version` prints the installed release tag (or `no release: run from a checkout` when run from a source checkout).
 
@@ -783,32 +784,7 @@ scripts/build_release.py v1.0.0 /tmp/dev-release
 
 ### A private repository
 
-While the repository is private, GitHub gives its releases only for a token with read access to the contents of `renzbagaporo-labs/dev-cli`. With [`gh`](https://cli.github.com) signed in (`gh auth login`), install with:
-
-```bash
-gh release download \
-  --repo renzbagaporo-labs/dev-cli \
-  --pattern dev-install --output - \
-  | python3 -
-```
-
-Without `gh`, put a token in `~/.config/dev-cli/github-token`: run this, paste the token, and press Enter and Ctrl-D:
-
-```bash
-mkdir -p ~/.config/dev-cli
-(umask 077; cat > ~/.config/dev-cli/github-token)
-```
-
-Then this fetches `dev-install` from the repository's default branch and runs it. `curl` gets the token on its standard input, as others on the machine can see its arguments:
-
-```bash
-sed 's/^/Authorization: Bearer /' \
-  ~/.config/dev-cli/github-token \
-  | curl -fsS -H @- \
-  -H 'Accept: application/vnd.github.raw+json' \
-  https://api.github.com/repos/renzbagaporo-labs/dev-cli/contents/src/dev-install \
-  | python3 -
-```
+While the repository is private, GitHub gives its releases only for a token with read access to its contents. The README has [the commands for a first install](../README.md#requirements-and-install) with one.
 
 `dev-install`, and `dev update`, which runs it, take the first token there is:
 
@@ -819,8 +795,8 @@ sed 's/^/Authorization: Bearer /' \
 An empty one counts as none. A fine-grained token needs read access to **Contents** of the repository, a classic one the scope `repo`.
 
 - With a token they ask GitHub's API; without one, the public release pages, which works while the repository is public. When those are not there, they say that the repository may be private.
-- When GitHub refuses a token, they say where it came from and stop. They try no other, and not the public pages.
-- The token goes only to `https://api.github.com`: not to the host GitHub redirects a download to, not to `herdr-core`'s, and not to `DEV_RELEASES_URL`, with which none is looked for. They do not print it, hand it to a program, or write it anywhere.
+- When GitHub refuses a token, they say where it came from and stop. They try no other, and not the public pages. A token in the file goes before the others.
+- The token goes only to `https://api.github.com`, also when that leads on to itself, as for a renamed repository: not to the host GitHub redirects a download to, not to `herdr-core`'s, and not to `DEV_RELEASES_URL`, with which none is looked for. They do not print it, hand it to a program, or write it anywhere.
 - Of `dev`, only `dev update` contacts GitHub's releases and `herdr-core`'s host, and only it and `dev-install` look for the token or need it. Everything else works without one; `git` fetches with its own credentials.
 
 ## Reference tables
@@ -879,7 +855,7 @@ An empty one counts as none. A fine-grained token needs read access to **Content
 | `$XDG_CONFIG_HOME/dev-cli/password` | Hash of the password `dev login` set |
 | `$XDG_CONFIG_HOME/dev-cli/devices` | [Devices](#approved-devices) that are not asked for it |
 | `$XDG_CONFIG_HOME/dev-cli/pin.json` | Pinned release tag written by `dev-install --tag` |
-| `$XDG_CONFIG_HOME/dev-cli/github-token` | A GitHub token you put there for `dev-install` and `dev update` ([a private repository](#a-private-repository)); keep it readable by you alone |
+| `$XDG_CONFIG_HOME/dev-cli/github-token` | A GitHub token you put there for `dev-install` and `dev update` ([a private repository](#a-private-repository)); keep it readable by you alone (`chmod 600`) |
 | `$XDG_CONFIG_HOME/dev-cli/hooks/<repo>` | Optional executable hook run in each new worktree |
 | `$XDG_STATE_HOME/dev-cli/hc/core.sock` | Unix socket of `dev`'s `herdr-core` server |
 | `~/.agents/skills/dev-share/SKILL.md` | `dev-share` skill installed by `dev-install` |

@@ -85,21 +85,25 @@ Without `gh`, put a token in `~/.config/dev-cli/github-token`: run this, paste t
 
 ```bash
 mkdir -p ~/.config/dev-cli
-(umask 077; cat > ~/.config/dev-cli/github-token)
+touch ~/.config/dev-cli/github-token
+chmod 600 ~/.config/dev-cli/github-token
+cat > ~/.config/dev-cli/github-token
 ```
 
 Then this fetches `dev-install` from the repository's default branch and runs it. `curl` gets the token on its standard input, as others on the machine can see its arguments:
 
 ```bash
-sed 's/^/Authorization: Bearer /' \
+awk 'NF {print "Authorization: Bearer " $1; exit}' \
   ~/.config/dev-cli/github-token \
-  | curl -fsS -H @- \
+  | curl -fsSL -H @- \
   -H 'Accept: application/vnd.github.raw+json' \
   https://api.github.com/repos/renzbagaporo-labs/dev-cli/contents/src/dev-install \
   | python3 -
 ```
 
 Only `dev-install`, and `dev update`, which runs it, look for the token; everything else `dev` does works without one. [docs/reference.md](docs/reference.md#a-private-repository) says where they look.
+
+Where a release is installed already, each of these commands leaves it as it is and removes a pin. To go to the latest release with one, as when the installed `dev update` cannot, end it with `python3 - --update` in place of `python3 -`. That refuses while a release is pinned; the command as it stands removes the pin first.
 
 `dev-install` installs the release under `~/.local/share/dev-cli/releases/<tag>/`, symlinks `~/.local/bin/dev`, downloads the pinned `herdr-core` binary (prebuilt for `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, and `macos-aarch64`; on other platforms `dev` works without it), and writes bash completion and the `dev-share` agent skill.
 
@@ -223,7 +227,7 @@ To build release artifacts (`dev-cli.tar.gz`, `dev-install`, and `SHA256SUMS`) l
 scripts/build_release.py v0.1.0 /tmp/dev-release
 ```
 
-To publish a release, push a `v*` tag; GitHub Actions runs the Linux and macOS tests and publishes the release with commit subjects since the previous tag as notes:
+To publish a release, push a `v*` tag; GitHub Actions runs the tests, those on macOS only in a public repository, and publishes the release with commit subjects since the previous tag as notes:
 
 ```bash
 git tag v0.1.0
