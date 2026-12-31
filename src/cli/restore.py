@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from cli.tell import KINDS
 from common.agents import RESUMED, HcDown, again, cmd_agent, hc_agents, hc_start, name_process, named
 from common.conversations import left_behind, on_disk, open_in, read as conversation, take_along
 from common.layouts import MARK, agents_in, changed, forget, pending, read, save
@@ -17,7 +18,6 @@ from common.names import Titles, clean
 from common.runtime import ENTRY, SHELLS, Fail, held, tmux
 from common.sessions import keyed, made_session
 
-NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity", "opencode": "OpenCode"}
 brought = set()  # The sessions this dev brought something back in, whose agents may not be in their panes yet.
 # What opens an agent's own list of its conversations, with the options it was started with; OpenCode has it only inside.
 PICKS = {"claude": lambda given: ["--resume", *given], "codex": lambda given: ["resume", *given],
@@ -37,7 +37,7 @@ def how(own, path, taken=()):
     except Fail as error:
         return "shell", str(error), [], folder, ""
     if kind not in RESUMED:
-        return "shell", f"dev cannot tell which conversation {NAMES.get(kind, kind)} was in", [kind], folder, ""
+        return "shell", f"dev cannot tell which conversation {KINDS.get(kind, kind)} was in", [kind], folder, ""
     offer = (entry.get("last") or {}).get("session") or ""
     why = "not certain which conversation it was in"
     if session and not on_disk(kind, session):
@@ -271,7 +271,7 @@ def agent_back(own, path):
             print(f"Likely it was {title_of(kind, offer)}.")
             likely = ", y this one"
         try:
-            answer = input(f"Enter opens {NAMES[kind]}{', where /sessions has its list' if kind == 'opencode' else chr(39) + 's own list'}"
+            answer = input(f"Enter opens {KINDS[kind]}{', where /sessions has its list' if kind == 'opencode' else chr(39) + 's own list'}"
                            f"{likely}, Ctrl-C a shell: ").strip().lower()
         except EOFError:
             return print("\n" + typed)

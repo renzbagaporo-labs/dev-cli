@@ -20,7 +20,7 @@ from common.sharing import open_file, share_file
 
 MESSAGE_MAX = 20000  # Characters; more is for a file.
 SEEN = 6  # Seconds Claude Code has to take a message in.
-KINDS = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
+KINDS = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity", "opencode": "OpenCode"}
 
 
 def former():

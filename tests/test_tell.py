@@ -89,7 +89,7 @@ META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontex
 
 
 def an_agent(ref, name="", worktree="proj/one", first="", kind=""):
-    kind = kind or re.search("claude|codex|agy", ref)[0]
+    kind = kind or re.search("claude|codex|agy|opencode", ref)[0]
     return {"ref": ref, "name": name or ref, "worktree": worktree, "kind": kind, "state": "idle", "id": f"id-{ref}", "first": first or ref, "pid": "1"}
 
 
@@ -371,7 +371,7 @@ class TellTests(DevCase):
 
     def test_nothing_is_sent_to_an_agent_that_cannot_take_it_or_whose_session_is_not_certain(self):
         (self.root / "a.txt").write_text("a")
-        for branch, kind, marks, why in (("agy", "agy", (), "Antigravity"), ("early", "claude", ("none",), "no session yet"),
+        for branch, kind, marks, why in (("agy", "agy", (), "Antigravity"), ("open", "opencode", (), "is OpenCode"), ("early", "claude", ("none",), "no session yet"),
                                          ("forked", "codex", ("fork",), "have or had one name"), ("first", "codex", ("first",), "first prompt"),
                                          ("elsewhere", "codex", ("none",), "open in another Codex")):
             name = self.started(branch, kind, marks=marks)
