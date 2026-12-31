@@ -597,7 +597,7 @@ class PrivateTests(InstallCase):
     """The releases of a private repository, by GitHub's API. dev-install has no setting for where that is, so these run a copy
     of it, and releases with one, that has the stand-ins' addresses in place of GitHub's."""
     REPO, SECRET = "renzbagaporo-labs/dev-cli", "github_pat_S3cretT0ken"
-    NEEDS = "It has to be valid and have read access to the contents of that repository. Another one put in {} goes before those of other places"
+    NEEDS = "It has to be valid and have read access to the contents of that repository."
 
     def setUp(self):
         super().setUp()
@@ -805,8 +805,9 @@ class PrivateTests(InstallCase):
             for code in (401, 403, 404):
                 with self.subTest(source=source, code=code):
                     self.refuses = code
+                    on = "Put another one there" if source == str(self.token) else f"One in {self.token} goes before that one"
                     for args in ((), ("--tag", "v1")):
-                        self.assertEqual(f"dev: GitHub does not let the token from {source} read {self.REPO} (HTTP {code}). {self.NEEDS.format(self.token)}\n",
+                        self.assertEqual(f"dev: GitHub does not let the token from {source} read {self.REPO} (HTTP {code}). {self.NEEDS} {on}\n",
                                          self.install(*args, ok=False).replace("dev: downloading v1\n", ""))
             self.assertEqual({f"Bearer {self.SECRET}"}, {headers["Authorization"] for _, headers in self.asked})
         self.assertFalse((self.github / "calls").exists())

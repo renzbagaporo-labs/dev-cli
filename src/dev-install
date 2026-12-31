@@ -153,7 +153,8 @@ def api(url, missing, accept="application/vnd.github+json"):
             api(listed, missing).close()
             raise Fail(missing)
         raise Fail(f"GitHub does not let the token from {source} read {REPO} (HTTP {code}). It has to be valid and have read "
-                   f"access to the contents of that repository. Another one put in {TOKEN} goes before those of other places")
+                   "access to the contents of that repository. " + (
+                       "Put another one there" if source == str(TOKEN) else f"One in {TOKEN} goes before that one"))
 
 
 def save(url, path, missing, ask=ask):
