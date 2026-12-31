@@ -18,7 +18,7 @@ from pathlib import Path
 
 from common.blocked import agent_word, socket_path
 from common.renames import notes_of, read_notes, take_agent
-from common.runtime import DATA, HERE, Fail, git, held, read_lines, run, same, signals_as_found, unmarked
+from common.runtime import DATA, HERE, Fail, git, held, read_lines, run, same, signals_as_found, tmux, unmarked
 from common.sessions import client_session, dev_sessions, is_dev_session
 from common.units import in_unit, without
 
@@ -678,11 +678,38 @@ def starting(waiting):
 def attach(name, kind=None, options=None):
     """Put this terminal on the agent name until it ends, and keep the file on its conversation meanwhile; again after hc
     restarts, which ends every attachment but not the agents. options are those it was started with, where they are known."""
-    from common.conversations import followed  # Which imports this.
     if not hc_binary():
         raise Fail("herdr-core, which shows it, is not found: neither beside dev nor on PATH")
     name_process(kind or (name.split("-")[1] if "-" in name else name))
-    tries = 3
+    tries, shown = 3, kind or (name.split("-")[1] if "-" in name else name)
+    with window_named(shown):
+        put_on(name, options, tries)
+
+
+@contextlib.contextmanager
+def window_named(kind):
+    """Have tmux, where it names the window by what runs there, call it by the agent's kind during the with block, and not by
+    this process, python3. It goes on naming the window, so this is no name that you gave it."""
+    pane = os.environ.get("TMUX") and os.environ.get("TMUX_PANE")
+    if not pane:
+        yield
+        return
+    form = "automatic-rename-format"
+    shows = tmux("show-options", "-wqv", "-t", pane, form, check=False).stdout.rstrip("\n") or \
+        tmux("show-options", "-gwqv", form, check=False).stdout.rstrip("\n")
+    if shows and "@dev_agent" not in shows:  # Only as long as this process is there, which can be killed.
+        tmux("set-option", "-w", "-t", pane, form,
+             "#{?#{&&:#{!=:#{@dev_agent},},#{m:*ython*,#{pane_current_command}}},#{@dev_agent}," + shows + "}", check=False)
+    tmux("set-option", "-p", "-t", pane, "@dev_agent", kind, check=False)
+    try:
+        yield
+    finally:
+        tmux("set-option", "-pu", "-t", pane, "@dev_agent", check=False)
+
+
+def put_on(name, options, tries):
+    """What attach does, with so many tries should this terminal not come on the agent at all."""
+    from common.conversations import followed
     while True:
         try:
             core = hc_call("server.status")["pid"]

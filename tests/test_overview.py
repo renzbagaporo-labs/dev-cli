@@ -198,6 +198,8 @@ class Overview(DevCase):
         self.assertTrue((self.wt("old") / ".dev").is_dir())
 
     def test_enter_goes_to_the_agents_own_window_from_a_popup_and_from_a_terminal(self):
+        if tuple(map(int, re.search(r"(\d+)\.(\d+)", self.sh("tmux", "-V").stdout).groups())) < (3, 3):
+            self.skipTest("display-popup has -B and -e since tmux 3.3")
         self.agent_setup()
         self.dev("feat")
         self.dev("main")

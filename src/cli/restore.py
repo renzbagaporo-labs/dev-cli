@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from cli.tell import KINDS
-from common.agents import RESUMED, HcDown, again, cmd_agent, hc_agents, hc_start, name_process, named
+from common.agents import RESUMED, HcDown, again, cmd_agent, hc_agents, hc_start, name_process, named, parts_of, window_named
 from common.conversations import in_background, last_of, left_behind, on_disk, open_in, read as conversation
 from common.layouts import MARK, agents_in, changed, forget, lost_in, pending, read, save, take, within
 from common.names import Titles, branch_at, clean, title_slug
@@ -24,6 +24,7 @@ from common.runtime import ENTRY, SHELLS, NAMES, WORKTREES, Fail, held, same, sa
 from common.repositories import common_dir, foreign, owner
 from common.sessions import dev_sessions, keyed, made_session
 
+TITLES = Titles()
 brought = set()  # The sessions this dev brought something back in, whose agents may not be in their panes yet.
 told = {}  # {a session this dev opened: what is to be said on its screen, which hides what was said before}
 # What opens an agent's own list of its conversations, with the options it was started with; OpenCode has it only inside.
@@ -101,13 +102,20 @@ def of_before(kind, session, path):
 
 def title_of(kind, session):
     """What a conversation is called for you, with its id."""
-    title = Titles().of_session(kind, session)
+    title = TITLES.of_session(kind, session)
     return f'"{title}", {session}' if title else session
 
 
 def called(own):
-    """The name an agent was shown by."""
-    return named().get(own, {}).get("name") or conversation(own).get("ref", "an agent")
+    """The name of an agent, as shown_names has it: by the title of the conversation it was in, else the last it was shown by."""
+    entry = conversation(own)
+    name, kind = named().get(own, {}).get("name") or entry.get("ref", "an agent"), entry.get("kind", "")
+    title = TITLES.of_session(kind, entry.get("session") or "")
+    if kind == "claude" and not TITLES.given(entry.get("session") or ""):  # That you gave it goes before the one it made.
+        title = next((words[-1].partition("=")[2] if words[-1].startswith("--name=") else words[-1] for names, words in parts_of(
+            kind, entry.get("args") or []) if names & {"-n", "--name"}), title)
+    by_it = f"{str(entry.get('worktree', '')).partition('/')[0]}-{kind}-{title_slug(title)}" if title_slug(title) else name
+    return name if name.startswith(by_it) else by_it  # With its number, where two are called the same.
 
 
 def splits(layout):
@@ -204,6 +212,7 @@ def asked(name, path):
     waits = pending(path, bool(keyed(name)))
     if not waits or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return ""
+    sane()
     if waits.get("closed"):
         print(f"{name} was {when(waits)}, with this open:\n")
     else:
@@ -232,14 +241,18 @@ def opened(name, path, said=""):
                 print(told[full], file=sys.stderr)
                 said = ""
         if said == "yes":
+            if keyed(name) and not pending(path, True):
+                print(f"dev: another dev has brought back what {name} had open meanwhile")
             hc = bool(waits := pending(path, bool(keyed(name)))) and bool(agents_in(waits["windows"]))
             if hc:
                 with contextlib.suppress(Fail, OSError):  # Once, not by each pane; which says so when it cannot.
                     hc_start()
             full = made_session(name, path, lambda waits: window_of(waits, 0, path, first=True) if waits else ())
             brought.add(full)
-            bring_back(full, path)
+            waited = bring_back(full, path)
             forget(name, path)
+            if waited:
+                told[full] = f"dev: {' and '.join(waited)} waited for your answer when this was cut off"
             return full
         lines = by_hand(waits, path) if said == "no" and (waits := pending(path, bool(keyed(name)))) else ""
         if lines:
@@ -313,11 +326,12 @@ def there(full):
 
 def bring_back(full, path):
     """Make what waits for the checkout at path in its session full, but for what is there already, as when a dev that did was
-    killed on the way; and then have the file say so."""
+    killed on the way; and then have the file say so. A window has the number it had, where that is free. The agents that waited
+    for your answer, each with its window."""
     waits = pending(path, True)
     if not waits:
-        return
-    active = None
+        return []
+    active, waited, blocked = None, [], {own for own in agents_in(waits["windows"]) if conversation(own).get("state") == "blocked"}
     for number, window in enumerate(waits["windows"]):
         have, marks = there(full), [f"{waits['mark']}.{number}.{at}" for at in range(len(window["panes"]))]
         shown = next((have[mark] for mark in marks if mark in have), None)
@@ -325,8 +339,9 @@ def bring_back(full, path):
             if mark in have:
                 continue
             if not shown:
-                shown = tmux("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={full}:",
-                             *window_of(waits, number, path, at)).stdout.split()
+                make = lambda place, check: tmux("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={full}:{place}",
+                                                 *window_of(waits, number, path, at), check=check).stdout.split()
+                shown = window.get("index") and make(window["index"], False) or make("", True)
                 last = shown[1]
             else:
                 last = have.get(f"{waits['mark']}.{number}.{at - 1}", (0, shown[1]))[1]
@@ -337,6 +352,8 @@ def bring_back(full, path):
                 last = made.stdout.strip()
                 tmux("select-layout", "-t", shown[0], "tiled", check=False)  # Room for the next.
             have[mark] = shown[0], last
+        if number == 0 and window.get("index"):  # tmux gave the session's first the lowest number.
+            tmux("move-window", "-d", "-s", shown[0], "-t", f"={full}:{window['index']}", check=False)
         if window["layout"]:
             tmux("select-layout", "-t", shown[0], window["layout"], check=False)
         chosen = next((have[mark][1] for mark, pane in zip(marks, window["panes"]) if pane.get("active")), None)
@@ -345,8 +362,11 @@ def bring_back(full, path):
             if window["zoomed"] and tmux("display-message", "-p", "-t", shown[0], "#{window_zoomed_flag}", check=False).stdout.strip() == "0":
                 tmux("resize-pane", "-Z", "-t", chosen, check=False)
         active = shown[0] if window["active"] or not active else active
+        waited += [f"{called(pane['agent'])}, in window {tmux('display-message', '-p', '-t', shown[0], '#{window_index}').stdout.strip()},"
+                   for pane in window["panes"] if pane.get("agent") in blocked]
     tmux("select-window", "-t", active, check=False)
     save(full, done=True)
+    return waited
 
 
 def shown(line):
@@ -378,7 +398,8 @@ def cmd_back(path, mark):
         print("dev: this ran here, and is not started again:\n\n" + "\n".join(f"  {shown(line)}" for line in pane["ran"]) + "\n")
     if pane.get("agent"):
         try:
-            agent_back(pane["agent"], path)
+            with window_named(conversation(pane["agent"]).get("kind") or "dev"):
+                agent_back(pane["agent"], path)
         except (Fail, HcDown, OSError) as error:
             print(f"dev: {error}\n")
         except KeyboardInterrupt:
@@ -406,6 +427,7 @@ def agent_back(own, path):
         elif offer:
             print(f"Likely it was {title_of(kind, offer)}.")
             likely = ", y this one"
+        name_process(f"{kind} asks")  # As dev ls has it.
         try:
             answer = input(f"Enter opens {KINDS[kind]}{', where /sessions has its list' if kind == 'opencode' else chr(39) + 's own list'}"
                            f"{likely}, Ctrl-C a shell: ").strip().lower()
@@ -414,6 +436,7 @@ def agent_back(own, path):
         except KeyboardInterrupt:
             print("\n\n" + typed)
             raise
+        name_process(kind)
         if likely and answer in ("y", "yes"):
             words, folder = again(kind, entry["args"], offer, entry.get("folder") or str(path))
             entry["session"], entry["why"] = offer, ""

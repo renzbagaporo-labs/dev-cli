@@ -355,6 +355,11 @@ Bring it back? [Y/n]
 
 - A session that you ended yourself, by `dev close` or in a tmux that runs on, is said to be `closed by you`, with the time; anything else, such as a reboot, a crash or `tmux kill-server`, has `cut off` it. `dev ls` and `dev -a` say which as well, and have those cut off first.
 - For each agent it says what that did last, where it is known: it was at work, was waiting for your answer, or had finished. `dev ls -l` says so too, and `dev -a` in its foot.
+- `tmux kill-session` on the only session of a tmux ends that tmux too, so it counts as `cut off`.
+- The windows have the numbers they had, where those are free, and the one that was in front is in front. When an agent waited for your answer, `dev` says in which window.
+- `dev` and `dev ls` say when something is to be restored in other repositories, which `dev -a` and `dev ls -a` show.
+- Where tmux names a window by what runs in it, one with an agent has the agent's kind, such as `claude`. A name you give stays.
+- A pane where `dev` asks which conversation to go on with is `busy: codex asks`, say, in `dev ls`.
 - What ran in a shell stays with its pane until something else runs there or you close it, however often the session is brought back.
 - Enter brings it back: the windows in their order, with the names you gave them, their layout, folders, active panes and zoom. A folder that is gone becomes the worktree's.
 - `n` opens a plain session and lets the rest go. All of what was shown is printed once more, with the commands that go on with the agents by hand and those of the programs whole, and stands in the first pane of the new session: `dev` keeps it nowhere else. Ctrl-C opens nothing and loses nothing.
@@ -454,6 +459,12 @@ bind-key S display-popup -EE -B -w 100% -h 100% 'dev -a'
 set -g status-interval 5
 set -g status-right-length 60
 set -g status-right '#[fg=yellow,bold]#(dev __blocked)#[default]#{?#{e|<:#{client_width},80},, "#{=21:pane_title}" %H:%M %d-%b-%y}'
+```
+
+With tmux 3.2, which has no `-B` and refuses that line at its start, but not the others, the popup has a border:
+
+```tmux
+bind-key S display-popup -E -w 100% -h 100% 'dev -a'
 ```
 
 The last line is tmux's own `status-right` after the count; below 80 columns the count stands alone.
