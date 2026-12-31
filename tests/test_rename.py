@@ -689,7 +689,7 @@ def meet(method, given):
         self.start("other", "claude")
         self.assertNotIn(name, self.live())
         slow.unlink()
-        self.wait_for(lambda: name in self.live(), "it to come back")
+        self.wait_for(lambda: name in self.live() and len(self.starts()) == 3, "it to come back")
         self.assertEqual(str(self.wt("new")), self.starts()[-1]["works"])
 
     def test_ctrl_c_right_after_the_yes_says_what_became_of_the_agents(self):

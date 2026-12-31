@@ -84,12 +84,15 @@ def rename_session(full, name, path):
         tmux("rename-session", "-t", f"={full}", f"{full[:3]}{name}")
     # Only attaching can set the folder: a client without a screen does, and goes as there is nothing for it to read.
     server = ["-S", os.environ["TMUX"].rsplit(",", 2)[0]] if os.environ.get("TMUX") else []
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        subprocess.run(["tmux", *server, "-C", "attach-session", "-E", "-r", "-t", f"={full[:3]}{name}", "-c", str(path)],
-                       stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
-                       env={key: value for key, value in os.environ.items() if key not in ("TMUX", "TMUX_PANE")})
-    # Before 3.2 tmux does not tell which folder it has.
-    if not any(own == name and (not at or same(at, path)) for _, own, at in dev_sessions()):
+    for _ in range(5):  # Now and then, on a busy machine, one is gone before tmux did what it asked for.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run(["tmux", *server, "-C", "attach-session", "-E", "-r", "-t", f"={full[:3]}{name}", "-c", str(path)],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+                           env={key: value for key, value in os.environ.items() if key not in ("TMUX", "TMUX_PANE")})
+        # Before 3.2 tmux does not tell which folder it has.
+        if any(own == name and (not at or same(at, path)) for _, own, at in dev_sessions()):
+            break
+    else:
         raise Fail(f"tmux did not take {path} as the folder of its session {name}")
 
 
