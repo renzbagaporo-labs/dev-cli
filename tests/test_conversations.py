@@ -128,6 +128,23 @@ class ConversationTests(DevCase):
         self.sh("tmux", "send-keys", "-t", self.pane, "C-d")
         self.wait_for(lambda: self.files() == [first], "none of the one that was quit")
 
+    def test_an_agent_that_ended_as_herdr_core_was_replaced_was_not_quit(self):
+        self.start()
+        self.said(ONE, YOU)
+        self.claude(ONE)
+        self.is_saved(session=ONE)
+        [first] = self.files()
+        self.sh("tmux", "send-keys", "-t", self.pane, "C-d")
+        self.wait_for(lambda: self.saved().get("ended"), "the end")
+        time.sleep(1)  # For dev __quit to have seen which herdr-core it is.
+        status = self.hc_said("server.status")
+        for pid in (one["pid"] for one in (status, *status["holders"])):
+            os.kill(pid, signal.SIGKILL)
+        self.start()
+        self.wait_for(lambda: len(self.files()) == 2, "the next agent's")
+        time.sleep(6)
+        self.assertIn(first, self.files())
+
     def test_what_dev_close_ends_stays(self):
         self.start()
         self.said(ONE, YOU)
