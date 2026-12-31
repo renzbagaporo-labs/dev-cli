@@ -23,7 +23,7 @@ from support import DEV, DevCase, but, fresh
 from test_rename import KEEPS
 
 sys.path.insert(0, str(DEV.parent))
-from common import layouts  # noqa: E402
+from common import conversations, layouts  # noqa: E402
 
 
 class Terminal:
@@ -556,6 +556,12 @@ class RestoreTests(RestoreCase):
         said = self.reopen("\n", "two", size=(40, 200))
         self.assertIn(f"Antigravity would have its commands run in {self.wt('one')}, where the worktree was, so it is not started", said)
         self.wait_for(lambda: len(self.starts()) == 8, "both OpenCode")
+        summaries = self.home / ".gemini/antigravity-cli/conversation_summaries.db"
+        with unittest.mock.patch.object(conversations.Titles, "AGY", summaries.parent):
+            self.assertEqual(str(self.wt("one")), conversations.left_behind("agy", agy, self.wt("two"))[0])
+            summaries.write_text("no database")
+            with self.assertRaises(conversations.Fail):
+                conversations.left_behind("agy", agy, self.wt("two"))
         self.assertEqual([("", str(self.wt("two"))), (opencode, str(self.wt("two")))], sorted((one["own"], one["works"]) for one in self.starts()[6:]))
 
     def test_antigravity_that_another_has_open_is_not_started_and_its_list_opens_when_it_is_not_certain(self):

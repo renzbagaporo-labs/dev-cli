@@ -27,7 +27,7 @@ from common.runtime import Fail  # noqa: E402
 # a row with the folder it works in, wherever it is started, and what dev's plugin reports, src/opencode/dev.js.
 # As seen of Claude Code 2.1.358, Codex 0.180.0, Antigravity 1.6.7 and OpenCode 1.18.34.
 KEEPS = r"""#!/usr/bin/env python3
-import atexit, base64, fcntl, glob, json, os, signal, sqlite3, sys, time, uuid
+import atexit, base64, fcntl, glob, json, os, signal, sqlite3, subprocess, sys, time, uuid
 kind, home, args = os.path.basename(sys.argv[0]), os.path.expanduser("~"), sys.argv[1:]
 if kind in ("claude", "codex") and not {"--help", "--version"} & {*args}:
     if "-C" in args:
@@ -99,8 +99,14 @@ if kind in ("agy", "opencode") and not {"--help", "--version"} & {*args}:
             rows("INSERT INTO message VALUES (?)", own)
     with open(home + "/starts.jsonl", "a") as f:
         f.write(json.dumps({"kind": kind, "args": args, "cwd": os.getcwd(), "works": works[0], "own": own}) + "\n")
+    def end(*_):
+        if os.path.exists(home + "/another"):  # Which you start as this one ends.
+            os.mkfifo(home + "/keys")
+            subprocess.Popen([sys.executable, __file__, "-s", own], stdin=os.open(home + "/keys", os.O_RDWR), start_new_session=True)
+            os.remove(home + "/another")
+        os._exit(0)
     for number in (signal.SIGTERM, signal.SIGHUP):  # Which both end by as if you had quit them.
-        signal.signal(number, lambda *_: os._exit(0))
+        signal.signal(number, end)
     if kind == "agy":
         rows("SELECT 1")
         listing = open(store + "/conversation_summaries.db")
@@ -659,6 +665,16 @@ class AgentTests(RenameCase):
         self.start("new", "agy")
         self.assertIn("have its commands run in the old one", self.dev("rename", "new", "newer", "--yes", ok=False))
         self.assertEqual(3, len(self.starts()))
+
+    def test_a_conversation_opened_elsewhere_as_the_agent_ends_is_not_opened_twice(self):
+        self.dev("old")
+        self.start("old", "opencode")
+        pane = next(iter(self.live().values()))["labels"]["dev.pane"]
+        (self.home / "another").touch()
+        self.addCleanup(self.sh, "pkill", "-f", f"{self.root}/bin/opencode", check=False)
+        self.dev("rename", "old", "new", "--yes")
+        self.wait_for(lambda: "its conversation is open in another OpenCode" in self.sh("tmux", "capture-pane", "-pJ", "-t", pane).stdout, "it to say so")
+        self.assertEqual((2, {}), (len(self.starts()), self.live()))
 
     def test_you_are_asked_once_with_what_each_agent_shows(self):
         self.dev("old")

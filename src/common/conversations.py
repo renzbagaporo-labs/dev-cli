@@ -322,14 +322,16 @@ def opencode_folder(session):
 
 def left_behind(kind, session, path):
     """(the folder in which the agent would go on with the session, where the worktree at path was before a dev rename; the one
-    that is now), None when it goes on where it is started, as most do."""
-    if kind == "opencode":
-        at = [opencode_folder(session)]
-    elif kind == "agy":
-        at = Titles().read(Titles.AGY / "conversation_summaries.db", agy_folders, {}).get(session, [])
-    else:
+    that is now), None when it goes on where it is started, as most do. Fail when that cannot be told."""
+    was = read_notes(notes_of(path)).get("folders", []) if kind in ("agy", "opencode") and notes_of(path) else []
+    if not [old for old in was if not same(old, path)]:
         return None
-    was = read_notes(notes_of(path)).get("folders", []) if notes_of(path) else []
+    if kind == "opencode":
+        at = [folder for folder in [opencode_folder(session)] if folder]
+    else:
+        at = Titles().read(Titles.AGY / "conversation_summaries.db", agy_folders, {}).get(session, [])
+    if not at:
+        raise Fail("nothing tells the folder it would work in, and the worktree was renamed")
     return next(((folder, str(path) + folder[len(old):]) for old in was for folder in at
                  if not same(old, path) and f"{folder}/".startswith(f"{old}/")), None)
 

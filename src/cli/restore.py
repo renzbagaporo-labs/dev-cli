@@ -55,7 +55,11 @@ def how(own, path, taken=()):
     if not os.path.isdir(folder):  # Codex's own, by its -C.
         folder = str(path)
         given = again(kind, args, session or "", folder)[0] if session else given
-    if session and kind == "agy" and (behind := left_behind(kind, session, path)):
+    try:
+        behind = session and kind == "agy" and left_behind(kind, session, path)
+    except Fail as error:
+        return "shell", str(error), [kind, *given], folder, ""
+    if behind:
         return "shell", f"Antigravity would have its commands run in {behind[0]}, where the worktree was", [kind, *given], folder, ""
     if session:
         where = "another one of these" if session in taken else open_in(kind, session, own)
