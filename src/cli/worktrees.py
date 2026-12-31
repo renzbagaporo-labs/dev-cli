@@ -22,7 +22,7 @@ from common.repositories import (
     claimed, common_dir, configured_name, dev_worktrees, everywhere, find, foreign, label, main_checkout, named, names_of, owner,
     reachable, record, repo, repo_lock, require_repo, valid_name, worktrees,
 )
-from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, held, ident, put, refuse, run, same, slug, tmux
+from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, commandline, git, held, ident, put, refuse, run, same, slug, tmux
 from common.sessions import (
     client_session, clients_of, dev_sessions, keyed, kill_session, message, one_name, pick, session,
     session_for,
@@ -32,10 +32,12 @@ from common.sharing import start_server
 def reopened(main, name, path):
     """The session name of the checkout at path, one of main's, which is there, made when missing, with what it had open before
     when you want that."""
-    said = asked(name, path)
+    again, said = hook_asked(main, path), asked(name, path)
     with contextlib.nullcontext() if same(main, path) else settled(main, Path(path).name):
         if not os.path.isdir(path):
             raise Fail(f"{name} is there no more: {went(main, path)}")
+        if again:
+            hook_again(main, path)
         return opened(name, path, said)
 
 
@@ -84,13 +86,59 @@ def exclude_dev(main):
         exclude.write_text(text + ("\n" if text and not text.endswith("\n") else "") + ".dev\n")
 
 
-def run_hook(main, path):
+def hook_of(main):
+    """The repository's hook, None without one that can run."""
     hook = HOOKS / repo(main)
-    if hook.is_file() and os.access(hook, os.X_OK):
+    return hook if hook.is_file() and os.access(hook, os.X_OK) else None
+
+
+def hook_note(path):
+    """The file that is there for the worktree at path until its hook has done all: {pid: of the dev that runs or ran it, code: what
+    it ended with, null for one that was stopped}."""
+    return notes_of(path).with_name("dev-hook")
+
+
+def run_hook(main, path):
+    if hook := hook_of(main):
         print(f"dev: running {hook}", file=sys.stderr)
+        note = hook_note(path)
+        put(note, {"pid": os.getpid(), "code": None})
         code = subprocess.run([str(hook)], cwd=path, env={**os.environ, "DEV_MAIN": str(main)}).returncode
         if code:
+            put(note, {"pid": os.getpid(), "code": code})
             print(f"dev: {hook} exited {code}; carrying on", file=sys.stderr)
+        else:
+            note.unlink()
+
+
+def hook_left(main, path):
+    """What to say of the hook of the worktree at path that did not do all as that was made, "" else."""
+    note = read_notes(hook_note(path)) if notes_of(path) else {}
+    if not note or not hook_of(main) or note["code"] is None and any(Path(word).name == "dev" for word in commandline(note["pid"])):
+        return ""
+    ended = f"exited {note['code']}" if note["code"] else "was stopped on the way"
+    return f"{hook_of(main)} {ended} as this worktree was made"
+
+
+def hook_asked(main, path):
+    """Whether you want the hook that did not do all to run again in the worktree at path. Without a lock, as you may take your time."""
+    if not (left := hook_left(main, path)):
+        return False
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print(f"dev: {left}; dev {label(find(worktrees(main), path) or {})} in a terminal asks whether to run it again", file=sys.stderr)
+        return False
+    with contextlib.suppress(EOFError):
+        if input(f"{left}. Run it again? [y/N] ").strip().lower() in ("y", "yes"):
+            return True
+        hook_note(path).unlink(missing_ok=True)
+        print("dev: not run, and not asked about again")
+    return False
+
+
+def hook_again(main, path):
+    """Run the hook once more, unless another dev did meanwhile."""
+    if hook_left(main, path):
+        run_hook(main, path)
 
 
 def cmd_open(branch, base):
@@ -106,12 +154,16 @@ def cmd_open(branch, base):
     if not base and worktrees(main)[0].get("branch") == f"refs/heads/{branch}":
         return enter(reopened(main, session(main, main), main), main)
     entry = named(worktrees(main), branch)
-    said = asked(session(main, entry["worktree"]), entry["worktree"]) if entry and os.path.isdir(entry["worktree"]) else ""
+    there = entry and os.path.isdir(entry["worktree"])
+    again = there and hook_asked(main, entry["worktree"])
+    said = asked(session(main, entry["worktree"]), entry["worktree"]) if there else ""
     # One dev of this worktree at a time, picker, fetches and hook included; others go on.
     with settled(main, branch):
         if entry and not find(worktrees(main), entry["worktree"]):
             raise Fail(f"nothing is opened: {went(main, entry['worktree'])}")
         path = open_worktree(main, branch, base)
+        if again:
+            hook_again(main, path)
         full = opened(session(main, path), path, said)
     enter(full, path)
 
@@ -137,6 +189,7 @@ def open_worktree(main, branch, base):
         if "branch" in entry and entry["branch"] != f"refs/heads/{branch}":
             raise Fail(f"{entry['worktree']} has {label(entry)} checked out, not {branch}")
         path = Path(entry["worktree"])
+        take_kept(main, branch, path)  # Should dev have been stopped as it made it.
     else:
         path = WORKTREES / repo(main) / ident(branch)
         # A session left from a worktree of this name that is gone opens its
@@ -151,24 +204,23 @@ def open_worktree(main, branch, base):
         if stale:
             kill_session(stale)
         # What it had open, and is its own by dev rename, from when it goes with git's folder for it until the next has it.
-        kept = Path(common_dir(main)) / f"dev-kept-{ident(branch)}"
+        kept, there = kept_for(main, branch), not git(main, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode
         if gone:
+            shutil.rmtree(kept, ignore_errors=True)
             file = next((file for file, folder in all_notes(main) if same(folder, gone)), None)
             for one in (layouts.FILE, renames.FILE) if file else ():
                 with contextlib.suppress(FileNotFoundError, ValueError):
                     had = json.loads(file.with_name(one).read_text())
                     kept.mkdir(mode=0o700, exist_ok=True)
                     put(kept / one, had)
+                    put(kept / "of", {"branch": branch if "branch" in named(entries, branch) else ""})
             # prune would skip the locked entry, and clear others too.
             git(main, "worktree", "remove", "-f", "-f", gone)
-        elif not kept.exists():
+        elif not (kept.exists() and is_its(kept, branch, there)):
+            shutil.rmtree(kept, ignore_errors=True)
             forget(name, None)
         add(main, branch, path, base)
-        if kept.exists():
-            for one in (layouts.FILE, renames.FILE):
-                with contextlib.suppress(FileNotFoundError, ValueError):
-                    put(notes_of(path).with_name(one), json.loads((kept / one).read_text()))
-            shutil.rmtree(kept)
+        take_kept(main, branch, path)
         run_hook(main, path)
     dev = path / ".dev"
     if os.path.lexists(dev) and not dev.exists():
@@ -178,6 +230,29 @@ def open_worktree(main, branch, base):
         set_up_dev(main, path)
     take_over(path)
     return path
+
+
+def kept_for(main, branch):
+    """The folder for what a worktree that was deleted by hand had open, until dev has made it again."""
+    return Path(common_dir(main)) / f"dev-kept-{ident(branch)}"
+
+
+def is_its(kept, branch, there=True):
+    """Whether what is kept is of this branch, there being whether that was there still, and not of another whose folder has the same
+    name, or that was deleted since."""
+    of = read_notes(kept / "of").get("branch")
+    return not of or of == branch and there
+
+
+def take_kept(main, branch, path):
+    """Give the worktree at path what is kept for it."""
+    if not (kept := kept_for(main, branch)).is_dir():
+        return
+    for one in (layouts.FILE, renames.FILE) if is_its(kept, branch) else ():
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            if not (file := notes_of(path).with_name(one)).exists():
+                put(file, json.loads((kept / one).read_text()))
+    shutil.rmtree(kept)
 
 
 def switch_to(name):

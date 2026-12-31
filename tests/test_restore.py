@@ -1220,6 +1220,32 @@ exec {shutil.which("git")} "$@"
         self.back(ids)
         self.assertEqual([], [*(self.main / ".git").glob("dev-kept-*")])
 
+    def test_what_is_kept_of_a_deleted_worktree_goes_to_that_one_alone(self):
+        kept = self.main / ".git/dev-kept-feat_x"
+        window = {"name": "mine", "layout": "", "active": True, "zoomed": False, "panes": [{"folder": "", "active": True}]}
+
+        def keep(branch):
+            kept.mkdir()
+            (kept / "of").write_text(json.dumps({"branch": branch}))
+            (kept / "dev-session").write_text(json.dumps({"restore": {"mark": "0" * 8, "time": "", "folder": "/", "windows": [window]}}))
+
+        keep("feat_x")  # Another whose folder has the same name.
+        self.assertNotIn("open before", self.dev("feat/x"))
+        self.assertFalse(kept.exists())
+        # dev was stopped once it had made the worktree.
+        self.dev("close", "feat/x")
+        keep("feat/x")
+        time.sleep(layouts.EVERY + 1)  # For dev __keep to be done.
+        (self.main / ".git/worktrees/feat_x/dev-session").unlink(missing_ok=True)
+        self.assertIn("1 window open before, which wait", self.dev("feat/x"))
+        self.assertFalse(kept.exists())
+        # The branch is another since.
+        self.dev("close", "feat/x")
+        self.dev("rm", "-D", "feat/x")
+        keep("feat/x")
+        self.assertNotIn("open before", self.dev("feat/x"))
+        self.assertFalse(kept.exists())
+
     def test_a_tmux_that_has_the_pid_of_one_that_is_gone_is_not_that_one(self):
         self.dev("one")
         pid, start = self.sh("tmux", "display-message", "-p", "#{pid} #{start_time}").stdout.split()

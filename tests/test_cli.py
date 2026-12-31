@@ -15,7 +15,7 @@ import time
 import unittest
 from pathlib import Path
 
-from support import DEV, DevCase, LOCK, real_server
+from support import DEV, DevCase, LOCK, Terminal, real_server
 
 
 class CliTests(DevCase):
@@ -663,6 +663,44 @@ class CliTests(DevCase):
         time.sleep(0.5)
         self.assertEqual("proj/feat2", self.client_session())
         self.assertTrue(self.has_session("proj/feat3"))
+
+    def test_a_hook_that_did_not_do_all_is_offered_again_and_never_run_twice_unasked(self):
+        hook, ran = self.home / ".config/dev-cli/hooks/proj", self.root / "ran"
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        hook.write_text(f"#!/bin/sh\necho x >>'{ran}'\n[ ! -e '{self.root}/wait' ] || exec sleep 60\n[ ! -e '{self.root}/bad' ] || exit 3\n")
+        hook.chmod(0o755)
+        times = lambda: len(ran.read_text().split())
+        (self.root / "bad").touch()
+        self.assertIn("exited 3; carrying on", self.dev("one"))
+        self.assertIn(f"{hook} exited 3 as this worktree was made; dev one in a terminal asks whether to run it again", self.dev("one"))
+        self.assertEqual(1, times())
+
+        def answer(name, says, typed):
+            terminal = Terminal(self, sys.executable, str(DEV), name)
+            self.wait_for(lambda: "Run it again? [y/N]" in terminal.text(), "the question")
+            self.assertIn(says, terminal.text())
+            terminal.type(typed)
+            self.wait_for(lambda: self.client_session() == f"proj/{name}", "the session")
+            terminal.close()
+
+        answer("one", "exited 3 as this", "y\n")
+        self.assertEqual(2, times())
+        (self.root / "bad").unlink()
+        answer("one", "exited 3 as this", "y\n")
+        self.assertNotIn("in a terminal asks whether to run", self.dev("one"))
+        self.assertEqual(3, times())
+        # One that was killed on the way, but not while it runs.
+        (self.root / "wait").touch()
+        runs = subprocess.Popen([sys.executable, str(DEV), "two"], cwd=self.main, env=self.env, start_new_session=True,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.wait_for(lambda: times() == 4, "it to run")
+        code = f"import sys; sys.path.insert(0, {str(DEV.parent)!r}); from cli.worktrees import hook_left; print(hook_left({str(self.main)!r}, {str(self.wt('two'))!r}))"
+        self.assertEqual("\n", self.sh(sys.executable, "-c", code).stdout)
+        os.killpg(runs.pid, signal.SIGKILL)
+        runs.wait()
+        answer("two", "was stopped on the way as this", "\n")
+        self.assertNotIn("in a terminal asks whether to run", self.dev("two"))
+        self.assertEqual(4, times())
 
     def test_a_slow_hook_holds_up_no_other_worktree_and_a_hook_may_run_dev(self):
         self.dev("other")

@@ -118,7 +118,7 @@ chmod +x ~/.config/dev-cli/hooks/my-repo
 
 - `dev` adds `.dev` to the repository's `<git-common-dir>/info/exclude` if not already listed.
 - If `$XDG_CONFIG_HOME/dev-cli/hooks/<repo>` exists and is executable, `dev` runs it in the new worktree with the main checkout's path in `DEV_MAIN` (useful for untracked files such as `.env` or keys).
-- A hook may run `dev` for another worktree; if a hook exits non-zero, `dev` prints a message and continues.
+- A hook may run `dev` for another worktree; if a hook exits non-zero, `dev` prints a message and continues. Then, or when the hook was stopped on the way, the next `dev <branch>` on a terminal says so and asks whether to run it again; `dev` runs it a second time only if you say yes, and does not ask again after a no.
 - After the hook runs, if `.dev/` does not exist, `dev` moves the newest archive for `<name>` from `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/` into `.dev/`, or creates `.dev/` if none exists.
 - `dev` creates `notes/`, `resources/`, `outputs/`, and `tmp/` inside `.dev/` when missing, and creates `.dev/.gitignore` listing `outputs/`, `tmp/`, `share/`, and `sessions/` (and adds `sessions/` to an existing non-symlink `.dev/.gitignore` if missing).
 - If `.dev` is a broken symlink, `dev` warns and leaves it untouched.
@@ -204,7 +204,7 @@ Where your systemd user manager answers, one program that runs out of memory end
   ```
 
   - What goes past it is ended, the largest process first, and does not go to swap instead. It counts for agents started from then on. With a value that is no amount, or under 64 MB, no agent starts, and `dev` says why. The same goes for a limit that the user manager does not put an agent under.
-- Without a user manager, as on macOS and in most containers, all runs as part of what started it, and no limit holds. The same goes for a `dev` outside the user manager, as in a tmux without systemd support, unless you let the manager run on after you log out: it would else take the agents with it.
+- Without a user manager, as on macOS and in most containers, all runs as part of what started it, and no limit holds. The same goes for a `dev` outside the user manager, as in a tmux without systemd support, unless you let the manager run on after you log out: it would else take the agents with it. With `dev.agentMemory` set, an agent says as it starts that it runs without the limit, and why.
 
   ```sh
   loginctl enable-linger
@@ -905,7 +905,7 @@ An empty one counts as none. A fine-grained token needs read access to **Content
 | `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<time>/` | Archived `.dev/` folders and `sessions/` from `dev rm` |
 | `<git-common-dir>/worktrees/<id>/dev-rename` | What `dev rename` noted of a worktree: the conversations that are its own, the folders it had, and what is still to do. `dev rm` keeps it in the archive's `sessions/`, and `dev <branch>` restores it |
 | `<git-common-dir>/worktrees/<id>/dev-session`, `<git-common-dir>/dev-session` | What the session of the worktree, or of the main checkout, [had open](#bringing-a-session-back), readable by you alone |
-| `<git-common-dir>/dev-kept-<name>/` | Those two files of a worktree whose folder you deleted, from when `dev <branch>` starts to make it again until it has; readable by you alone |
+| `<git-common-dir>/dev-kept-<name>/` | Those two files of a worktree whose folder you deleted, from when `dev <branch>` starts to make it again until it has; for that branch alone, and not for a new one of its name; readable by you alone |
 | `$XDG_DATA_HOME/dev-cli/names/<repo>` | Main checkout path that holds the repository name `<repo>` |
 | `$XDG_DATA_HOME/dev-cli/releases/<tag>/` | Installed release files (including `dev`, `dev-install`, and `herdr-core`) |
 | `$XDG_DATA_HOME/dev-cli/share/server.json` | Share server lock file holding its PID and port |
