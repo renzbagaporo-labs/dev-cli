@@ -544,10 +544,13 @@ class AgentTests(RenameCase):
         again = {one["own"]: one for one in self.starts()[2:]}
         self.assertEqual({"kind": "claude", "args": ["--resume", first[0]["own"], "--model", "opus"], "cwd": new, "pwd": new, "own": first[0]["own"],
                           "foo": "bar"}, again[first[0]["own"]])
-        self.assertEqual(["--no-daemon", "resume", "-C", f"{new}/sub", first[1]["own"], "-s", "read-only"] if OTHER == "codex" else
-                         ["--resume", first[1]["own"], "--verbose"], again[first[1]["own"]]["args"])
+        self.assertEqual(["resume", "-C", f"{new}/sub", first[1]["own"], "-s", "read-only"] if OTHER == "codex" else
+                         ["--resume", first[1]["own"], "--verbose"], again[first[1]["own"]]["args"][3 * (OTHER == "codex"):])
         self.assertEqual(f"{new}/sub", again[first[1]["own"]]["cwd"])
         self.assertEqual(ids, {name: t["labels"]["dev.id"] for name, t in self.live().items()})
+        files = [self.home / f".local/share/dev-cli/conversations/{own}.json" for own in ids.values()]
+        self.wait_for(lambda: all((said := json.loads(file.read_text()))["worktree"] == "proj/new" and not said["ended"] for file in files),
+                      "what is kept of their conversations to have the new name")
         self.assertNotIn("agents", self.notes("new"))
         panes = self.dev("ls", "-l")
         self.assertRegex(panes, r"1\.0 +proj-claude-old-1 +idle")

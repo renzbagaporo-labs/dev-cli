@@ -427,7 +427,12 @@ def cmd_agent(kind, args):
     env = {k: v for k, v in unmarked().items() if not k.startswith("HC_")}
     # The id tells it from any other for good, also should NAMED get lost and its number be given again.
     own, name, first, notes = secrets.token_hex(8), "", "", None
-    besides = own_process(real, args) if kind == "codex" else []
+    besides = []
+    if kind == "codex":
+        from common.conversations import title_with_id  # Which imports this.
+        besides = own_process(real, args) + title_with_id(args)
+    # Without the prompt, which is nobody else's to read.
+    options = [word for names, said in parts_of(kind, args) if names for word in said]
 
     def start(words):
         """Start the agent with words, under its name when it has one; the lock is held."""
@@ -441,8 +446,7 @@ def cmd_agent(kind, args):
             at = next((path for one, _, path in dev_sessions() if one == full), "")
             here = [at] if os.path.isdir(at) else [Path.cwd(), *Path.cwd().parents]  # After a dev rename that was stopped.
             notes = next(filter(None, map(notes_of, here)), None)
-        # As returns has it: ps would not tell all arguments apart on macOS. Without the prompt, which is nobody else's to read.
-        options = [word for names, said in parts_of(kind, args) if names for word in said]
+        # As returns has it: ps would not tell all arguments apart on macOS.
         label = {"dev.again": json.dumps({"pid": os.getpid(), "args": options, "notes": str(notes)})} if notes else {}
         unit = secrets.token_hex(8)
         refused = HC_HOME / f"refused-{unit}"
@@ -482,7 +486,7 @@ def cmd_agent(kind, args):
     def show(refused):
         """Put the pane on the agent until it ends."""
         try:
-            attach(name, kind)
+            attach(name, kind, options)
         except HcSilent:
             if noted() is None:
                 raise
@@ -527,22 +531,24 @@ def starting(waiting):
         yield
 
 
-def attach(name, kind=None):
-    """Put this terminal on the agent name until it ends; again after hc restarts, which ends every
-    attachment but not the agents."""
+def attach(name, kind=None, options=None):
+    """Put this terminal on the agent name until it ends, and keep the file on its conversation meanwhile; again after hc
+    restarts, which ends every attachment but not the agents. options are those it was started with, where they are known."""
+    from common.conversations import followed  # Which imports this.
     name_process(kind or (name.split("-")[1] if "-" in name else name))
     while True:
         try:
             core = hc_call("server.status")["pid"]
         except HcDown:
             return
-        subprocess.call([hc_binary(), "attach", name], env=hc_env(os.environ))
-        try:
-            terminal = hc_call("terminal.get", terminal=name)
-        except (Fail, HcDown):
-            return  # It ended, and hc removed it; or hc is gone.
-        if terminal.get("state") != "live":
-            return
+        with followed(name, options) as until_written:
+            subprocess.call([hc_binary(), "attach", name], env=hc_env(os.environ))
+            try:
+                terminal = hc_call("terminal.get", terminal=name)
+            except (Fail, HcDown):
+                return until_written()  # It ended, and hc removed it; or hc is gone.
+            if terminal.get("state") != "live":
+                return until_written()
         try:
             restarted = hc_call("server.status")["pid"] != core
         except HcDown:

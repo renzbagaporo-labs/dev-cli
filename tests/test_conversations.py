@@ -1,0 +1,196 @@
+"""What dev keeps on disk of the conversation each agent is in."""
+
+import json
+import os
+import shlex
+import signal
+import sys
+import time
+import unittest
+
+from support import DEV, DevCase, fresh
+
+sys.path.insert(0, str(DEV.parent))
+
+ONE, TWO, SIDE = (f"01a2cb69-c82{n}-75d0-87e1-3f28bda4325{n}" for n in range(3))
+CUT = lambda own: own[:29] + "..."  # As Codex's title has it.
+YOU = {"type": "user", "message": {"role": "user", "content": "fix the login"}}
+# What Claude Code writes of /clear in the conversation that begins with it.
+CLEAR = ({"type": "user", "isMeta": True, "message": {"content": "<local-command-caveat>The command below"}},
+         {"type": "user", "message": {"content": "<command-name>/clear</command-name>"}})
+
+
+class ConversationTests(DevCase):
+    def setUp(self):
+        super().setUp()
+        self.agent_setup()
+
+    def start(self, kind="claude", args=""):
+        self.dev("one")
+        pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/one')}:", "-c",
+                       str(self.wt("one"))).stdout.strip()
+        name = self.start_agent(pane, kind=f"{kind} {args}")
+        [self.terminal] = [terminal for terminal in self.hc_live() if terminal["name"] == name]
+        self.pid, self.pane = self.terminal["pid"], pane
+
+    def files(self):
+        return sorted((self.home / ".local/share/dev-cli/conversations").glob("*"))
+
+    def saved(self):
+        return json.loads(self.files()[0].read_text()) if self.files() else {}
+
+    def is_saved(self, **what):
+        """Wait until the file has these."""
+        self.wait_for(lambda: self.files() and {key: self.saved().get(key) for key in what} == what, f"{what}, not {self.saved()}")
+
+    def last(self, own):
+        self.wait_for(lambda: (self.saved().get("last") or {}).get("session") == own, f"{own} to be offered, not {self.saved()}")
+
+    def claude(self, session, pid=0, **more):
+        """Claude Code's record of its process, put in place at once as it does."""
+        file = self.write(f".claude/sessions/{pid or self.pid}.new", {"pid": pid or self.pid, "sessionId": session,
+                          "startedAt": self.terminal["created_ms"] + 9, "kind": "interactive", **more})
+        file.replace(file.with_suffix(".json"))
+
+    def said(self, session, *entries):
+        self.write(f".claude/projects/-one/{session}.jsonl", {"type": "mode", "sessionId": session}, *entries)
+
+    def title(self, *fields):
+        self.sh("herdr-core", "send", self.terminal["name"], f"title {' | '.join(fields)}", env=self.hc_env())
+
+    def codex_has(self, session, **meta):
+        """A session of Codex with its lock and, when meta says what it is, its log."""
+        self.write(f".codex/thread-writer-locks/{session}.lock")
+        if meta:
+            self.write(f".codex/sessions/2026/12/31/rollout-2026-12-31T09-00-00-{session}.jsonl",
+                       {"type": "session_meta", "payload": {"id": session, "source": "cli", **meta}})
+
+    def test_the_conversation_claude_code_is_in_is_saved_once_something_is_said_there(self):
+        self.start(args="--model opus 'a prompt nobody else is to read'")
+        self.is_saved(session=None, why="starting")
+        self.claude(ONE)
+        self.is_saved(session="", why="", kind="claude", worktree="proj/one", folder=str(self.wt("one")), ended=None,
+                      args=["--model", "opus"], ref="dev-claude-1", id=self.terminal["labels"]["dev.id"])
+        self.said(ONE)  # Which it can write before the first prompt.
+        time.sleep(1.5)
+        self.is_saved(session="")
+        self.said(ONE, YOU)
+        self.is_saved(session=ONE)
+        self.said(TWO, *CLEAR)
+        self.claude(TWO)
+        self.is_saved(session="", last=None)
+        self.said(TWO, *CLEAR, YOU)
+        self.is_saved(session=TWO)
+        self.assertEqual([0o600, 0o700], [os.stat(path).st_mode & 0o777 for path in (self.files()[0], self.files()[0].parent)])
+        self.assertEqual(1, len(self.files()))
+
+    def test_what_is_not_certain_is_said_with_the_last_that_was(self):
+        self.start(args="--fork-session")
+        self.claude(ONE)
+        self.is_saved(session=None, why="fork")
+        self.said(ONE, YOU)
+        self.claude(ONE)
+        self.is_saved(session=ONE)
+        self.claude(ONE, parkedJobId="4de0a4b6")
+        self.is_saved(session=None, why="background")
+        self.last(ONE)
+        for number, more in enumerate(({"unwatched": True}, {"spare": True}, {})):  # The last is on a screen.
+            self.claude(f"{TWO[:-1]}{number}", pid=os.getpid() if number == 2 else os.getppid(), kind="bg", **more)
+        self.last(f"{TWO[:-1]}2")
+        self.is_saved(session=None)
+
+    def test_a_record_a_killed_process_of_the_same_number_left_is_not_taken(self):
+        self.start()
+        self.said(ONE, YOU)
+        self.claude(ONE, startedAt=self.terminal["created_ms"] - 60_000)
+        time.sleep(1.5)
+        self.is_saved(session=None, why="starting")
+        self.claude(ONE)
+        self.is_saved(session=ONE)
+
+    def test_the_conversation_of_an_agent_that_is_ended_stays_and_of_one_you_quit_goes(self):
+        self.start()
+        self.said(ONE, YOU)
+        self.claude(ONE)
+        self.is_saved(session=ONE)
+        (self.home / f".claude/sessions/{self.pid}.json").unlink()  # As it does before it ends.
+        self.title("x")
+        time.sleep(1.5)
+        os.kill(self.pid, signal.SIGTERM)
+        self.wait_for(lambda: self.saved().get("ended"), "the end")
+        self.is_saved(session=ONE, last=None)
+        self.assertEqual(["exited", None, 15], [self.saved()["ended"][key] for key in ("reason", "exit_code", "signal")])
+        [first] = self.files()
+        self.start()
+        self.wait_for(lambda: len(self.files()) == 2, "a file of its own")
+        self.sh("tmux", "send-keys", "-t", self.pane, "C-d")
+        self.wait_for(lambda: self.files() == [first], "none of the one that was quit")
+
+    def test_what_dev_close_ends_stays(self):
+        self.start()
+        self.said(ONE, YOU)
+        self.claude(ONE)
+        self.is_saved(session=ONE)
+        self.dev("close", "-f", "one")
+        self.assertEqual([], self.hc_live())
+        self.is_saved(session=ONE, args=[])
+
+    def test_an_agent_whose_pane_was_closed_is_followed_again_from_another(self):
+        self.start(args="--verbose")
+        self.said(ONE, YOU)
+        self.claude(ONE)
+        self.is_saved(session=ONE)
+        self.sh("tmux", "kill-pane", "-t", self.pane)
+        time.sleep(0.5)
+        self.is_saved(session=ONE, ended=None)
+        self.type_in_new_window("proj/one", f"{sys.executable} {self.program} __attach dev-claude-1")
+        self.said(TWO, YOU)
+        self.claude(TWO)
+        self.is_saved(session=TWO, args=["--verbose"])
+
+    def test_codexs_conversation_is_the_one_whose_id_its_title_has(self):
+        self.start("codex", "-s read-only")
+        self.assertEqual(["--no-daemon", "-c", 'tui.terminal_title=["activity", "thread-name", "project-name", "thread-id"]',
+                          "-s", "read-only"], self.terminal["argv"][1:])
+        self.codex_has(ONE)
+        self.title("proj", CUT(ONE))
+        self.is_saved(session="", kind="codex", args=["-s", "read-only"])
+        self.codex_has(ONE, thread_source="user")
+        self.title("Fix it", "proj", CUT(ONE))
+        self.is_saved(session=ONE)
+        self.codex_has(SIDE, thread_source="tui_side_chat", forked_from_id=ONE)
+        self.codex_has(TWO, thread_source="user", forked_from_id=ONE)
+        self.title("Fix it", "proj", CUT(TWO))
+        self.is_saved(session=TWO)
+        self.title("Ask", "proj", CUT(SIDE))
+        self.is_saved(session=ONE)
+        self.title("Fix it", "proj")
+        self.is_saved(session=None, why="title")
+        self.last(ONE)
+
+    def test_a_kind_dev_cannot_read_is_said_to_be_unknown(self):
+        self.start("agy")
+        self.is_saved(session=None, why="unknown", last=None)
+
+    def test_the_codex_title_you_set_stays_and_gets_the_id(self):
+        conversations = fresh("common.conversations", codex_home=lambda: self.home / ".codex")
+        with_id = lambda *items: ["-c", f"tui.terminal_title={json.dumps([*items, 'thread-id'])}"]
+        for config, args, more in (
+                (None, "", with_id("activity", "thread-name", "project-name")),
+                ("[tui]\n# terminal_title = []\n", "", with_id("activity", "thread-name", "project-name")),
+                ("[tui]\nterminal_title = [\n  'model', # x\n  \"thread-id\",\n]\n", "", with_id("model")),
+                ('tui.terminal_title = ["model"]\n', "-m gpt", with_id("model")),
+                ("[tui]\nterminal_title = []\n", "", []), ("tui = {terminal_title = ['model']}\n", "", []),
+                ('[tui]\nterminal_title = ["model"]\n', "-p work", with_id("branch")),
+                ("", "-c 'tui.terminal_title=[\"model\"]'", [])):
+            with self.subTest(config=config, args=args):
+                (self.home / ".codex").mkdir(exist_ok=True)
+                (self.home / ".codex/config.toml").unlink(missing_ok=True)
+                (self.home / ".codex/work.config.toml").write_text('[tui]\nterminal_title = ["branch"]\n')
+                if config is not None:
+                    (self.home / ".codex/config.toml").write_text(config)
+                self.assertEqual(more, conversations.title_with_id(shlex.split(args)))
+
+
+if __name__ == "__main__":
+    unittest.main()

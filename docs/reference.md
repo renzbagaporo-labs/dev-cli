@@ -226,6 +226,7 @@ Where your systemd user manager answers, one program that runs out of memory end
   - Antigravity: `conversation_summaries.db`, for the conversation whose file its process has open, as it does from the first prompt on. macOS does not tell which files those are, so there it is the terminal title.
   - Others: the terminal title.
 - `dev` starts Codex with `--no-daemon`, where Codex has it. By default all your Codex share one background server, which has their sessions and runs their commands and MCP servers with the environment of the Codex that started it. With `--no-daemon` each Codex does that itself, so `dev` can tell which session, command and file is whose; a session then is not among those of the shared server, as for its remote control. Pass `--no-daemon` or `--remote` yourself and `dev` adds nothing.
+- `dev` also has Codex end its terminal title in the first part of the id of the conversation on its screen (`thread-id` in `tui.terminal_title`), behind what you set there. Nothing else tells that for certain. It adds nothing where you pass that setting on the command line or turned the title off.
 - When neither the agent's files nor its terminal title tell which session it shows, `dev` uses its first name rather than another session's title.
 - `dev close` and `dev rm` list the agents they refuse for by the shown name.
 - An agent whose pane was closed runs on, also when that was the last pane and its session went with it, or when the worktree is removed outside `dev`. `dev ls` lists it (`no session`, `no worktree`), and `dev <branch>` says so when it opens the session.
@@ -848,6 +849,7 @@ An empty one counts as none. A fine-grained token needs read access to **Content
 | `$XDG_DATA_HOME/dev-cli/share/server.json` | Share server lock file holding its PID and port |
 | `$XDG_DATA_HOME/dev-cli/share/server.log` | Share server log file |
 | `$XDG_DATA_HOME/dev-cli/agents.jsonl` | Every name each agent had: `time`, `id`, `name`, `ref`, `kind`, `worktree`, and the `title` of its session. An agent whose title changes gets another line, a minute after its last at the soonest |
+| `$XDG_DATA_HOME/dev-cli/conversations/<id>.json` | Which conversation the agent of this id is in, for after a crash or a reboot: `session` is its id, `""` while nothing was said in it, and `null` when that is not certain, with `why`, and in `last` the one to offer. The `dev` in the agent's pane writes it at each change. It goes when you quit the agent, and stays, with `ended`, when something else ended it |
 | `$XDG_DATA_HOME/dev-cli/locks/` | Exclusive lock files for `dev-install`, sessions, agents, repositories, and worktrees |
 | `$XDG_DATA_HOME/dev-cli/dev-shell.bash` | Bash prompt variables and `herdr-core` agent wrappers |
 | `$XDG_DATA_HOME/bash-completion/completions/dev` | Bash tab completion script |

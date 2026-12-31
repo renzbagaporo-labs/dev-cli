@@ -528,7 +528,7 @@ class NameTests(DevCase):
 
     def test_codex_runs_without_the_server_its_sessions_share(self):
         self.start("one", "codex")
-        self.assertEqual([["--no-daemon"]], [t["argv"][1:] for t in self.hc_live()])
+        self.assertEqual(["--no-daemon"], [t["argv"][1] for t in self.hc_live()])
 
     @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc")
     def test_the_program_a_script_runs_is_the_agent(self):
