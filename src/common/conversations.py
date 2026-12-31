@@ -9,6 +9,7 @@ id>.json, written by the dev that has a pane on the agent, each time it changes.
   why       for null, the reason:
               starting    the agent has not said yet
               background  Claude Code moved it to a process of its own in the background, and may show any of those
+              list        it was started with its list of conversations, and may show that still
               fork        it is a copy of another conversation, in which nothing was said yet, and which is not on disk
               title       Codex's terminal title does not have the id
               kind        Codex has it for something dev does not know
@@ -21,6 +22,7 @@ id>.json, written by the dev that has a pane on the agent, each time it changes.
 A file without ended is of an agent that runs, or did when all went down; herdr-core tells which, by the id."""
 
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -28,9 +30,9 @@ import threading
 import time
 from pathlib import Path
 
-from common.agents import TIME, HcDown, hc_events, options_of, parts_of, returns
-from common.names import claude_home, claude_session, codex_home, codex_log, codex_meta, codex_shown, kind_in
-from common.runtime import DATA, Fail, processes
+from common.agents import TIME, HcDown, hc_agents, hc_events, options_of, parts_of, returns
+from common.names import Titles, claude_home, claude_session, codex_home, codex_log, codex_meta, codex_shown, kind_in
+from common.runtime import DATA, Fail, commandline, processes, put
 
 OPEN = DATA / "conversations"
 EVERY = 1  # Seconds between two looks at what no event of herdr-core tells.
@@ -114,9 +116,13 @@ class Claude:
         if said is True or True in said:
             self.spoken.add(session)
             return session, "", ""
-        # What the copy is of is not to be lost, unless it is a later conversation that /clear began.
-        forked = False not in said and "--fork-session" in options_of("claude", args or [])[0]
-        return (None, "fork", "") if forked else ("", "", "")
+        # What the copy is of, or was to be picked, is not to be lost, unless it is a later conversation that /clear began.
+        if False not in said:
+            if "--fork-session" in options_of("claude", args or [])[0]:
+                return None, "fork", ""
+            if any(names & {"-r", "--resume"} and words in (["-r"], ["--resume"]) for names, words in parts_of("claude", args or [])):
+                return None, "list", ""
+        return "", "", ""
 
     @staticmethod
     def shown():
@@ -160,6 +166,34 @@ def now_in(agent):
     return found
 
 
+def on_disk(kind, session):
+    """Whether the agent has the conversation, for its --resume or resume to find."""
+    return bool(Titles().claude_log(session) if kind == "claude" else codex_log(codex_home(), session))
+
+
+def open_in(kind, session, own):
+    """Where the conversation session is open in another agent than the one with the id own, in words; "" where in none dev can
+    tell. Two that go on with one conversation write over each other."""
+    for terminal in hc_agents():
+        other = terminal["labels"].get("dev.id", "")
+        if other != own and (entry := read(other)).get("session") == session and not entry.get("ended"):
+            return f"{terminal['name']}, in {terminal['labels']['dev.session']}"
+    if kind == "claude":
+        for file in claude_home().glob("sessions/*.json"):
+            with contextlib.suppress(OSError, ValueError):
+                with_it = claude_session(file.stem)
+                if with_it.get("sessionId") == session and not with_it.get("parkedJobId") and kind_in(commandline(file.stem)) == "claude":
+                    os.kill(int(file.stem), 0)
+                    return "a Claude Code in the background" if with_it.get("kind") == "bg" else f"another Claude Code, process {file.stem}"
+    if kind == "codex":
+        with contextlib.suppress(OSError), open(codex_home() / f"thread-writer-locks/{session}.lock") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "another Codex"
+    return ""
+
+
 def read(own):
     """What the file of the agent with this id has, {} without one."""
     with contextlib.suppress(OSError, ValueError):
@@ -168,23 +202,20 @@ def read(own):
     return {}
 
 
+def move(new_session):
+    """Have each entry be of the session new_session(entry) names, where it names one."""
+    for file in OPEN.glob("*.json"):
+        if (entry := read(file.stem)).get("id") and (name := new_session(entry)):
+            write({**entry, "worktree": name})
+
+
 def write(entry):
     """Put entry in its agent's file, whole or not at all, and on the disk itself before this returns. Not being able to is no
     reason for an agent not to run."""
     with contextlib.suppress(OSError):
         OPEN.mkdir(mode=0o700, parents=True, exist_ok=True)
         file = OPEN / f"{entry['id']}.json"
-        new = file.with_name(f"{file.name}.{os.getpid()}-{threading.get_ident()}")
-        with open(new, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as out:
-            json.dump({"time": time.strftime(TIME), **entry}, out)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(new, file)
-        folder = os.open(OPEN, os.O_RDONLY)
-        try:
-            os.fsync(folder)
-        finally:
-            os.close(folder)
+        put(file, {"time": time.strftime(TIME), **entry}, file.with_name(f"{file.name}.{os.getpid()}-{threading.get_ident()}"))
 
 
 def follow(name, args, stopped):

@@ -28,7 +28,7 @@ from common.agents import HcBarred, hc_agents, hc_stop
 from common.login import (
     YEAR, approve, approved, device_ticket, matches, stored, ticket, upload_key, valid, valid_device,
 )
-from common.runtime import CONFIG, ENTRY, HERE, LINK, RELEASES, SHARE, WEB, Fail, tmux
+from common.runtime import CONFIG, ENTRY, HERE, SHARE, WEB, Fail, other_release, tmux
 from common.sessions import clients_of, dev_sessions, plain
 from common.sharing import configured_sites, safe_name, share_config, share_file, site, terminal_on
 from common.tree import Tree
@@ -241,14 +241,6 @@ def start_serving():
     os.dup2(log, 1)
     os.dup2(log, 2)
     return lock, server
-
-
-def other_release():
-    """The installed release's dev when that is not this one, else None; None too when this dev is in no
-    release folder, as one run from a checkout."""
-    own, installed = (Path(os.path.realpath(path)) for path in (ENTRY, LINK))
-    releases = Path(os.path.realpath(RELEASES))
-    return installed if own != installed and own.parent.parent == installed.parent.parent == releases else None
 
 
 def hand_over(server, lock, dev):

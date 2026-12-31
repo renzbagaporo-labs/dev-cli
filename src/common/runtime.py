@@ -138,6 +138,30 @@ def held(name, waiting=None):
         yield
 
 
+def put(file, entry, new=None):
+    """Put entry, an object, in file as JSON, readable by you alone, whole or not at all, and on the disk itself before this
+    returns. new is the file it is first written to, for one that several write at once."""
+    new = new or file.with_name(f"{file.name}.new")
+    with open(new, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as out:
+        json.dump(entry, out)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(new, file)
+    folder = os.open(file.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def other_release():
+    """The installed release's dev when that is not this one, else None; None too when this dev is in no
+    release folder, as one run from a checkout."""
+    own, installed = (Path(os.path.realpath(path)) for path in (ENTRY, LINK))
+    releases = Path(os.path.realpath(RELEASES))
+    return installed if own != installed and own.parent.parent == installed.parent.parent == releases else None
+
+
 def finite(number):
     """A JSON number's float; ValueError for NaN and the infinities, which Python reads and writes and browsers refuse."""
     value = float(number)
