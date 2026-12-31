@@ -7,10 +7,12 @@ import json
 import os
 import re
 import secrets
+import select
 import shlex
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 from cli.tell import KINDS
@@ -420,11 +422,20 @@ def environment():
     if Path(shell_).name not in SHELLS:
         return {}
     script = f"import json, os; print({mark!r} + json.dumps(dict(os.environ)) + {mark!r}, flush=True)"
-    with contextlib.suppress(OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+    with contextlib.suppress(OSError, ValueError, IndexError):
         # Without this terminal, which an interactive shell would take for itself.
-        said = subprocess.run([shell_, "-ic" if Path(shell_).name in ("csh", "tcsh") else "-lic", f"exec {shlex.quote(sys.executable)} -c {shlex.quote(script)}"],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
-                              text=True, errors="replace", timeout=15).stdout
+        asked_ = subprocess.Popen([shell_, "-ic" if Path(shell_).name in ("csh", "tcsh") else "-lic", f"exec {shlex.quote(sys.executable)} -c {shlex.quote(script)}"],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+        # Up to the second mark and not to the end, which comes only once all that your files left in the background has ended.
+        deadline, out = time.monotonic() + 15, b""
+        while out.count(mark.encode()) < 2 and select.select([asked_.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+            if not (more := os.read(asked_.stdout.fileno(), 65536)):
+                break
+            out += more
+        if out.count(mark.encode()) < 2:
+            asked_.kill()
+        asked_.wait()
+        said = out.decode(errors="replace")
         ours = {"PWD", "OLDPWD", "SHLVL", "_", "TERM", "TMUX", "TMUX_PANE"}
         return {key: value for key, value in json.loads(said.split(mark)[1]).items() if key not in ours}
     return {}

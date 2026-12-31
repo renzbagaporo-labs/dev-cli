@@ -716,6 +716,41 @@ class RestoreTests(RestoreCase):
         self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "Enter")
         self.wait_for(lambda: [start["args"] for start in self.starts()[1:]] == [["--no-server", "--sandbox", "agentview"]], "the list")
 
+    def test_a_pane_is_on_its_agent_soon_whatever_your_files_start_and_should_the_first_try_fail(self):
+        self.dev("one")
+        self.agent("claude --model opus")
+        self.certain(1)
+        ids = self.ids()
+        with (self.home / ".profile").open("a") as profile:
+            profile.write("sleep 97 &\n")  # Which holds what the shell prints to.
+        self.addCleanup(self.sh, "pkill", "-f", "^sleep 97$", check=False)
+        core = self.root / "bin/herdr-core"
+        real = core.resolve()
+        core.unlink()
+        core.write_text(f"""#!/bin/sh
+if [ "$1" = attach ] && [ ! -e '{self.root}/failed' ]; then touch '{self.root}/failed'; exit 1; fi
+exec '{real}' "$@"
+""")
+        core.chmod(0o755)
+        self.sh("tmux", "kill-server")
+        begun = time.monotonic()
+        self.reopen()
+        self.wait_for(lambda: self.sh("pgrep", "-f", f"{real} attach", check=False).stdout, "the pane")
+        self.assertLess(time.monotonic() - begun, 12)
+        self.assertTrue((self.root / "failed").exists())
+        self.go_down()
+        self.reopen()
+        self.back(ids)
+
+    def shown_by_two(self):
+        """Wait until two panes are on agents, and else say what there is instead."""
+        try:
+            self.wait_for(lambda: len(self.sh("pgrep", "-f", f"{self.root}/bin/herdr-core attach", check=False).stdout.split()) == 2, "their panes")
+        except AssertionError as error:
+            raise AssertionError(f"{error}\n" + self.sh("ps", "-A", "-ww", "-o", "pid,ppid,pgid,stat,etime,command", check=False).stdout
+                                 + "\n".join(f"-- {window}\n{self.screen(window)}" for window in self.sh(
+                                     "tmux", "list-panes", "-s", "-t", f"={self.full('proj/one')}", "-F", "#{pane_id}", check=False).stdout.split())) from None
+
     def test_what_runs_still_keeps_its_options_for_the_times_after(self):
         self.dev("one")
         (self.wt("one") / "sub/.dev").mkdir(parents=True)
@@ -740,7 +775,7 @@ class RestoreTests(RestoreCase):
         self.sh("tmux", "kill-server")
         self.reopen()
         self.back(ids)
-        self.wait_for(lambda: len(self.sh("pgrep", "-f", f"{self.root}/bin/herdr-core attach", check=False).stdout.split()) == 2, "their panes")
+        self.shown_by_two()
         self.dev("rename", "one", "two", "--yes")
         self.wait_for(lambda: len(self.starts()) == 6 and self.ids() == ids, "both to start again")
         for start in self.starts()[4:]:

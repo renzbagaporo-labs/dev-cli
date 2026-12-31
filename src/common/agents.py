@@ -698,13 +698,15 @@ def attach(name, kind=None, options=None):
     if not hc_binary():
         raise Fail("herdr-core, which shows it, is not found: neither beside dev nor on PATH")
     name_process(kind or (name.split("-")[1] if "-" in name else name))
+    tries = 3
     while True:
         try:
             core = hc_call("server.status")["pid"]
         except HcDown:
             return
         with followed(name, options) as until_written:
-            subprocess.call([hc_binary(), "attach", name], env=hc_env(os.environ))
+            begun = time.monotonic()
+            code = subprocess.call([hc_binary(), "attach", name], env=hc_env(os.environ))
             try:
                 terminal = hc_call("terminal.get", terminal=name)
             except (Fail, HcDown):
@@ -715,6 +717,9 @@ def attach(name, kind=None, options=None):
             restarted = hc_call("server.status")["pid"] != core
         except HcDown:
             return
-        if not restarted:
+        if not restarted and code > 0 and time.monotonic() - begun < SOON and tries:  # It was not shown at all.
+            tries -= 1
+            time.sleep(1)
+        elif not restarted:
             print(f"dev: {name} runs on; dev __attach {name} puts a pane back on it", file=sys.stderr)
             return
