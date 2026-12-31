@@ -27,7 +27,7 @@ from common.runtime import Fail  # noqa: E402
 # a row with the folder it works in, wherever it is started, and what dev's plugin reports, src/opencode/dev.js.
 # As seen of Claude Code 2.1.358, Codex 0.180.0, Antigravity 1.6.7 and OpenCode 1.18.34.
 KEEPS = r"""#!/usr/bin/env python3
-import atexit, base64, fcntl, glob, json, os, signal, sqlite3, subprocess, sys, time, uuid
+import atexit, base64, fcntl, glob, json, os, signal, sqlite3, sys, time, uuid
 kind, home, args = os.path.basename(sys.argv[0]), os.path.expanduser("~"), sys.argv[1:]
 if kind in ("claude", "codex") and not {"--help", "--version"} & {*args}:
     if "-C" in args:
@@ -99,14 +99,8 @@ if kind in ("agy", "opencode") and not {"--help", "--version"} & {*args}:
             rows("INSERT INTO message VALUES (?)", own)
     with open(home + "/starts.jsonl", "a") as f:
         f.write(json.dumps({"kind": kind, "args": args, "cwd": os.getcwd(), "works": works[0], "own": own}) + "\n")
-    def end(*_):
-        if os.path.exists(home + "/another"):  # Which you start as this one ends.
-            os.mkfifo(home + "/keys")
-            subprocess.Popen([sys.executable, __file__, "-s", own], stdin=os.open(home + "/keys", os.O_RDWR), start_new_session=True)
-            os.remove(home + "/another")
-        os._exit(0)
     for number in (signal.SIGTERM, signal.SIGHUP):  # Which both end by as if you had quit them.
-        signal.signal(number, end)
+        signal.signal(number, lambda *_: os._exit(0))
     if kind == "agy":
         rows("SELECT 1")
         listing = open(store + "/conversation_summaries.db")
@@ -269,9 +263,8 @@ class RenameTests(RenameCase):
         # A window made with a key starts there.
         self.sh("tmux", "set-option", "-g", "prefix", "C-b")
         types("\x02c")
-        windows = lambda: self.sh("tmux", "list-windows", "-t", f"={self.full('proj/feat_new')}", "-F", "#{pane_start_path}").stdout.splitlines()
-        self.wait_for(lambda: len(windows()) == 2, "a window")
-        self.assertEqual(str(self.wt("feat_new")), windows()[-1])
+        windows = lambda: self.sh("tmux", "list-windows", "-t", f"={self.full('proj/feat_new')}", "-F", "#{pane_current_path}").stdout.splitlines()
+        self.wait_for(lambda: len(windows()) == 2 and os.path.realpath(windows()[-1]) == os.path.realpath(self.wt("feat_new")), "a window there")
 
     def test_in_its_session_the_new_name_is_enough_and_a_closed_one_is_renamed_too(self):
         self.dev("old")
@@ -670,9 +663,16 @@ class AgentTests(RenameCase):
         self.dev("old")
         self.start("old", "opencode")
         pane = next(iter(self.live().values()))["labels"]["dev.pane"]
-        (self.home / "another").touch()
+        (self.root / "elsewhere/.dev").mkdir(parents=True)
+        os.mkfifo(self.root / "keys")
         self.addCleanup(self.sh, "pkill", "-f", f"{self.root}/bin/opencode", check=False)
-        self.dev("rename", "old", "new", "--yes")
+        said = self.meeting(f"""import subprocess
+def meet(method, given):
+    if method == "terminal.kill":
+        subprocess.Popen([{str(self.root / "bin/opencode")!r}, "-s", {self.starts()[0]["own"]!r}], start_new_session=True, cwd={str(self.root / "elsewhere")!r},
+                         stdin=os.open({str(self.root / "keys")!r}, os.O_RDWR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        while len(open({str(self.home / "starts.jsonl")!r}).readlines()) < 2: time.sleep(0.05)""", "old", "new")
+        self.assertEqual(0, said.returncode, said.stderr)
         self.wait_for(lambda: "its conversation is open in another OpenCode" in self.sh("tmux", "capture-pane", "-pJ", "-t", pane).stdout, "it to say so")
         self.assertEqual((2, {}), (len(self.starts()), self.live()))
 
@@ -855,7 +855,7 @@ rename.rename_session = fails""", "old", "new")
             try:
                 self.wait_for(lambda: ended.exists() and "waiting for dev rename" in screen(), "the pane to wait")
                 self.sh("tmux", "send-keys", "-t", pane, "C-c")
-                self.wait_for(lambda: f"  claude --resume {self.starts()[0]['own']} --verbose --permission-mode plan\n" in screen(), "the command")
+                self.wait_for(lambda: f"  claude --resume {self.starts()[0]['own']} --verbose --permission-mode plan" in [line.rstrip() for line in screen().splitlines()], "the command")
                 stopped.append(screen())
             finally:
                 go.touch()
