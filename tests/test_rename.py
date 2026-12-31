@@ -82,6 +82,8 @@ if kind == "opencode" and args[:1] == ["export"]:
     print(json.dumps({"info": {"id": own, "title": title, "directory": at}, "messages": rows("SELECT * FROM message WHERE session_id = ?", own)}))
     sys.exit(0)
 if kind == "opencode" and args[:1] == ["import"]:
+    while os.path.exists(home + "/slowimport"):
+        time.sleep(0.05)
     if os.path.exists(home + "/noimport"):
         sys.exit("no room")
     info = json.load(open(args[-1]))["info"]

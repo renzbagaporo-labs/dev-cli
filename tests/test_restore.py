@@ -479,6 +479,26 @@ class RestoreTests(RestoreCase):
                 self.assertIn(part, " ".join(said.split()))
         self.assertEqual(1, len(self.starts()))
 
+    def test_what_is_declined_waits_still_when_the_session_cannot_be_made(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.certain(1)
+        self.go_down()
+        tmux, seen = self.root / "bin/tmux", self.root / "seen"
+        real = tmux.rename(self.root / "bin/the-tmux")
+        # The last word is the file that the session's first pane would read and remove.
+        tmux.write_text(f'#!/bin/sh\ncase "$*" in *__told*) for last; do :; done; ls -l "$last" > {seen}; cat "$last" >> {seen}; echo no room >&2; exit 1;; esac\n'
+                        f'exec {real} "$@"\n')
+        tmux.chmod(0o755)
+        terminal = self.asked()
+        terminal.type("n\n")
+        self.wait_for(lambda: "tmux could not make the session" in terminal.text(), "it to say so")
+        self.assertRegex(seen.read_text(), r"^-rw-------[ .+@]")  # For you alone, as it has what ran there.
+        self.assertIn(f"claude --resume {self.starts()[0]['own']}", seen.read_text())
+        self.assertEqual([], [*(self.home / ".local/share/dev-cli").glob("told-*")])
+        real.rename(tmux)
+        self.assertEqual("to restore, cut off", self.ls()["proj/one"]["state"])
+
     def test_an_agent_that_was_cut_off_at_work_is_said_to_have_been(self):
         self.dev("one")
         names = {word: self.agent("claude", word) for word in ("work", "block", "rest")}
@@ -605,7 +625,7 @@ class RestoreTests(RestoreCase):
         self.sh("tmux", "select-window", "-t", f"={full}:6")
         self.sh("herdr-core", "send", next(iter(self.live())), "block", env=self.hc_env())
         self.certain(1)
-        self.wait_for(lambda: [window["index"] for window in self.windows()] == ["1", "6", "9"] and self.windows()[1]["active"], "the numbers")
+        self.wait_for(lambda: len(self.windows()) == 3 and self.windows()[1]["active"], "the windows to be saved")
         self.wait_for(lambda: [one["state"] for one in self.conversations().values()] == ["blocked"], "its state")
         numbers = lambda: self.sh("tmux", "list-windows", "-t", f"={self.full('proj/one')}", "-F", "#{window_index} #{window_active}").stdout.split("\n")[:-1]
         for _ in range(2):
@@ -734,6 +754,7 @@ class RestoreTests(RestoreCase):
         self.assertEqual(2, said.count("not certain which conversation it was in, so its own list opens; likely"))
         self.wait_for(lambda: self.screens().count("Enter opens Claude Code's own list, y this one, Ctrl-C a shell:") == 2, "the questions")
         self.assertIn(f"Likely it was {a}.", self.screen(f"={self.full('proj/one')}:a"))
+        self.assertIn("busy: claude asks", self.ls()["proj/one"]["state"])
         self.assertEqual(2, len(self.starts()))
         self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "Enter")
         self.wait_for(lambda: len(self.starts()) == 3, "the list")
@@ -1506,17 +1527,52 @@ exec {shutil.which("git")} "$@"
         self.assertFalse(self.wt("feat_x").exists())
         self.assertIn("2 windows open before, which wait", self.dev("feat/x"))
 
-    def taken_along(self, stop):
+    def test_an_agent_dev_rename_ended_is_offered_again_when_no_command_could_be_said(self):
+        self.dev("one")
+        for kind in ("claude", "codex"):
+            self.agent(kind, kind)
+        self.certain(2)
+        ids = self.ids()
+        # A dev rename ended both, whose panes were killed before they started again.
+        renames.write_notes(conversations.notes_of(self.wt("one")), {
+            "agents": {own: one["session"] for own, one in self.conversations().items()}, "panes": dict.fromkeys(ids.values(), 0)})
+        self.go_down()
+        silent = self.root / "silent.py"  # dev, which gets no answer of herdr-core in the panes it brings back.
+        silent.write_text(f"""import sys
+sys.path.insert(0, {str(DEV.parent)!r})
+from common import runtime
+runtime.ENTRY = runtime.Path(__file__)
+from cli import main
+from common import agents
+real = agents.hc_call
+def hc_call(method, **given):
+    if sys.argv[1:2] == ["__back"]:
+        raise agents.HcSilent()
+    return real(method, **given)
+agents.hc_call = hc_call
+main.start()
+""")
+        terminal = Terminal(self, sys.executable, str(silent), "one")
+        self.wait_for(lambda: "[Y/n]" in terminal.text(), "the question")
+        terminal.type("\n")
+        self.wait_for(lambda: self.has_session("proj/one") and self.screens().count("gives no answer") == 2, "both panes to say so")
+        self.assertNotIn("--resume", self.screens())
+        self.wait_for(lambda: "restore" not in self.saved(), "that restore to be over")
+        self.wait_for(lambda: "to restore" in self.ls()["proj/one"]["state"], "both to be offered again")
+        self.assertEqual(2, self.reopen().count("goes on with its conversation"))
+        self.back(ids)
+
+    def taken_along(self, stop, slow="slow", says="reading 1 of 1"):
         """An OpenCode whose session a dev rename of old to one takes along in its pane, which stop(the pane, its dev) stops; (the
         id, the session, the pane)."""
         self.dev("old")
         name = self.start_agent(self.window(session="old"), kind="opencode")
         self.wait_for(lambda: sum(bool(one["session"]) for one in self.conversations().values()) == 1, "its conversation")
         self.wait_for(lambda: layouts.agents_in(self.windows("old")), "it to be saved")
-        (self.home / "slow").touch()
+        (self.home / slow).touch()
         [own], pane, dev = self.ids().values(), self.live()[name]["labels"]["dev.pane"], agents.returns(self.live()[name])["pid"]
         self.dev("rename", "old", "one", "--yes")
-        self.wait_for(lambda: "reading 1 of 1" in self.screen(pane), "it to begin")
+        self.wait_for(lambda: says in self.screen(pane), "it to begin")
         stop(pane, dev)
         self.wait_for(lambda: self.sh("ps", "-o", "stat=", "-p", str(dev), check=False).returncode, "dev to be gone")
         self.exported()
@@ -1536,6 +1592,13 @@ exec {shutil.which("git")} "$@"
 
     def test_an_opencode_killed_as_its_session_was_taken_along_is_offered_until_you_say_no(self):
         self.stopped_twice("kill")
+
+    def test_the_export_of_an_opencode_stopped_as_its_session_was_written_stays(self):
+        _, session, pane = self.taken_along(lambda pane, dev: self.sh("tmux", "send-keys", "-t", pane, "C-c"), "slowimport", "writing 1 of 1")
+        self.wait_for(lambda: "you stopped it" in self.screen(pane), "it to say so")
+        [kept] = (self.home / ".local/share/dev-cli").glob("opencode-*")
+        self.assertIn(f"dev: the export of OpenCode's session stays in {kept}\n", self.screen(pane))
+        self.assertEqual(session, json.loads((kept / f"{session}.json").read_text())["info"]["id"])
 
     def stopped_twice(self, way):
         own, session, pane = self.taken_along(lambda pane, dev: self.sh("tmux", "send-keys", "-t", pane, "C-c") if way == "C-c"
