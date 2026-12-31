@@ -11,6 +11,7 @@ from pathlib import Path
 from cli.archive import agent_sessions, drop_snapshots
 from common.agents import RESUMED, HcDown, HcRefused, again, hc_agents, hc_call, move_agents, returns
 from common.caller import caller
+from common.conversations import now_in
 from common.names import Titles, clean, live_agents, shown_by, what_runs
 from common.renames import all_notes, notes_of, read_notes, refuse_unfinished, take_agent, to_finish, unfinished, write_notes
 from common.repositories import (
@@ -163,13 +164,21 @@ def returning(main, doing, waiting=()):
 
 def comes_back(agent, running, doing):
     """(the session of the agent, the words it is started again with); Fail with why it cannot be, and how to go on."""
-    kind, own = agent["kind"], agent["session"]
+    kind = agent["kind"]
     if kind not in RESUMED:
         raise Fail("dev rename starts only Claude Code and Codex again")
+    own, why, likely = now_in(agent)
     how = f"; after dev rename, {shlex.join([kind, *RESUMED[kind](own, doing['new'])])} goes on with its conversation" if own else ""
     if agent["state"] != "idle":
         raise Fail(f"it is {agent['state']}, not idle{how}")
-    if not own:
+    if why == "background":
+        raise Fail("it was moved to the background with the left arrow, and nothing tells which conversation it shows since. Quit "
+                   "it, and after dev rename pick the conversation in the list of claude --resume" + (
+                       f"; the one that runs in the background now goes on with claude --resume {likely}" if likely else ""))
+    if why == "fork":
+        raise Fail("it is a copy of another conversation in which nothing was said yet, and which would be lost; say something in "
+                   "it, or quit it")
+    if own is None:
         raise Fail("nothing tells for certain which conversation it has; when it is quit it says how to resume it"
                    + (f", to which -C {shlex.quote(doing['new'])} is to be added after dev rename" if kind == "codex" else ""))
     back = returns(agent["terminal"])
@@ -179,8 +188,6 @@ def comes_back(agent, running, doing):
         raise Fail(f"the dev that started it looks for its notes elsewhere, as when the main checkout has moved since{how}")
     if not any(parent == str(back["pid"]) and words[1:] == ["attach", agent["ref"]] for parent, words in running.values()):
         raise Fail(f"the dev that started it is not in a pane any more{how}")
-    if kind == "claude" and not Titles().claude_log(own):
-        own = ""  # Nothing was said in it yet.
     try:
         given, folder = again(kind, back["args"], own, "")
     except Fail as error:

@@ -268,6 +268,23 @@ class NameTests(DevCase):
         loaded = reading(lambda path: locks if path == "/proc/locks" else "").codex_loaded(7)
         self.assertEqual(({"ours", "both"}, {"anothers"}), loaded[1:])
 
+    def test_the_id_in_a_codex_title_says_which_session_it_shows_and_is_in_no_name(self):
+        ids = {kind: f"01a2cb69-c82{n}-75d0-87e1-3f28bda4325{n}" for n, kind in enumerate(("user", "side", "odd", "other", "new"))}
+        home = self.home / ".codex"
+        for kind, own in ids.items():
+            self.write(f".codex/thread-writer-locks/{own}.lock")
+            if kind != "new":
+                source = {"side": "tui_side_chat", "odd": "something"}.get(kind, "user")
+                self.write(f".codex/sessions/2026/12/31/rollout-2026-12-31T09-00-00-{own}.jsonl",
+                           {"type": "session_meta", "payload": {"id": own, "source": "cli", "thread_source": source}})
+        self.write(".codex/session_index.jsonl", *({"id": own, "thread_name": "One name"} for own in ids.values()))
+        # Where nothing tells what a process has loaded, as on macOS; and where another has one of them.
+        module = fresh("common.names", codex_home=lambda: home, codex_loaded=lambda pid: (home, set(), {ids["other"]}))
+        for kind, why in (("user", ""), ("new", ""), ("side", "side"), ("odd", "kind"), ("other", "elsewhere")):
+            title = f"One name | proj | {ids[kind][:29]}..."
+            self.assertEqual(("" if why else ids[kind], "One name", why), module.Titles().of_codex("1", title, "proj/one", {}), kind)
+        self.assertEqual("none", module.Titles().of_codex("1", "One name | proj", "proj/one", {})[2])
+
     def test_a_claude_title_is_found_however_far_back_and_read_on_from_there(self):
         titles, big = Titles(), {"type": "user", "message": "x" * 700000}
         log = self.write("a.jsonl", {"type": "custom-title", "customTitle": "Given"}, big, {"type": "ai-title", "aiTitle": "Made"}, big)

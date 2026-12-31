@@ -155,10 +155,13 @@ def to_claude(agent, who):
     """What sends a text from a name to the Claude Code agent, over the socket its session has for others' messages, and
     says what its transcript then has of it."""
     def session():
-        own = claude_session(agent["pid"])
+        own = claude_session(agent["pid"], agent.get("terminal", {}).get("created_ms", 0))
         if not own:
             raise Fail(f"{who} has no session yet: it may be starting, or asking the developer whether to trust its folder; "
                        "nothing is sent")
+        if own.get("parkedJobId"):
+            raise Fail(f"{who} was moved to the background with the left arrow, and nothing tells which conversation it shows since; "
+                       "nothing is sent. The developer can quit it and go on with the conversation by claude --resume")
         if own.get("peerProtocol") != 1 or not isinstance(own.get("messagingSocketPath"), str):
             raise Fail(f"{who} takes no messages in a way dev knows; nothing is sent. Its Claude Code may be too old, or newer "
                        "than dev")

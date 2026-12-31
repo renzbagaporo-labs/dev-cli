@@ -26,7 +26,7 @@ from common.runtime import Fail  # noqa: E402
 # transcript that has what became of each message, by .dev/mode: hold or refuse, else it is let in. Codex: codex queue,
 # and a lock and, from the first prompt on, a log open for each session its process has loaded.
 TALKS = r"""#!/usr/bin/env python3
-import fcntl, glob, json, os, socket, sys, threading
+import fcntl, glob, json, os, socket, sys, threading, time
 kind, home = os.path.basename(sys.argv[0]), os.path.expanduser("~")
 def came(where, text):
     with open(where + "/.dev/came_" + kind + ".txt", "a") as f:
@@ -72,7 +72,8 @@ if kind == "claude" and "--version" not in sys.argv and not os.path.exists(".dev
     os.makedirs(os.path.dirname(log), exist_ok=True)
     os.makedirs(home + "/.claude/sessions", exist_ok=True)
     with open(f"{home}/.claude/sessions/{os.getpid()}.json", "w") as f:
-        json.dump({"pid": os.getpid(), "sessionId": f"{os.getpid():08}", "messagingSocketPath": at, "peerProtocol": 1}, f)
+        json.dump({"pid": os.getpid(), "sessionId": f"{os.getpid():08}", "startedAt": time.time() * 1000,
+                   "messagingSocketPath": at, "peerProtocol": 1}, f)
     threading.Thread(target=listen, args=(sock, log), daemon=True).start()
 mark = lambda name: os.path.exists(".dev/" + name)
 if kind == "codex" and "--help" not in sys.argv:
@@ -264,6 +265,10 @@ class NameTests(unittest.TestCase):
             with self.assertRaises(Fail) as raised:
                 telling.to_claude(agent, "it")("me", "text")
             self.assertIn(said, str(raised.exception))
+        session["parkedJobId"] = "4de0a4b6"
+        with self.assertRaises(Fail) as raised:
+            telling.to_claude(agent, "it")
+        self.assertIn("moved to the background", str(raised.exception))
 
     def test_a_sender_is_the_developer_only_without_an_agent(self):
         self.assertEqual("Message from the developer, by dev tell in a shell:\n\nx", tell.letter("x", None, [])[1])

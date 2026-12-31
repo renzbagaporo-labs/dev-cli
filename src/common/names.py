@@ -23,6 +23,8 @@ KINDS = {"claude": "claude|claude code", "codex": "codex|openai codex", "agy": "
          "opencode": "opencode|oc", "cursor": "cursor|cursor agent|agent"}
 NO_TASK = "|".join(KINDS.values()) + "|ready|idle|working|thinking|running|waiting|starting|action required"
 TITLE_MAX = 120
+# The first part of a session's id, or all of it, as Codex's terminal title has it.
+CODEX_ID = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{5})(?:\.\.\.|[0-9a-f]{7})")
 # How much of a title goes in a name.
 NAME_WORDS, NAME_MAX = 5, 40
 
@@ -181,6 +183,19 @@ def codex_log(folder, session):
     return next(folder.glob(f"sessions/*/*/*/rollout-*-{session}.jsonl"), None)
 
 
+def codex_shown(title):
+    """The id, whole, of the session on the screen of the Codex with this terminal title, which dev has end in the first part of
+    it; "" where it does not."""
+    shown = {match[1] for field in str(title or "").split(" | ") if (match := CODEX_ID.fullmatch(field))}
+    if len(shown) != 1:
+        return ""
+    [start], home = shown, codex_home()
+    # The log is there from the first prompt on, the lock from the start.
+    found = {log.stem[-36:] for log in home.glob(f"sessions/*/*/*/rollout-*-{start}*.jsonl")} \
+        or {lock.stem for lock in home.glob(f"thread-writer-locks/{start}*.lock")}
+    return found.pop() if len(found) == 1 else ""
+
+
 def codex_meta(log):
     """What the first line of a Codex session's log says of it, forked_from_id and cwd say, with "kind" added: "user" for an
     ordinary one, "side" for a side chat, "hidden" for one Codex has for itself or for a subagent, which is never on the
@@ -213,9 +228,18 @@ def claude_record(pid):
     return claude_home() / "sessions" / f"{pid}.json", parse
 
 
-def claude_session(pid):
-    """What claude_record's file has, {} without one."""
-    return Titles().read(*claude_record(pid), {})
+def begun_with(own, pid, since=0):
+    """Whether own, what claude_record's file has, is of the process that has the number pid now. One that was killed leaves its
+    own, and a later one can get its number. since is when the terminal it runs in was made, in ms, where it is known."""
+    with contextlib.suppress(OSError, IndexError):  # In ticks of the system's clock, which Claude Code notes too.
+        if str(own.get("procStart", "")).isdigit():
+            return own["procStart"] == Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2].split()[19]
+    return own.get("startedAt", since) >= since - 1000
+
+
+def claude_session(pid, since=0):
+    """What claude_record's file has, {} without one, and when it is of a process before, as begun_with has it."""
+    return Titles().claude_own(pid, since)
 
 
 class Titles:
@@ -234,6 +258,10 @@ class Titles:
             return self.files[path][1]
         except (OSError, ValueError, TypeError, RecursionError, sqlite3.Error):
             return default
+
+    def claude_own(self, pid, since=0):
+        own = self.read(*claude_record(pid), {})
+        return own if own and begun_with(own, pid, since) else {}
 
     def claude_log(self, session, again=0):
         """The transcript of the Claude Code session with this id, None before its first prompt. By the id alone: its folder is
@@ -293,8 +321,9 @@ class Titles:
         return found
 
     def of_codex(self, pid, title, session, folders):
-        """(session id, its name, why the id is not certain) of the Codex that is the process pid in the open session, by
-        the sessions the process has loaded and its terminal title. folders has the folder of each open session.
+        """(session id, its name, why the id is not certain) of the Codex that is the process pid in the open session, by the id
+        in its terminal title, else by the sessions the process has loaded and the name there. folders has the folder of each
+        open session.
 
         The id is that of the loaded session whose name the title has, and "" with a why: "none" is loaded, the title has
         no "title" of a session, one that is loaded is of no "kind" dev knows, or the title is that of one "elsewhere", as
@@ -303,6 +332,11 @@ class Titles:
         home, ours, others = codex_loaded(pid) if pid else (None, set(), set())
         ours = {one: meta for one, meta in self.codex_metas(home, ours).items() if meta["kind"] != "hidden"}
         names = self.codex_names(home)
+        if own := codex_shown(title):
+            meta, name = self.codex_metas(home or codex_home(), {own})[own], names.get(own, [""])[-1]
+            why = "elsewhere" if own in others else "side" if meta["kind"] == "side" else \
+                "" if meta["kind"] == "user" and not meta.get("sub") else "kind"
+            return "" if why else own, name, why
         shown = codex_on_screen(title or "", {name for given in names.values() for name in given},
                                 (Path(folders.get(session, "")).name, session.partition("/")[0]))
         if not ours:
@@ -331,10 +365,12 @@ class Titles:
             return "", shown, "namesake"
         return fits[0], names[fits[0]][-1], ""
 
-    def of_process(self, kind, pid):
+    def of_process(self, kind, pid, since=0):
         """(session id, its name) of the agent that is the process pid, by what the agent itself records of it; both ""
-        when that leaves a doubt which session is on its screen."""
-        if kind == "claude" and (own := self.read(*claude_record(pid), {})):
+        when that leaves a doubt which session is on its screen. since is as begun_with has it."""
+        if kind == "claude" and (own := self.claude_own(pid, since)):
+            if own.get("parkedJobId"):  # Moved to the background, with the left arrow: what is on the screen is another process's.
+                return "", ""
             # One it made itself stays there after /clear, when it is the last session's.
             name = clean(own.get("name") or "") if own.get("nameSource") == "user" else ""
             return own["sessionId"], name or self.of_session(kind, own["sessionId"])
@@ -540,7 +576,7 @@ def live_agents(titles, timeout=5):
             session, recorded, _ = titles.of_codex(pid, title, name, {**folders, name: folder})
             title = ""
         else:
-            session, recorded = titles.of_process(kind, pid) if pid else ("", "")
+            session, recorded = titles.of_process(kind, pid, terminal.get("created_ms", 0)) if pid else ("", "")
         found.setdefault(name, []).append({
             "kind": kind, "title": recorded or task_in(title or "", places_of(name, folder)), "session": session, "pane": pane_at,
             "at": at, "state": agent_word(terminal), "name": ref, "short": "", "ref": ref, "id": own,

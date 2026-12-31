@@ -28,8 +28,8 @@ import threading
 import time
 from pathlib import Path
 
-from common.agents import TIME, HcDown, hc_events, options_of, parts_of
-from common.names import claude_home, claude_record, codex_home, codex_log, codex_meta, kind_in
+from common.agents import TIME, HcDown, hc_events, options_of, parts_of, returns
+from common.names import claude_home, claude_session, codex_home, codex_log, codex_meta, codex_shown, kind_in
 from common.runtime import DATA, Fail, processes
 
 OPEN = DATA / "conversations"
@@ -37,9 +37,8 @@ EVERY = 1  # Seconds between two looks at what no event of herdr-core tells.
 # Both agents take away what tells their conversation as they end, also when the machine goes down, and end some seconds later
 # at most, or after hooks of yours. So long what was known holds.
 ENDING = 15
-# What Codex's terminal title has unless you set it, by its names for them; and the one that is the id, cut short.
+# What Codex's terminal title has unless you set it, by its names for them.
 TITLE = ["activity", "thread-name", "project-name"]
-SHOWN = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{5})(?:\.\.\.|[0-9a-f]{7})")
 
 
 def title_with_id(args):
@@ -85,15 +84,8 @@ class Claude:
         self.pid, self.spoken = None, set()
 
     def record(self, terminal):
-        """The record of the agent in the terminal, {} without one. A process that was killed leaves its own, which another
-        with its number is not to be taken for: that starts later."""
-        def read(pid):
-            file, parse = claude_record(pid)
-            with contextlib.suppress(OSError, ValueError, TypeError):
-                own = parse(file)
-                return own if own.get("startedAt", 0) >= terminal["created_ms"] - 1000 else {}
-            return {}
-
+        """The record of the agent in the terminal, {} without one."""
+        read = lambda pid: claude_session(pid, terminal["created_ms"])
         if own := read(self.pid or terminal["pid"]):
             return own
         if not claude_home().joinpath("sessions").is_dir():
@@ -142,15 +134,11 @@ class Claude:
 
 def codex(terminal, args):
     """As Claude has it, of the Codex in the terminal, by the id in its title and its files."""
-    shown = {match[1] for field in str(terminal.get("title") or "").split(" | ") if (match := SHOWN.fullmatch(field))}
-    if len(shown) != 1:
+    if not (session := codex_shown(terminal.get("title"))):
         return None, "title" if terminal.get("title") else "starting", ""
-    [start] = shown
-    home = codex_home()
-    logs = list(home.glob(f"sessions/*/*/*/rollout-*-{start}*.jsonl"))
-    if not logs:  # Which is there from the first prompt on, the lock from the start.
-        return ("", "", "") if any(home.glob(f"thread-writer-locks/{start}*.lock")) else (None, "title", "")
-    session, seen = logs[0].stem[-36:], set()
+    home, seen = codex_home(), set()
+    if not codex_log(home, session):
+        return "", "", ""
     while log := codex_log(home, session):
         meta = codex_meta(log)
         if meta["kind"] == "user" and not meta["sub"]:
@@ -161,6 +149,15 @@ def codex(terminal, args):
         if not isinstance(session, str) or session in seen or not (meta["kind"] or meta["sub"]):
             break
     return None, "kind", ""
+
+
+def now_in(agent):
+    """(session, why, the one to offer) as the file has them, of the running Claude Code or Codex agent, as live_agents has it."""
+    look = Claude() if agent["kind"] == "claude" else codex
+    found = look(agent["terminal"], returns(agent["terminal"]).get("args"))
+    if agent["kind"] == "codex" and found[1] in ("title", "starting") and agent["session"]:
+        return agent["session"], "", ""  # Told by its name, as where you set what the title has.
+    return found
 
 
 def read(own):
