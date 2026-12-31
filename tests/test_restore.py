@@ -518,6 +518,25 @@ class RestoreTests(RestoreCase):
         self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "Enter")
         self.wait_for(lambda: [start["args"] for start in self.starts()[1:]] == [["--no-server", "--sandbox", "agentview"]], "the list")
 
+    def test_what_came_back_is_renamed_and_comes_back_again_as_any_other(self):
+        self.dev("one")
+        (self.wt("one") / "sub/.dev").mkdir(parents=True)
+        self.agent("claude --model opus", "a")
+        self.agent("codex -C sub -s read-only", "b")
+        self.certain(2)
+        ids, own = self.ids(), {start["kind"]: start["own"] for start in self.starts()}
+        self.go_down()
+        self.reopen()
+        self.back(ids)
+        self.dev("rename", "one", "two", "--yes")
+        self.wait_for(lambda: len(self.starts()) == 6 and self.ids() == ids, "both to start again")
+        self.wait_for(lambda: {*layouts.agents_in(self.windows("two"))} == {*ids.values()}, "both to be saved")
+        self.go_down()
+        self.reopen("\n", "two")
+        self.back(ids)
+        for start in self.starts()[4:]:
+            self.assertEqual((own[start["kind"]], str(self.wt("two") / ("sub" if start["kind"] == "codex" else ""))), (start["own"], start["cwd"]))
+
     def test_a_conversation_goes_on_in_one_place(self):
         self.dev("one")
         self.agent("claude", "a")

@@ -462,6 +462,8 @@ def cmd_agent(kind, args, back=None):
     if kind == "opencode":  # Beside your own settings; one of yours that is named this way stays.
         env.setdefault("OPENCODE_TUI_CONFIG", str(OPENCODE_PLUGIN))
     options = without_prompts(kind, args)
+    if back:  # It is started where it works, so the folder dev gave Codex besides is none of its options, and can be renamed.
+        options = [word for names, words in parts_of(kind, options) if not names & {"-C", "--cd"} for word in words]
 
     def start(words):
         """Start the agent with words, under its name when it has one; the lock is held."""
@@ -528,6 +530,7 @@ def cmd_agent(kind, args, back=None):
         if back["session"] and (where := open_in(kind, back["session"], own)):
             raise Fail(f"its conversation is open in {where}")
         refused = start(args)
+        args = options  # Of which dev rename starts it again.
         write({**back, "ref": name, "worktree": full[3:], "folder": os.getcwd(), "args": options, "ended": None})
         return refused
 
