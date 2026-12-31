@@ -14,7 +14,7 @@ Start inside a git repository and open a worktree and tmux session for a branch:
 dev feat/login
 ```
 
-`dev` creates the worktree outside your main checkout, sets up a `.dev/` directory, starts a tmux session named `<key> <repo>/feat_login`, and switches to it. A new branch starts from the repository's default branch; when there are other likely ones, `dev` asks with `fzf`, and `--from <ref>` names one beforehand. Run your editor or coding agent there (`claude`, `codex`, `agy`).
+`dev` creates the worktree outside your main checkout, sets up a `.dev/` directory, starts a tmux session named `<key> <repo>/feat_login`, and switches to it. A new branch starts from the repository's default branch; when there are other likely ones, `dev` asks with `fzf`, and `--from <ref>` names one beforehand. Run your editor or coding agent there (`claude`, `codex`, `agy`, `opencode`).
 
 Switch to another worktree in the repository later:
 
@@ -52,7 +52,7 @@ Send a message to the Codex in the same worktree, or to any agent by its name, o
 dev tell codex "the gauge connector moved, see the new drawing" --file drawing.svg
 ```
 
-After a reboot, a crash, or `dev close`, `dev <branch>` asks whether to bring back what the session had open: its windows and panes, and Claude Code and Codex with their conversations. Other programs are shown, not started. See [Bringing a session back](docs/reference.md#bringing-a-session-back).
+After a reboot, a crash, or `dev close`, `dev <branch>` asks whether to bring back what the session had open: its windows and panes, and Claude Code, Codex, Antigravity and OpenCode with their conversations. Other programs are shown, not started. See [Bringing a session back](docs/reference.md#bringing-a-session-back).
 
 When the branch is finished, remove its worktree and session:
 
@@ -116,7 +116,7 @@ export PATH="$HOME/.local/bin:$PATH"
 . "${XDG_DATA_HOME:-$HOME/.local/share}/dev-cli/dev-shell.bash"
 ```
 
-`dev-shell.bash` runs `claude`, `codex`, and `agy` in `dev`'s `herdr-core` terminals when inside a dev session (so they report idle, working, or blocked status and outlive closed panes), and sets `DEV_PROMPT_TAG` and `DEV_PROMPT_PWD` for `PS1`.
+`dev-shell.bash` runs `claude`, `codex`, `agy`, and `opencode` in `dev`'s `herdr-core` terminals when inside a dev session (so they report idle, working, or blocked status and outlive closed panes), and sets `DEV_PROMPT_TAG` and `DEV_PROMPT_PWD` for `PS1`.
 
 Update to the latest release when you want:
 
@@ -136,7 +136,7 @@ dev update
 | `dev ls [-l] [-a]` | Show worktrees, status, and busy sessions (`-l` adds disk usage, links, and commands) |
 | `dev close [<branch>] [-f]` | End the tmux session and keep the worktree (`-f` ends busy sessions) |
 | `dev rm [<branch>] [-D] [--keep-tmp]` | Archive `.dev/` and agent sessions, remove worktree, session, and merged branch |
-| `dev rename [<old>] <new> [--yes]` | Rename a worktree's folder, session, and branch together; idle Claude Code and Codex agents start again with their conversations |
+| `dev rename [<old>] <new> [--yes]` | Rename a worktree's folder, session, and branch together; idle Claude Code, Codex and OpenCode agents start again with their conversations |
 | `dev tell <agent> <message> [--file <path>]...` | Send a message, with copies of files, to a running Claude Code or Codex |
 | `dev mcp` | Serve MCP for an agent: tools to list the agents, send one a message, and share a file with you |
 | `dev share [<file>] [-m <note>] [--curl]` | Print the page link, copy a file to `.dev/share/`, or print a `curl` upload command |

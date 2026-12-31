@@ -165,10 +165,13 @@ def returning(main, doing, waiting=()):
 def comes_back(agent, running, doing):
     """(the session of the agent, the words it is started again with); Fail with why it cannot be, and how to go on."""
     kind = agent["kind"]
+    if kind == "agy":
+        raise Fail("Antigravity would go on with its conversation in the new folder, but have its commands run in the old one")
     if kind not in RESUMED:
-        raise Fail("dev rename starts only Claude Code and Codex again")
+        raise Fail("dev rename starts only Claude Code, Codex and OpenCode again")
     own, why, likely = now_in(agent)
-    how = f"; after dev rename, {shlex.join([kind, *RESUMED[kind](own, doing['new'])])} goes on with its conversation" if own else ""
+    how = f"; after dev rename, {shlex.join([kind, *RESUMED[kind](own, doing['new'])])} goes on with its conversation" \
+        if own and kind != "opencode" else ""
     if agent["state"] != "idle":
         raise Fail(f"it is {agent['state']}, not idle{how}")
     if why == "background":
@@ -305,7 +308,7 @@ def finish(main, doing, file):
         # Those that started in the new folder after a dev rename that was stopped.
         if left := move_agents(lambda terminal: after if terminal["labels"]["dev.session"] == before else None):
             raise Fail(f"{', '.join(left)} could not be given the new name")
-        move(lambda entry: after if entry.get("worktree") == before else None)
+        move(lambda entry: after if entry.get("worktree") == before else None, str(old), str(new))
         move_archive(ARCHIVE / repo(main) / Path(old).name, ARCHIVE / repo(main) / Path(new).name)
     write_notes(file, {**read_notes(file), "doing": None})
 

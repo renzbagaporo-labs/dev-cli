@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from common.agents import RESUMED, HcDown, again, cmd_agent, hc_agents, hc_start, name_process, named
-from common.conversations import on_disk, open_in, read as conversation
+from common.conversations import left_behind, on_disk, open_in, read as conversation, take_along
 from common.layouts import MARK, agents_in, changed, forget, pending, read, save
 from common.names import Titles, clean
 from common.runtime import ENTRY, SHELLS, Fail, held, tmux
@@ -19,7 +19,9 @@ from common.sessions import keyed, made_session
 
 NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity", "opencode": "OpenCode"}
 brought = set()  # The sessions this dev brought something back in, whose agents may not be in their panes yet.
-PICKS = {"claude": ["--resume"], "codex": ["resume"]}  # What opens an agent's own list of its conversations.
+# What opens an agent's own list of its conversations, with the options it was started with; OpenCode has it only inside.
+PICKS = {"claude": lambda given: ["--resume", *given], "codex": lambda given: ["resume", *given],
+         "agy": lambda given: [*given, "agentview"], "opencode": lambda given: given}
 
 
 def how(own, path, taken=()):
@@ -42,20 +44,22 @@ def how(own, path, taken=()):
         session, why = None, "its conversation is not on disk any more"
     if offer and not on_disk(kind, offer):
         offer = ""
-    words = [kind, *(RESUMED[kind](session, folder) if session else PICKS[kind] if session is None else [])]
+    words = [kind, *(RESUMED[kind](session, folder) if session else PICKS[kind]([]) if session is None else [])]
     if args is None:
         return "shell", "dev does not know the options it was started with", words, folder, offer
     try:
         given, folder = again(kind, args, session or "", folder)
     except Fail as error:
         return "shell", str(error), words, folder, offer
+    if session and kind == "agy" and (behind := left_behind(kind, session, path)):
+        return "shell", f"Antigravity would have its commands run in {behind[0]}, where the worktree was", [kind, *given], folder, ""
     if session:
         where = "another one of these" if session in taken else open_in(kind, session, own)
         if where:
             return "shell", f"its conversation is open in {where}", [kind, *given], folder, ""
         return "resumed", "goes on with its conversation", given, folder, ""
     if session is None:
-        return "list", why, [*PICKS[kind], *given], folder, offer
+        return "list", why, PICKS[kind](given), folder, offer
     return "new", "nothing was said in it yet: starts anew", given, folder, ""
 
 
@@ -267,7 +271,8 @@ def agent_back(own, path):
             print(f"Likely it was {title_of(kind, offer)}.")
             likely = ", y this one"
         try:
-            answer = input(f"Enter opens {NAMES[kind]}'s own list{likely}, Ctrl-C a shell: ").strip().lower()
+            answer = input(f"Enter opens {NAMES[kind]}{', where /sessions has its list' if kind == 'opencode' else chr(39) + 's own list'}"
+                           f"{likely}, Ctrl-C a shell: ").strip().lower()
         except EOFError:
             return print("\n" + typed)
         except KeyboardInterrupt:
@@ -280,6 +285,8 @@ def agent_back(own, path):
         os.chdir(folder)
     os.environ.update(environment())
     try:
+        if entry["session"]:
+            take_along(kind, entry["session"], path)
         cmd_agent(kind, words, {**entry, "session": entry["session"] if does != "list" or entry["session"] else None})
     except (Fail, HcDown, OSError) as error:
         raise Fail(f"{kind} was not started: {error}. By hand:\n\n{typed}")

@@ -19,8 +19,8 @@
       recorded with the branch, which dev ls and dev rm measure against it.
       When the session had more open as it ended, by a reboot or dev close say,
       dev shows that and asks whether to bring it back: windows, panes, and
-      Claude Code and Codex with their conversations. Other programs are only
-      shown.
+      Claude Code, Codex, Antigravity and OpenCode with their conversations.
+      Other programs are only shown.
   dev init [<ref>]
       Record the default base of new branches, git config dev.base: <ref>,
       else origin/HEAD, else the main checkout's branch; with it set and no
@@ -50,7 +50,7 @@
       Rename a worktree's folder, tmux session and local branch together, by
       default those of the session dev runs in. Uncommitted changes, .dev/ and
       the archive come along, terminals stay attached and the key stays. Idle
-      Claude Code and Codex agents end and start again in their panes with
+      Claude Code, Codex and OpenCode agents end and start again in their panes with
       their conversations, which dev asks about first, unless --yes. Refused,
       with nothing changed, for what would not come along.
   dev name [<name>]

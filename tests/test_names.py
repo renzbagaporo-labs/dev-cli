@@ -152,15 +152,18 @@ class NameTests(DevCase):
         (agy / f"conversations/{cid}.db").write_text("")
         return agy / f"conversations/{cid}.db"
 
-    def test_antigravitys_name_is_of_the_conversation_its_process_has_open(self):
+    def test_antigravitys_name_is_of_the_conversation_its_process_holds(self):
         self.agy_conversation(AGY_ID, "Explain the ground plane")
         self.agy_conversation("sub", "A subagent's", AGY_ID)
         self.start("one", "agy")
         self.agy_conversation("other", "Of one that ended here")
         self.shows("proj-agy-one-1")
         if os.path.isdir("/proc/self/fd"):
-            for cid in (AGY_ID, "sub"):
-                self.say("dev-agy-1", f"open {self.home}/.gemini/antigravity-cli/conversations/{cid}.db")
+            held = self.home / f".gemini/antigravity-cli/presence/{AGY_ID}.lock"
+            held.parent.mkdir()
+            held.touch()
+            for file in (held, *(held.parents[1] / f"conversations/{cid}.db" for cid in (AGY_ID, "sub", "other"))):  # As after /clear.
+                self.say("dev-agy-1", f"open {file}")
             self.shows("proj-agy-explain-the-ground-plane")
             self.agy_conversation(AGY_ID, "Given with rename")
             self.shows("proj-agy-given-with-rename")

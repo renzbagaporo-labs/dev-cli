@@ -29,7 +29,7 @@ NAMED = DATA / "agents.jsonl"
 TIME = "%Y-%m-%dT%H:%M:%S%z"
 SOON = 5  # Seconds within which an agent that ends did not start as it should have.
 
-# Agents in hc terminals. In a dev session the shell runs claude, codex and agy through
+# Agents in hc terminals. In a dev session the shell runs claude, codex, agy and opencode through
 # dev __agent, which starts each in a terminal of dev's own herdr-core (hc) server and puts the pane
 # on it. The agent reports its state to hc itself (OSC 7501); hc types into it only after a person's
 # draft and never into a dialog; and it keeps running if the pane goes, so dev ls, close and rm ask
@@ -44,7 +44,8 @@ HEADLESS = {kind: set(words.split()) for kind, words in {
     "agy": "-p --print --prompt -h --help -v --version --hub acp agent agents changelog conversations help install login logout "
            "mcp mic-serve models plugin plugins remote-control server update usage",
     "cursor": "-p --print -h --help -v --version",
-    "opencode": "-h --help -v --version run serve web acp",
+    "opencode": "-h --help -v --version acp agent attach auth completion db debug export github import mcp models plug plugin pr "
+                "providers run serve session stats uninstall upgrade web",
     "grok": "-p --single -h --help -v --version",
 }.items()}
 # The options after which an argument is their value; after those in MANY several can be, after those in MAYBE one or none.
@@ -58,11 +59,11 @@ VALUED = {kind: set(words.split()) for kind, words in {
     "agy": "--add-dir --agent --conversation -r --resume --effort --hub-port -i --prompt-interactive --input-format --json-schema "
            "--log-file --mode --model --output-format --print-timeout --project --settings",
     "cursor": "--api-key --model --output-format --workspace",
-    "opencode": "-m --model -s --session --prompt --agent --port --hostname",
+    "opencode": "-m --model -s --session --prompt --agent --port --hostname --log-level --mdns-domain --replay-limit",
     "grok": "-m --model --cwd",
 }.items()}
 MANY = {"claude": {"--add-dir", "--allowedTools", "--allowed-tools", "--betas", "--disallowedTools", "--disallowed-tools", "--file",
-                   "--mcp-config", "--tools"}, "codex": {"-i", "--image"}}
+                   "--mcp-config", "--tools"}, "codex": {"-i", "--image"}, "opencode": {"--cors"}}
 MAYBE = {"claude": {"--cloud", "-d", "--debug", "--from-pr", "--prompt-suggestions", "--remote-control", "-r", "--resume",
                     "--teleport", "-w", "--worktree"}, "cursor": {"--resume"}}
 # For dev rename, which starts an agent again. What it leaves out of what the agent was started with, as it picks a session or
@@ -71,6 +72,8 @@ MAYBE = {"claude": {"--cloud", "-d", "--debug", "--from-pr", "--prompt-suggestio
 ONCE = {kind: set(words.split()) for kind, words in {
     "claude": "-c --continue -r --resume --fork-session --session-id --from-pr --teleport -w --worktree -n --name",
     "codex": "-C --cd --last --all --include-non-interactive -i --image",
+    "agy": "-c --continue --conversation -r --resume -i --prompt-interactive --new-project",
+    "opencode": "-c --continue -s --session --fork --prompt",
 }.items()}
 PLAIN = {kind: set(words.split()) for kind, words in {
     "claude": "--allow-account-switch --allow-dangerously-skip-permissions --ax-screen-reader --bare --brief --chrome --no-chrome "
@@ -78,10 +81,18 @@ PLAIN = {kind: set(words.split()) for kind, words in {
               "--safe-mode --strict-mcp-config --verbose",
     "codex": "--strict-config --oss --approve-for-me --dangerously-bypass-approvals-and-sandbox --yolo "
              "--dangerously-bypass-hook-trust --search --no-alt-screen --no-daemon",
+    "agy": "--dangerously-skip-permissions --disable-slash-commands --no-server --remote-control --sandbox",
+    "opencode": "--auto --mdns --mini --no-replay --print-logs --pure",
 }.items()}
-ELSEWHERE = {"--cloud", "--environment", "--env", "--remote"}
+ELSEWHERE = {"--cloud", "--environment", "--env", "--remote", "--remote-agent", "--server"}
+# The options whose value is a prompt, which is nobody else's to read.
+PROMPTS = {"agy": {"-i", "--prompt-interactive"}, "opencode": {"--prompt"}}
 RESUMED = {"claude": lambda session, folder: ["--resume", session],
-           "codex": lambda session, folder: ["resume", "-C", folder, session]}
+           "codex": lambda session, folder: ["resume", "-C", folder, session],
+           "agy": lambda session, folder: ["--conversation", session],
+           "opencode": lambda session, folder: ["-s", session]}
+# What tells dev, in an OpenCode it starts, which session is on the screen and what it does.
+OPENCODE_PLUGIN = HERE / "opencode/tui.json"
 HC_HOME = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "dev-cli/hc"
 HC_SOCKET = HC_HOME / "core.sock"
 # What dev's hc server starts with: enough to run, nothing of the shell that started it, whose
@@ -392,13 +403,20 @@ def names_for(kind, session, terminals):
     return f"dev-{kind}-{last + 1}", next(name for name in first if name not in taken)
 
 
-def own_process(real, args):
-    """What codex is to be started with besides args so that its commands and MCP servers are its own children, and its
-    sessions its own. By default all of a user's codex share one background server, which has them all, with the
-    environment of the codex that started it."""
-    if any(arg.split("=")[0] in ("--no-daemon", "--remote") for arg in args):
+def own_process(kind, real, args):
+    """What codex or agy is to be started with besides args so that its commands and MCP servers are its own children, and
+    its sessions its own. By default all of a user's codex share one background server, which has them all, with the
+    environment of the codex that started it; those of agy do when you set that."""
+    alone, others = {"codex": ("--no-daemon", {"--remote"}), "agy": ("--no-server", {"--server", "--remote-agent"})}[kind]
+    if {alone, *others} & {arg.split("=")[0] for arg in args}:
         return []
-    return ["--no-daemon"] if "--no-daemon" in run(real, "--help", check=False, timeout=20).stdout else []
+    said = run(real, "--help", check=False, timeout=20)
+    return [alone] if alone in said.stdout + said.stderr else []
+
+
+def without_prompts(kind, args):
+    """The options an agent is started with, without the prompt, which is nobody else's to read."""
+    return [word for names, said in parts_of(kind, args) if names and not names & PROMPTS.get(kind, set()) for word in said]
 
 
 def memory_limit():
@@ -436,11 +454,14 @@ def cmd_agent(kind, args, back=None):
         own, name = back["id"], back["ref"]
         first = next((entry["name"] for entry in recorded() if entry.get("id") == own and entry.get("name")), name)
     besides = []
+    if kind in ("codex", "agy"):
+        besides = own_process(kind, real, args)
     if kind == "codex":
         from common.conversations import title_with_id  # Which imports this.
-        besides = own_process(real, args) + title_with_id(args)
-    # Without the prompt, which is nobody else's to read.
-    options = [word for names, said in parts_of(kind, args) if names for word in said]
+        besides += title_with_id(args)
+    if kind == "opencode":  # Beside your own settings; one of yours that is named this way stays.
+        env.setdefault("OPENCODE_TUI_CONFIG", str(OPENCODE_PLUGIN))
+    options = without_prompts(kind, args)
 
     def start(words):
         """Start the agent with words, under its name when it has one; the lock is held."""
@@ -539,6 +560,9 @@ def cmd_agent(kind, args, back=None):
                     return  # dev close ended it.
                 if runs():  # Only the pane left it.
                     return print(f"dev: {name} was to end for dev rename; once it has, this goes on with it:\n\n  {by_hand}\n", file=sys.stderr)
+                if session:
+                    from common.conversations import take_along
+                    take_along(kind, session, run("git", "rev-parse", "--show-toplevel").stdout.strip())
                 refused, begun = start(more), time.monotonic()
             show(refused)
         except (Fail, HcDown, OSError, KeyboardInterrupt) as error:

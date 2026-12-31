@@ -67,7 +67,7 @@ class RestoreCase(DevCase):
     def setUp(self):
         super().setUp()
         self.agent_setup()
-        for kind in ("claude", "codex"):
+        for kind in ("claude", "codex", "agy", "opencode"):
             (self.root / "bin" / kind).write_text(KEEPS)
         # As a shell of yours has it: tmux has no such PATH.
         (self.home / ".profile").write_text(f"export PATH={self.root / 'bin'}:$PATH FROM_PROFILE=yes\n")
@@ -456,7 +456,7 @@ class RestoreTests(RestoreCase):
     def test_what_dev_cannot_start_again_is_a_shell_that_says_so(self):
         self.dev("one")
         self.agent("claude --new-thing", "odd")
-        self.start_agent(self.window("other"), kind="agy")
+        self.start_agent(self.window("other"), kind="grok")
         (self.wt("one") / ".dev/fresh").touch()
         self.agent("claude --model opus", "new")
         (self.wt("one") / "sub").mkdir()
@@ -467,13 +467,56 @@ class RestoreTests(RestoreCase):
         (self.wt("one") / "sub").rmdir()
         said = self.reopen(size=(40, 200))
         for part in ("odd: proj-claude-one-1: it was started with --new-thing, which dev cannot start it with again, so it is not started",
-                     "other: proj-agy-one-1: dev cannot tell which conversation Antigravity was in, so it is not started",
+                     "other: proj-grok-one-1: dev cannot tell which conversation grok was in, so it is not started",
                      "new: proj-claude-one-2: nothing was said in it yet: starts anew", "lost: a shell in sub, which is gone: in the worktree's folder"):
             self.assertIn(part, said)
         self.wait_for(lambda: [start["args"] for start in self.starts()[2:]] == [["--model", "opus"]], "the new one")
         self.wait_for(lambda: f"cd {self.wt('one')} && claude --resume {self.starts()[0]['own']}" in self.screens(), "the command")
         self.wait_for(lambda: "sub, where this was, is gone" in self.screens(), "the folder")
         self.assertEqual(1, len(self.live()))
+
+    def test_antigravity_and_opencode_come_back_and_what_became_of_them_after_a_rename(self):
+        self.dev("one")
+        self.agent("agy --mode plan", "a")
+        self.agent("opencode --agent build --prompt 'a prompt'", "b")
+        self.certain(2)
+        (self.wt("one") / ".dev/fresh").touch()
+        self.agent("opencode", "c")
+        self.wait_for(lambda: "" in [one["session"] for one in self.conversations().values()], "the new one")
+        self.wait_for(lambda: len(layouts.agents_in(self.windows())) == 3, "all three to be saved")
+        ids, [agy, opencode, _] = self.ids(), [start["own"] for start in self.starts()]
+        self.assertNotIn("a prompt", json.dumps([self.saved(), self.conversations()]))
+        self.go_down()
+        said = self.reopen(size=(40, 200))
+        self.assertEqual((2, 1), (said.count("goes on with its conversation"), said.count("nothing was said in it yet: starts anew")))
+        self.back(ids)
+        self.assertEqual([["--no-server", "--conversation", agy, "--mode", "plan"], ["-s", opencode, "--agent", "build"], []],
+                         [start["args"] for start in sorted(self.starts()[3:], key=lambda start: (start["kind"], not start["args"]))])
+        self.dev("close", "-f", "one")
+        self.dev("rename", "one", "two")
+        said = self.reopen("\n", "two", size=(40, 200))
+        self.assertIn(f"Antigravity would have its commands run in {self.wt('one')}, where the worktree was, so it is not started", said)
+        self.wait_for(lambda: len(self.starts()) == 8, "both OpenCode")
+        self.assertEqual([("", str(self.wt("two"))), (opencode, str(self.wt("two")))], sorted((one["own"], one["works"]) for one in self.starts()[6:]))
+
+    def test_antigravity_that_another_has_open_is_not_started_and_its_list_opens_when_it_is_not_certain(self):
+        self.dev("one")
+        self.agent("agy --sandbox", "a")
+        self.certain(1)
+        [own] = [start["own"] for start in self.starts()]
+        self.go_down()
+        with (self.home / f".gemini/antigravity-cli/presence/{own}.lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn("its conversation is open in another Antigravity, so it is not started", self.reopen(size=(40, 200)))
+            self.wait_for(lambda: "its conversation is open in" in self.screens(), "it to say so")
+        [entry] = self.conversations().values()
+        file = self.home / f".local/share/dev-cli/conversations/{entry['id']}.json"
+        file.write_text(json.dumps({**entry, "session": None, "why": "elsewhere", "last": {"session": own, "time": ""}}))
+        self.go_down()
+        self.reopen()
+        self.wait_for(lambda: "Enter opens Antigravity's own list, y this one" in self.screens(), "the question")
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "Enter")
+        self.wait_for(lambda: [start["args"] for start in self.starts()[1:]] == [["--no-server", "--sandbox", "agentview"]], "the list")
 
     def test_a_conversation_goes_on_in_one_place(self):
         self.dev("one")

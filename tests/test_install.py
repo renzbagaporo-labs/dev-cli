@@ -551,9 +551,9 @@ class InstallTests(InstallCase):
         self.put("bin/dev", '#!/bin/sh\necho "dev $*"\n')
         script = (f'PROMPT_COMMAND="echo theirs"; . {shell}; . {shell}; echo "$PROMPT_COMMAND"; '
                   'for d in "$1" ~ ~/.local /; do cd "$d"; eval "$PROMPT_COMMAND"; echo "$DEV_PROMPT_TAG|$DEV_PROMPT_PWD"; done; '
-                  'claude a "b c"; codex; agy x')
+                  'claude a "b c"; codex; agy x; opencode')
         self.assertEqual(["__dev_prompt_pwd; echo theirs", "theirs", "dev:|proj/feat", "theirs", "|~", "theirs",
-                          "|~/.local", "theirs", "|/", "dev __agent claude a b c", "dev __agent codex", "dev __agent agy x"],
+                          "|~/.local", "theirs", "|/", "dev __agent claude a b c", "dev __agent codex", "dev __agent agy x", "dev __agent opencode"],
                          self.sh("bash", "-euc", script, "bash", str(worktree)).stdout.splitlines())
         script = f'set -u; PROMPT_COMMAND=(one two); . {shell}; . {shell}; printf "%s\\n" "${{PROMPT_COMMAND[@]}}"'
         self.assertEqual("__dev_prompt_pwd; one\ntwo\n", self.sh("bash", "-c", script).stdout)

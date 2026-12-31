@@ -47,13 +47,13 @@ GITCONFIG = """\
 """
 
 
-# A claude, codex and agy for the agent tests: reports its state to hc through OSC 7501 as Claude Code does, notes the
+# A claude, codex, agy and the like for the agent tests: reports its state to hc through OSC 7501 as Claude Code does, notes the
 # environment it was given and each line typed into it, and answers. "title x" gives it that terminal title, "run x"
 # has it run a command, "work" keeps it working until "rest", and a line with block in it leaves it blocked.
 FAKE_AGENT = r"""#!/usr/bin/env python3
 import fcntl, os, subprocess, sys
 if "--help" in sys.argv:
-    print("--no-daemon")
+    print("--no-daemon --no-server")
     sys.exit(0)
 if "--version" in sys.argv:
     print("fake claude 1.0")
@@ -61,7 +61,7 @@ if "--version" in sys.argv:
 with open(".dev/agent_env.txt", "w") as f:
     f.write(f"FOO={os.environ.get('FOO', '')}\nTMUX_PANE={os.environ.get('TMUX_PANE', '')}\n")
 def status(state):
-    sys.stdout.write(f"\033]7501;state={state}:app=claude-code\033\\")
+    sys.stdout.write(f"\033]7501;state={state}:app=claude-code{globals().get('SHOWN', '')}\033\\")
     sys.stdout.flush()
 status("idle")
 got = open(f".dev/got_{os.path.basename(sys.argv[0])}.txt", "a", buffering=1)
@@ -400,12 +400,12 @@ int main(int argc, char **argv) {
     # Agents in hc terminals (dev __agent), against a real herdr-core and a stand-in claude.
 
     def agent_setup(self):
-        """herdr-core on PATH, and a claude, a codex and an agy as FAKE_AGENT has them."""
+        """herdr-core on PATH, and one of each agent as FAKE_AGENT has them."""
         hc = os.environ.get("DEV_TEST_HERDR_CORE") or shutil.which("herdr-core")
         if not hc:
             self.skipTest("needs herdr-core (DEV_TEST_HERDR_CORE or on PATH)")
         (self.root / "bin/herdr-core").symlink_to(hc)
-        for kind in ("claude", "codex", "agy"):
+        for kind in ("claude", "codex", "agy", "opencode", "grok"):
             fake = self.root / "bin" / kind
             fake.write_text(FAKE_AGENT)
             fake.chmod(0o755)

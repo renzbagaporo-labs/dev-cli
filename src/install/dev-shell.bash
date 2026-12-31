@@ -35,4 +35,5 @@ if command -v dev >/dev/null 2>&1; then
   function claude { dev __agent claude "$@"; }
   function codex { dev __agent codex "$@"; }
   function agy { dev __agent agy "$@"; }
+  function opencode { dev __agent opencode "$@"; }
 fi

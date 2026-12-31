@@ -20,10 +20,13 @@ from common.runtime import Fail  # noqa: E402
 # What dev rename goes by of Claude Code and Codex, which each note in ~/starts.jsonl how they were started. Claude Code: a file
 # for its process that names its session, and a transcript, from the start on unless .dev/fresh is there, that --resume needs.
 # Codex: a lock and, likewise, a log for its session, whose name its title has, and the id where it is to have that.
+# Antigravity: from the first prompt on a lock it holds on the conversation on its screen, and a row with its folders. OpenCode:
+# a row with the folder it works in, wherever it is started, and what dev's plugin reports, src/opencode/dev.js.
+# As seen of Claude Code 2.1.358, Codex 0.180.0, Antigravity 1.6.7 and OpenCode 1.18.34.
 KEEPS = r"""#!/usr/bin/env python3
-import atexit, fcntl, glob, json, os, sys, time, uuid
+import atexit, base64, fcntl, glob, json, os, sqlite3, sys, time, uuid
 kind, home, args = os.path.basename(sys.argv[0]), os.path.expanduser("~"), sys.argv[1:]
-if kind != "agy" and not {"--help", "--version"} & {*args}:
+if kind in ("claude", "codex") and not {"--help", "--version"} & {*args}:
     if "-C" in args:
         os.chdir(args[args.index("-C") + 1])
     asked = args.index("--resume") + 1 if "--resume" in args else args.index("-C") + 2 if "resume" in args and "-C" in args else len(args)
@@ -55,6 +58,49 @@ if kind != "agy" and not {"--help", "--version"} & {*args}:
             f.write(json.dumps({"id": own, "thread_name": "Job " + own[:8]}) + "\n")
         shown = f" | {own[:29]}..." if "thread-id" in str(args) else ""  # Of one that has no log yet as well.
         print(f"\033]2;Job {own[:8]}{shown}\007", end="", flush=True)
+
+store = home + ("/.gemini/antigravity-cli" if kind == "agy" else "/.local/share/opencode")
+def rows(change, *given):
+    os.makedirs(store, exist_ok=True)
+    with sqlite3.connect(store + ("/conversation_summaries.db" if kind == "agy" else "/opencode.db")) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id text PRIMARY KEY, title text, "
+                   "parent_conversation_id text, workspace_uris text)")
+        db.execute("CREATE TABLE IF NOT EXISTS session (id text PRIMARY KEY, title text, directory text, parent_id text, time_updated int)")
+        return db.execute(change, given).fetchall()
+if kind == "opencode" and args[:1] == ["export"]:
+    [(own, title, at)] = rows("SELECT id, title, directory FROM session WHERE id = ?", args[-1])
+    print(json.dumps({"info": {"id": own, "title": title, "directory": at}, "messages": []}))
+    sys.exit(0)
+if kind == "opencode" and args[:1] == ["import"]:
+    info = json.load(open(args[-1]))["info"]
+    rows("REPLACE INTO session VALUES (?, ?, ?, NULL, 1)", info["id"], info["title"], info["directory"])
+    sys.exit(0)
+if kind in ("agy", "opencode") and not {"--help", "--version"} & {*args}:
+    flag = "--conversation" if kind == "agy" else "-s"
+    own = args[args.index(flag) + 1] if flag in args else ""
+    if kind == "agy" and own and not os.path.exists(f"{store}/conversations/{own}.db"):
+        own = ""  # It begins another, and does not say so.
+    works = [at for at, in rows("SELECT directory FROM session WHERE id = ?", own)] if kind == "opencode" and own else [os.getcwd()]
+    if not works:
+        sys.exit("Session not found")
+    if not own and not os.path.exists(".dev/fresh") and "agentview" not in args:  # Else nothing is said yet.
+        own = str(uuid.uuid4()) if kind == "agy" else "ses_" + uuid.uuid4().hex[:26]
+        if kind == "agy":
+            rows("INSERT INTO conversation_summaries VALUES (?, ?, '', ?)", own, "Job " + own[:8], json.dumps(["file://" + os.getcwd()]))
+        else:
+            rows("INSERT INTO session VALUES (?, ?, ?, NULL, 1)", own, "Job " + own[4:12], os.getcwd())
+    with open(home + "/starts.jsonl", "a") as f:
+        f.write(json.dumps({"kind": kind, "args": args, "cwd": os.getcwd(), "works": works[0], "own": own}) + "\n")
+    if kind == "agy" and own:
+        for folder in ("presence", "conversations"):
+            os.makedirs(f"{store}/{folder}", exist_ok=True)
+        conversation, lock = open(f"{store}/conversations/{own}.db", "a"), open(f"{store}/presence/{own}.lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.close()  # It only warns that another has it open.
+    if kind == "opencode" and os.path.exists(os.environ.get("OPENCODE_TUI_CONFIG", "")):
+        SHOWN = ":msg=" + base64.b64encode((own or "no session").encode()).decode()
 """ + FAKE_AGENT.partition("\n")[2]
 
 # Runs dev and kills it, as kill -9 would, before the nth program it runs that changes something, or file it puts in place.
@@ -473,7 +519,7 @@ class AgentTests(RenameCase):
     def setUp(self):
         super().setUp()
         self.agent_setup()
-        for kind in ("claude", "codex", "agy"):
+        for kind in ("claude", "codex", "agy", "opencode"):
             (self.root / "bin" / kind).write_text(KEEPS)
 
     def silent_when(self, when, says="raise agents.HcSilent()"):
@@ -562,6 +608,17 @@ class AgentTests(RenameCase):
         self.back([other], "proj/newer")
         time.sleep(1)
         self.assertEqual((6, [other]), (len(self.starts()), list(self.live())))
+
+    def test_opencode_takes_its_conversation_along_and_antigravity_refuses(self):
+        self.dev("old")
+        name = self.start("old", "opencode --agent build", sub="sub")
+        [first] = self.starts()
+        self.dev("rename", "old", "new", "--yes")
+        self.back([name], "proj/new")
+        self.assertEqual((["-s", first["own"], "--agent", "build"], f"{self.wt('new')}/sub"), tuple(self.starts()[1][key] for key in ("args", "works")))
+        self.start("new", "agy")
+        self.assertIn("have its commands run in the old one", self.dev("rename", "new", "newer", "--yes", ok=False))
+        self.assertEqual(3, len(self.starts()))
 
     def test_you_are_asked_once_with_what_each_agent_shows(self):
         self.dev("old")
@@ -658,7 +715,7 @@ class AgentTests(RenameCase):
         self.wait_for(lambda: self.live()[unsure].get("title") == "Something else", "the title")
         self.assertIn(f"-C {self.wt('new')} is to be added", self.refused("old", "new", "--yes", says="which conversation it has"))
         self.dev("close", "-f", "old")
-        for line, says in (("agy", "only Claude Code and Codex"), ("claude --new-thing", "was started with --new-thing"),
+        for line, says in (("agy", "have its commands run in the old one"), ("grok", "only Claude Code, Codex and OpenCode"), ("claude --new-thing", "was started with --new-thing"),
                            ("claude --add-dir ../old/sub", "an option that names"), ("codex -C ../old", "an option that names"),
                            (f"claude --append-system-prompt 'look in {self.wt('old')} first'", "an option that names"),
                            (f"claude --add-dir {self.wt('old')}/sub", "an option that names")):

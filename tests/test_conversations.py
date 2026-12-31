@@ -6,9 +6,10 @@ import shlex
 import signal
 import sys
 import time
+import types
 import unittest
 
-from support import DEV, DevCase, fresh
+from support import DEV, DevCase, but, fresh
 
 sys.path.insert(0, str(DEV.parent))
 
@@ -169,8 +170,52 @@ class ConversationTests(DevCase):
         self.last(ONE)
 
     def test_a_kind_dev_cannot_read_is_said_to_be_unknown(self):
-        self.start("agy")
+        self.start("grok")
         self.is_saved(session=None, why="unknown", last=None)
+
+    def agy_opens(self, *files):
+        for file in files:
+            (self.home / ".gemini/antigravity-cli" / file).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / ".gemini/antigravity-cli" / file).touch()
+            self.sh("herdr-core", "send", self.terminal["name"], f"open {self.home}/.gemini/antigravity-cli/{file}", env=self.hc_env())
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc")
+    def test_antigravitys_is_the_one_whose_lock_it_holds_whatever_else_it_has_loaded(self):
+        self.start("agy", "--mode plan -i 'a prompt nobody else is to read'")
+        self.is_saved(session="", why="", args=["--mode", "plan"])
+        self.agy_opens(f"conversations/{TWO}.db")  # As it does when another Antigravity has that one open.
+        self.is_saved(session=None, why="elsewhere")
+        self.last(TWO)
+        self.agy_opens(f"conversations/{ONE}.db", f"presence/{ONE}.lock")
+        self.is_saved(session=ONE, why="")
+        os.kill(self.pid, signal.SIGTERM)
+        self.wait_for(lambda: self.saved().get("ended"), "its end")
+        self.is_saved(session=ONE, why="")
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc")
+    def test_one_that_was_to_go_on_with_a_conversation_is_not_said_to_have_none(self):
+        self.start("agy", f"--conversation {ONE}")
+        self.is_saved(session=None, why="starting")
+        time.sleep(1.5)
+        self.is_saved(session=None, why="starting")
+
+    def test_opencodes_is_the_one_its_plugin_reports_and_without_that_unknown(self):
+        looks = fresh("common.conversations", ENDING=0).looks
+        reports = lambda **said: {"status": {"state": "idle", **said}}
+        shown = [reports(msg="no session"), reports(msg="ses_a1"), reports(msg="ses_b2"), {"status": None}, reports(msg="no session")]
+        look = looks("opencode")
+        self.assertEqual([("", ""), ("ses_a1", ""), ("ses_b2", ""), (None, "starting"), ("", "")], [look(one, [])[:2] for one in shown])
+        look = looks("opencode")
+        self.assertEqual([(None, "starting"), ("ses_a1", "")], [look(one, ["-s", "ses_a1"])[:2] for one in shown[:2]])
+        self.assertEqual((None, "plugin", ""), looks("opencode")({"status": None}, []))
+        self.assertEqual((None, "starting", ""), looks("opencode")(reports(msg="anything else"), []))
+
+    def test_what_says_the_files_a_process_has_open_without_proc(self):
+        lines = f"p12\nfcwd\nn/tmp\nf9\nn{self.home}/.gemini/antigravity-cli/presence/{ONE}.lock\nf10\nn{self.home}/.gemini/antigravity-cli/conversations/{TWO}.db\n"
+        names = fresh("common.names", run=lambda *_, **__: types.SimpleNamespace(stdout=lines),
+                      os=but(os, path=but(os.path, isdir=lambda path: False)))
+        names.Titles.AGY = self.home / ".gemini/antigravity-cli"
+        self.assertEqual(({ONE}, {ONE, TWO}), names.agy_open(12))
 
     def test_the_codex_title_you_set_stays_and_gets_the_id(self):
         conversations = fresh("common.conversations", codex_home=lambda: self.home / ".codex")

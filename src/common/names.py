@@ -11,11 +11,12 @@ import sqlite3
 import time
 import unicodedata
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from common.agents import (
     AGENTS, LASTING, NAMED, TIME, agent_word, attach, hc_agents, headless, named, options_of, record,
 )
-from common.runtime import Fail, commandline, processes, read_lines, refuse, slug, tmux
+from common.runtime import Fail, commandline, processes, read_lines, refuse, run, slug, tmux
 from common.sessions import ancestors, busy_lines, dev_sessions, is_dev_session, keyed
 
 # An agent's names, and what else its terminal title says besides the task, when a part of the title is only that.
@@ -123,10 +124,47 @@ def agy_titles(db):
         return {cid: title or "" for cid, title, parent in rows if not parent}
 
 
-def opened(pid, pattern):
-    """What pattern's group matches in the paths of the files the process holds open; nothing where the system does
-    not tell."""
+def agy_folders(db):
+    """{conversation id: the folders it works in} of the same."""
+    with contextlib.closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=1)) as conn:
+        return {own: [unquote(urlsplit(uri).path) for uri in json.loads(uris or "[]") if str(uri).startswith("file://")]
+                for own, uris in conn.execute("SELECT conversation_id, workspace_uris FROM conversation_summaries")}
+
+
+def opencode_db():
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "opencode/opencode.db"
+
+
+def opencode_sessions(db):
+    """{session id: (title, folder)} of OpenCode's database; the title "" until OpenCode made one."""
+    with contextlib.closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=1)) as conn:
+        return {own: ("" if re.match(r"(New|Child) session - \d{4}-", title or "") else title or "", folder)
+                for own, title, folder in conn.execute("SELECT id, title, directory FROM session")}
+
+
+def opencode_shown(terminal):
+    """The id of the session on the screen of the OpenCode in the herdr-core terminal, as dev's plugin in it reports: "" for none
+    yet, None where it reports nothing."""
+    said = (terminal.get("status") or {}).get("msg") or ""
+    return "" if said == "no session" else said if re.fullmatch(r"ses_\w+", said) else None
+
+
+def agy_open(pid):
+    """(the conversations the Antigravity that is process pid has for itself, by the lock it holds from the first prompt on the
+    one on its screen; all it has loaded)."""
+    found = opened(pid, rf"^{re.escape(str(Titles.AGY))}/(presence|conversations)/([\w-]+)\.(?:lock|db)$", ask=True)
+    return {own for kind, own in found if kind == "presence"}, {own for _, own in found}
+
+
+def opened(pid, pattern, ask=False):
+    """What pattern's groups match in the paths of the files the process holds open; nothing where the system does
+    not tell. ask is whether to have lsof say it there, as on macOS, which takes a moment."""
     found = set()
+    if ask and not os.path.isdir("/proc/self/fd"):
+        with contextlib.suppress(OSError, Fail):
+            for line in run("lsof", "-a", "-p", str(pid), "-Fn", check=False).stdout.splitlines():
+                found |= set(re.findall(pattern, line[1:]))
+        return found
     with contextlib.suppress(OSError):
         for link in os.scandir(f"/proc/{pid}/fd"):
             with contextlib.suppress(OSError):
@@ -286,6 +324,8 @@ class Titles:
             return clean(self.transcript(log)) if log else ""
         if kind == "agy":
             return clean(self.read(self.AGY / "conversation_summaries.db", agy_titles, {}).get(session, ""))
+        if kind == "opencode":
+            return clean(self.read(opencode_db(), opencode_sessions, {}).get(session, ("",))[0])
         return ""
 
     def transcript(self, log):
@@ -374,11 +414,7 @@ class Titles:
             # One it made itself stays there after /clear, when it is the last session's.
             name = clean(own.get("name") or "") if own.get("nameSource") == "user" else ""
             return own["sessionId"], name or self.of_session(kind, own["sessionId"])
-        if kind == "agy":
-            session = opened(pid, rf"^{re.escape(str(self.AGY))}/conversations/([\w-]+)\.db$") \
-                & self.read(self.AGY / "conversation_summaries.db", agy_titles, {}).keys()
-        else:
-            session = ()
+        session = agy_open(pid)[0] if kind == "agy" else ()
         if len(session) == 1:
             return (only := next(iter(session))), self.of_session(kind, only)
         return "", ""
@@ -575,6 +611,9 @@ def live_agents(titles, timeout=5):
         if kind == "codex":
             session, recorded, _ = titles.of_codex(pid, title, name, {**folders, name: folder})
             title = ""
+        elif kind == "opencode" and terminal:
+            session = opencode_shown(terminal) or ""
+            recorded = titles.of_session(kind, session) if session else ""
         else:
             session, recorded = titles.of_process(kind, pid, terminal.get("created_ms", 0)) if pid else ("", "")
         found.setdefault(name, []).append({

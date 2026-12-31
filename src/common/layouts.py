@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from common.agents import HEADLESS, TIME, hc_agents, parts_of
+from common.agents import HEADLESS, TIME, hc_agents, parts_of, without_prompts
 from common.conversations import OPEN, read as conversation
 from common.names import kind_in, program_at
 from common.renames import notes_of
@@ -91,7 +91,7 @@ def without_prompt(words):
         return words
     parts = parts_of(kind, words[at + program_at(words[at:]) + 1:])
     first = [said[0] for names, said in parts if not names][:1]  # exec, say.
-    return [*words[:at], kind, *(first if {*first} & HEADLESS.get(kind, set()) else []), *(word for names, said in parts if names for word in said)]
+    return [*words[:at], kind, *(first if {*first} & HEADLESS.get(kind, set()) else []), *without_prompts(kind, words[at + program_at(words[at:]) + 1:])]
 
 
 def is_devs(words):
