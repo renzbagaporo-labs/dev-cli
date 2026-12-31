@@ -352,10 +352,11 @@ def move_agents(new_session):
 
 def agent_word(terminal):
     """An agent's state as dev has it everywhere: idle, working, blocked, or running when hc tells none of them, or for an
-    agent outside hc, {}. done counts as idle, as hc reports it after every turn."""
+    agent outside hc, {}. done counts as idle, as hc reports it after every turn, and so does error, for a turn that ended in
+    one, as at a usage limit: the agent waits at its prompt."""
     status = terminal.get("status")
     word = status.get("state") if isinstance(status, dict) else status
-    return {"done": "idle"}.get(word, word) if word in ("idle", "done", "working", "blocked") else "running"
+    return {"idle": "idle", "done": "idle", "error": "idle", "working": "working", "blocked": "blocked"}.get(word, "running")
 
 
 def kill_agents(agents):

@@ -50,7 +50,8 @@ GITCONFIG = """\
 
 # A claude, codex, agy and the like for the agent tests: reports its state to hc through OSC 7501 as Claude Code does, notes the
 # environment it was given and each line typed into it, and answers. "title x" gives it that terminal title, "run x"
-# has it run a command, "work" keeps it working until "rest", and a line with block in it leaves it blocked.
+# has it run a command, "work" keeps it working until "rest", a line with block in it leaves it blocked,
+# and "limit" ends its turn in an error.
 FAKE_AGENT = r"""#!/usr/bin/env python3
 import fcntl, os, subprocess, sys
 if "--help" in sys.argv:
@@ -84,7 +85,7 @@ for line in sys.stdin:
             code = subprocess.run(rest, shell=True, stdout=out, stderr=out).returncode
         os.replace(".dev/ran.txt", f".dev/ran_{code}.txt")
     if does and word != "work":
-        status("blocked" if "block" in line else "done")
+        status("blocked" if "block" in line else "error" if word == "limit" else "done")
 """
 
 

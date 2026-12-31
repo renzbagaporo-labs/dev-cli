@@ -737,6 +737,16 @@ def meet(method, given):
         self.back([name], "proj/new")
         self.assertEqual((first["own"], str(self.wt("new"))), tuple(self.starts()[-1][key] for key in ("own", "cwd")))
 
+    def test_an_agent_whose_turn_ended_in_an_error_waits_at_its_prompt(self):
+        """As a Codex at its usage limit, of which herdr-core says error."""
+        self.dev("old")
+        name = self.start("old", "claude --model opus")
+        self.sh("tmux", "send-keys", "-t", self.live()[name]["labels"]["dev.pane"], "limit", "Enter")
+        self.wait_for(lambda: self.live()[name]["status"]["state"] == "error", "the error")
+        self.assertRegex(self.dev("ls", "-l"), r"proj-claude-\S+ +idle")
+        self.dev("rename", "old", "new", "--yes")
+        self.back([name], "proj/new")
+
     def stopped_taking_along(self, how):
         """Rename old, with an OpenCode, to new, and stop the dev in its pane as it takes the session along; (its name, its pane)."""
         self.dev("old")
