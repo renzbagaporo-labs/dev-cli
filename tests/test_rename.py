@@ -719,9 +719,11 @@ def meet(method, given):
         self.dev("other")
         name = self.start("old", "opencode")
         pane, slow = self.live()[name]["labels"]["dev.pane"], self.home / "slow"
+        with contextlib.closing(sqlite3.connect(self.home / ".local/share/opencode/opencode.db")) as db, db:
+            db.execute("INSERT INTO session VALUES ('ses_ofitsagent', 'Agent', ?, ?, 2)", [str(self.wt("old")), self.starts()[0]["own"]])
         slow.touch()
         self.assertIn("OpenCode takes its session along first, which can take half a minute", self.dev("rename", "old", "new", "--yes"))
-        self.wait_for(lambda: "reading 1 of 1 session" in self.sh("tmux", "capture-pane", "-pJ", "-t", pane).stdout, "it to begin")
+        self.wait_for(lambda: "reading 1 of 2 sessions, with those of its agents" in self.sh("tmux", "capture-pane", "-pJ", "-t", pane).stdout, "it to begin")
         self.assertRegex(self.dev("ls", "-l"), r"\n  1\.0  dev, which starts opencode\n")
         self.start("other", "claude")
         self.assertNotIn(name, self.live())
@@ -856,6 +858,14 @@ def meet(method, given):
         self.back(names, "proj/old")
         self.dev("rename", "old", "new", "--yes")
         self.back(names, "proj/new")
+
+    def test_a_terminal_that_a_killed_tmux_left_raw_takes_the_answer(self):
+        self.dev("old")
+        name = self.start("old", "claude")
+        terminal = Terminal(self, "/bin/sh", "-c", f"stty -icrnl -isig -icanon -echo -opost; exec {sys.executable} {DEV} rename old new")
+        self.wait_for(lambda: "[y/N]" in terminal.text(), "the question")
+        terminal.type("y\r")
+        self.back([name], "proj/new")
 
     def test_you_are_asked_once_with_what_each_agent_shows(self):
         self.dev("old")

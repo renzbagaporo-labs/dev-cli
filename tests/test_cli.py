@@ -711,17 +711,17 @@ exec {real} "$@"
         self.assertEqual(1, times())
 
         def answer(name, says, typed):
-            terminal = Terminal(self, sys.executable, str(DEV), name)
+            terminal = Terminal(self, "/bin/sh", "-c", f"stty -icrnl -isig -icanon -echo -opost; exec {sys.executable} {DEV} {name}")  # As a killed tmux leaves it.
             self.wait_for(lambda: "Run it again? [y/N]" in terminal.text(), "the question")
             self.assertIn(says, terminal.text())
             terminal.type(typed)
             self.wait_for(lambda: self.client_session() == f"proj/{name}", "the session")
             terminal.close()
 
-        answer("one", "exited 3 as this", "y\n")
+        answer("one", "exited 3 as this", "y\r")
         self.assertEqual(2, times())
         (self.root / "bad").unlink()
-        answer("one", "exited 3 as this", "y\n")
+        answer("one", "exited 3 as this", "y\r")
         self.assertNotIn("in a terminal asks whether to run", self.dev("one"))
         self.assertEqual(3, times())
         # One that was killed on the way, but not while it runs.
@@ -733,7 +733,7 @@ exec {real} "$@"
         self.assertEqual("\n", self.sh(sys.executable, "-c", code).stdout)
         os.killpg(runs.pid, signal.SIGKILL)
         runs.wait()
-        answer("two", "was stopped on the way as this", "\n")
+        answer("two", "was stopped on the way as this", "\r")
         self.assertNotIn("in a terminal asks whether to run", self.dev("two"))
         self.assertEqual(4, times())
 
