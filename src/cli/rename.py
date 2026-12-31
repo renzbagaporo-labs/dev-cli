@@ -233,7 +233,8 @@ def end(main, doing, file, asked):
             if not now:
                 return ended
             agent, own, _ = now[0]
-            waiting |= agent["under"]  # What is in its pane stays there, the dev that starts it again and a shell that ran it.
+            # What is in its pane stays there, the dev that starts it again, also as the pane's own process, and a shell that ran it.
+            waiting |= agent["under"] | {str(returns(agent["terminal"])["pid"])}
             noted = read_notes(file)
             write_notes(file, {**noted, "agents": {**noted.get("agents", {}), agent["id"]: own}})
             ended.append(agent["name"])

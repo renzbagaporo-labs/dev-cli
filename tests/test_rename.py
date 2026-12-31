@@ -622,6 +622,16 @@ rename.rename_session = fails""", "old", "new")
         self.dev("rename", "old", "new")
         self.assert_named("new")
 
+    def test_an_agent_whose_dev_is_the_panes_own_process_comes_back(self):
+        self.dev("old")
+        self.sh("tmux", "new-window", "-d", "-t", f"={self.full('proj/old')}:", "-c", str(self.wt("old")),
+                f"PATH={shlex.quote(self.env['PATH'])} exec {sys.executable} {DEV} __agent claude")
+        self.wait_for(lambda: [t for t in self.live().values() if agents.agent_word(t) == "idle"], "the agent")
+        [name] = self.live()
+        self.dev("rename", "old", "new", "--yes")
+        self.back([name], "proj/new")
+        self.assertEqual(2, len(self.starts()))
+
 
     def test_an_agent_that_turns_to_work_meanwhile_stops_it_and_the_ended_one_comes_back(self):
         self.dev("old")
