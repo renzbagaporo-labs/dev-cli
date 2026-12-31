@@ -151,6 +151,12 @@ class RenameCase(DevCase):
     def branch(self, name):
         return self.git("symbolic-ref", "--short", "HEAD", where=self.wt(name)).stdout.strip()
 
+    def relative(self, name):
+        """Have the worktree's .git name git's folder for it by a relative path, as with worktree.useRelativePaths."""
+        dotgit = self.wt(name) / ".git"
+        target = dotgit.read_text().removeprefix("gitdir:").strip()
+        dotgit.write_text(f"gitdir: {os.path.relpath(self.wt(name) / target, self.wt(name))}\n")
+
     def assert_named(self, name, branch=None):
         """The worktree has the name everywhere, and dev is done with it."""
         self.assertEqual(branch or name, self.branch(name))
@@ -260,6 +266,13 @@ class RenameTests(RenameCase):
         self.assertIn(f"{archive}/new/2 is there already, so {archive}/old/2 stays", self.dev("rename", "old", "new"))
         self.assertEqual({"new/1/note": "a", "new/2/note": "c", "old/2/note": "b"},
                          {str(p.relative_to(archive)): p.read_text() for p in archive.rglob("note")})
+
+    def test_a_worktree_that_git_names_by_a_relative_path(self):
+        self.dev("old")
+        self.relative("old")
+        self.assertIn("proj/old is now proj/new", self.dev("rename", "old", "new"))
+        self.assert_named("new")
+        self.assertEqual("", self.git("status", "--porcelain", where=self.wt("new")).stdout)
 
     def test_what_is_in_the_way_of_the_name_refuses(self):
         self.dev("old")
@@ -572,6 +585,30 @@ class AgentTests(RenameCase):
         name = self.start("old", "claude")
         self.dev("rename", "old", "new", "--yes")
         self.back([name], "proj/new")
+
+    def test_an_agent_comes_back_where_git_names_the_worktree_by_a_relative_path(self):
+        self.dev("old")
+        self.relative("old")
+        name = self.start("old", "claude")
+        self.dev("rename", "old", "new", "--yes")
+        self.back([name], "proj/new")
+        self.assert_named("new")
+        self.assertEqual([(self.starts()[0]["own"], str(self.wt(at))) for at in ("old", "new")], [(one["own"], one["cwd"]) for one in self.starts()])
+
+    def test_one_stopped_where_git_names_the_worktree_by_a_relative_path_is_finished(self):
+        self.dev("old")
+        self.relative("old")
+        said = self.meeting("""def meet(method, given): pass
+def fails(*given):
+    raise Fail("no session today")
+rename.rename_session = fails""", "old", "new")
+        self.assertEqual(1, said.returncode, said.stdout + said.stderr)
+        self.assertIn("not all is renamed: no session today", said.stderr)
+        self.assertIn("\n  dev rename old new\n", said.stderr)
+        self.assertTrue(self.wt("new").exists() and not self.wt("old").exists())
+        self.assertIn("dev rename old new", self.dev("rm", "new", ok=False))
+        self.dev("rename", "old", "new")
+        self.assert_named("new")
 
 
     def test_an_agent_that_turns_to_work_meanwhile_stops_it_and_the_ended_one_comes_back(self):

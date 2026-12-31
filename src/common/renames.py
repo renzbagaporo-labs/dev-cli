@@ -25,7 +25,8 @@ def notes_of(path):
     dotgit = Path(path or "/nowhere") / ".git"
     with contextlib.suppress(OSError):
         if dotgit.is_file():
-            return dotgit.parent / dotgit.read_text().removeprefix("gitdir:").strip() / FILE
+            # Resolved, as git can name it by a path relative to the worktree, which moves.
+            return Path(os.path.realpath(dotgit.parent / dotgit.read_text().removeprefix("gitdir:").strip())) / FILE
     return None
 
 
@@ -34,7 +35,7 @@ def all_notes(main):
     found, common = [], common_dir(main)
     for gitdir in sorted(Path(common).glob("worktrees/*/gitdir")) if common else []:
         with contextlib.suppress(OSError):
-            found.append((gitdir.with_name(FILE), str((gitdir.parent / gitdir.read_text().strip()).parent)))
+            found.append((Path(os.path.realpath(gitdir.parent)) / FILE, str((gitdir.parent / gitdir.read_text().strip()).parent)))
     return found
 
 
