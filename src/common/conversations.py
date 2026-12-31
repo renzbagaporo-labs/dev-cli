@@ -464,7 +464,7 @@ def open_in(kind, session, own):
             except BlockingIOError:
                 return "another Antigravity"
     if kind == "opencode":  # Which keeps no lock: one you started with the session's id is all that tells.
-        ours = {str(t["pid"]) for t in hc_agents()}
+        ours = {str(t["pid"]) for t in hc_agents() if t["labels"].get("dev.kind") == kind}
         for pid, (parent, words) in processes().items():  # A script of npm's runs OpenCode itself.
             if session in words and kind_in(words) == "opencode" and not {pid, parent} & ours:
                 return f"another OpenCode, process {pid}"

@@ -317,9 +317,8 @@ def to_opencode(agent, who):
                      "developer can go on there, or use /redo",
            "unknown": f"nothing tells which agent and model {who} goes on with; nothing is sent. It has them from the developer's "
                       "next prompt on",
-           "unfamiliar": f"{who} runs a version of OpenCode in which dev does not find what it checks before it sends; nothing is "
-                         "sent",
-           "unsigned": f"{who} takes no message that does not say whom it is from; nothing is sent",
+           "unfamiliar": f"in {who} dev does not find what it checks before it sends, as in a version of OpenCode it does not know, "
+                         "or OpenCode did not answer; nothing is sent",
            "failed": f"{who} did not get it: its OpenCode refused it"}
     if len(os.fsencode(path)) >= (104 if sys.platform == "darwin" else 108):
         raise Fail(f"{path}, by which {who} would take messages, is too long for a socket on this system; nothing is sent. "
@@ -341,7 +340,7 @@ def to_opencode(agent, who):
                 raise Fail(f"{who} did not get it: {error.strerror or error}")
             said = b""
             with contextlib.suppress(OSError):
-                conn.sendall(json.dumps({"session": session, "text": text}).encode() + b"\n")
+                conn.sendall(json.dumps({"session": session, "text": text}, ensure_ascii=False).encode(errors="surrogateescape") + b"\n")
                 while more := conn.recv(4096):
                     said += more
         if (said := said.decode(errors="replace")) in why:

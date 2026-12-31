@@ -294,8 +294,10 @@ OpenCode:
   - before the first prompt, also after `/new`;
   - while OpenCode, or a subagent of it, waits for your answer: when you refuse a permission, the turn ends and OpenCode leaves a message that came meanwhile unread. While only a subagent waits, `dev` shows `working`;
   - after `/undo`, until your next prompt or `/redo`: OpenCode deletes what you undid as soon as any prompt comes;
-  - when `dev` does not find in its version of OpenCode what it checks before it sends.
-- When OpenCode shows no sign of the message within five seconds, `dev tell` says that it may have arrived.
+  - while nothing tells the agent and the model of the session's last prompt, as in a session of an older OpenCode, until your next one;
+  - when `dev` does not find in its version of OpenCode what it checks before it sends, or OpenCode does not answer;
+  - when the path of the plugin's [socket](#files-and-folders) is too long for the system, as with a long `XDG_STATE_HOME`.
+- When OpenCode shows no sign of the message within five seconds, or `dev tell` waits longer than fifteen for its turn behind other messages, it says that the message may have arrived.
 - When you interrupt a turn, or refuse a permission in it, before OpenCode has read a message, the message stays in the conversation, and OpenCode reads it with the next prompt. `dev tell` has said `delivered` by then.
 - The message goes with the agent (`build`, `plan`) and the model of the last prompt in the session. One you have chosen since without a prompt counts from your next prompt on.
 - While you look at a subagent's session, a message goes to the one that started it.

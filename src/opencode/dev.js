@@ -10,7 +10,7 @@ import { dirname, join } from "node:path"
 const EVERY = 200 // ms; reading what OpenCode has in memory.
 const SEEN = 5000 // ms OpenCode has to put a message in the session.
 const LINE = 5000 // ms dev tell has to send its line.
-const MOST = 1 << 18 // Characters of that line; the longest message has fewer, also with each as \u.
+const MOST = 1 << 18 // Characters of that line; the longest message has 20,000, and the paths of its files.
 
 function shown(api) {
   let at = api.route.current
@@ -37,8 +37,9 @@ function report(api) {
 // What the promise gives, or instead where that takes ms or fails.
 const within = (ms, promise, instead) =>
   new Promise((resolve) => {
-    setTimeout(resolve, ms, instead).unref?.()
-    promise.then(resolve, () => resolve(instead))
+    const timer = setTimeout(resolve, ms, instead)
+    timer.unref?.()
+    promise.then(resolve, () => resolve(instead)).then(() => clearTimeout(timer))
   })
 
 // Put the text in the session as a prompt of its own, the draft left alone, and say what became of it: "came", "unseen" when
@@ -82,7 +83,9 @@ async function take(api, { session, text }) {
   } catch {
     return "unseen"
   } finally {
-    if (typeof off === "function") off()
+    try {
+      off()
+    } catch {}
   }
 }
 
@@ -126,6 +129,7 @@ function listen(api) {
       clearTimeout(late)
       if (end < 0 || end > MOST) return conn.end("failed")
       last = last.then(async () => {
+        if (!open.has(conn)) return // dev tell has gone, and has said that it may have arrived.
         let said = "unfamiliar" // take throws only before it sends.
         try {
           said = await take(api, JSON.parse(got.slice(0, end)))

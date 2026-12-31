@@ -395,8 +395,7 @@ class TellTests(DevCase):
         self.assertIn("\n\n-- a\u00e9\U0001f600\n", self.came("one", "opencode"))
         before = self.came("one", "opencode")
         for mode, why in (("blocked", "waits for the developer's answer"), ("undone", "undone a prompt"), ("unknown", "agent and model"),
-                          ("another", "another session meanwhile"), ("failed", "did not get it"), ("unsigned", "nothing is sent"),
-                          ("unfamiliar", "nothing is sent"),
+                          ("another", "another session meanwhile"), ("failed", "did not get it"), ("unfamiliar", "nothing is sent"),
                           ("unseen", "may have arrived"), ("of tomorrow", "may have arrived")):
             (self.wt("one") / ".dev/mode").write_text(mode)
             self.assertIn(why, self.dev("tell", name, "hello", ok=False), mode)
@@ -503,9 +502,24 @@ class TellTests(DevCase):
             return [Math.min(said[0], 1), said[1], said[2], said[3]]
         })()"""))
         self.assertEqual(["/hc/run/opencode-9.sock", "/hc/run/opencode-7.sock"], window.js("gone"))
+        # One whose sender has gone before its turn is not sent, and the next one is.
+        self.assertEqual([0, "came"], window.js("""(async () => {
+            sent.length = 0, world.wait = 300
+            const first = tell("ses_a"), does = {}
+            served.meet({setEncoding() {}, unref() {}, resume() {}, off() {}, end() {}, on: (name, then) => { does[name] = then }})
+            does.data(JSON.stringify({session: "ses_a", text: "Message from one who left"}) + "\\n")
+            does.close()
+            await first
+            world.wait = 9
+            const said = await tell("ses_a")
+            return [sent.filter(({parts: [{text}]}) => text.includes("left")).length, said]
+        })()"""))
+        # The longest message, with files.
+        self.assertEqual("came", window.js("tell('ses_a', 'Message from x' + '\\u{1F600}'.repeat(20000) + '/a/path'.repeat(9999))"))
         # Once OpenCode was asked, only its own refusal says that nothing came.
         self.assertEqual("came", window.js("world.answer = () => undefined, tell('ses_a')"))
         self.assertEqual("came", window.js("world.off = 3, tell('ses_a')"))
+        self.assertEqual("came", window.js("world.off = () => { throw new Error('gone') }, tell('ses_a')"))
         window.js("world.off = undefined, world.shows = false, on.clear(), 0")
         for answer in ("undefined", "({error: {}})", "({error: {}, response: {status: 500}})"):
             self.assertEqual("unseen", window.js(f"world.answer = () => {answer}, tell('ses_a')"), answer)
