@@ -16,6 +16,7 @@ import threading
 import time
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from support import DEV, DevCase, but, fresh
@@ -217,6 +218,17 @@ class SaveTests(RestoreCase):
                            ("vim claude notes", "vim claude notes"), ("npm run dev", "npm run dev"), ("env", "env"), ("grep claude x", "grep claude x")):
             self.assertEqual(kept, shlex.join(layouts.without_prompt(shlex.split(line))), line)
 
+    def test_a_pane_whose_agent_you_quit_has_what_runs_there_since_without_a_prompt(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.certain(1)
+        target = f"={self.full('proj/one')}:a"
+        self.sh("tmux", "send-keys", "-t", target, "C-d")
+        self.wait_for(lambda: not self.conversations() and not layouts.agents_in(self.windows()), "it to be forgotten")
+        self.sh("tmux", "send-keys", "-t", target, f"{self.root}/bin/grok 'a secret'", "Enter")
+        self.wait_for(lambda: self.windows()[1]["panes"][0].get("ran"), "the program")
+        self.assertEqual(["grok"], self.windows()[1]["panes"][0]["ran"])
+
     def test_a_dev_killed_as_it_saves_leaves_the_file_whole(self):
         self.dev("one")
         self.window("a")
@@ -300,6 +312,7 @@ class SettleTests(unittest.TestCase):
     def test_a_session_that_ends_soon_after_keeps_it_unless_only_that_session_does(self):
         self.at(0, ["%1", "%2", "%3"])
         self.assertEqual([3, 3], [self.at(2, ["%1"]), self.at(9, None)])  # tmux went down.
+        self.assertEqual({}, self.saving.waiting)  # So dev __keep ends.
         self.at(10, ["%1", "%2", "%3"])
         self.assertEqual([3, 3, 1], [self.at(12, ["%1"]), self.at(14, []), self.at(18, [])])  # You closed the last one too.
 
@@ -531,6 +544,7 @@ class RestoreTests(RestoreCase):
         self.dev("rename", "one", "two", "--yes")
         self.wait_for(lambda: len(self.starts()) == 6 and self.ids() == ids, "both to start again")
         self.wait_for(lambda: {*layouts.agents_in(self.windows("two"))} == {*ids.values()}, "both to be saved")
+        self.wait_for(lambda: all(one["session"] for one in self.conversations().values()), "both to be certain again")
         self.go_down()
         self.reopen("\n", "two")
         self.back(ids)
@@ -562,6 +576,48 @@ class RestoreTests(RestoreCase):
             self.assertIn("its conversation is open in another Codex, so it is not started", said)
             self.wait_for(lambda: self.screens().count("its conversation is open in") == 2, "both to say so")
         self.assertEqual((5, {}), (len(self.starts()), self.live()))
+
+    def test_two_that_had_one_conversation_do_not_both_go_on_with_it(self):
+        self.dev("one")
+        for name in "ab":
+            self.agent("claude", name)
+        self.certain(2)
+        first, second = sorted(self.conversations().values(), key=lambda one: one["ref"])
+        file = self.home / f".local/share/dev-cli/conversations/{second['id']}.json"
+        self.go_down()
+        file.write_text(json.dumps({**second, "session": first["session"]}))
+        self.assertIn("its conversation is open in another one of these, so it is not started", self.reopen(size=(40, 200)))
+        self.wait_for(lambda: len(self.starts()) == 3 and "its conversation is open in" in self.screens(), "one of them")
+        # Nor when the other came between the look at who has it open and the start.
+        late = self.root / "late.py"
+        late.write_text(f"import sys\nsys.path.insert(0, {str(DEV.parent)!r})\nfrom pathlib import Path\nfrom cli import restore\n"
+                        f"from common.runtime import Fail\nrestore.open_in = lambda *_: ''\n"
+                        f"try: restore.agent_back({second['id']!r}, Path({str(self.wt('one'))!r}))\nexcept Fail as error: print(error)\n")
+        self.wait_for(lambda: [own for own in self.ids().values() if self.conversations()[own]["session"] and not self.conversations()[own]["ended"]],
+                      "the first")
+        [other] = {first["id"], second["id"]} - {*self.ids().values()}
+        late.write_text(late.read_text().replace(second["id"], other))
+        self.window("late", line=f"export PATH={self.root}/bin:$PATH; {sys.executable} {late}")
+        self.wait_for(lambda: "was not started: its conversation is open in" in self.screens(), "it to be refused")
+        self.assertEqual((3, 1), (len(self.starts()), len(self.live())))
+
+    def test_one_dev_at_a_time_brings_back_and_what_came_already_is_as_it_is_now(self):
+        self.dev("one")
+        self.window("mine", line="sleep 1234")
+        self.wait_for(lambda: len(self.windows()) == 2 and self.windows()[1]["panes"][0].get("ran"), "the program")
+        self.go_down()
+        with (self.home / ".local/share/dev-cli/locks/restore").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.reopen()
+            time.sleep(1.5)
+            self.assertIsNone(self.full("proj/one"))
+        self.wait_for(lambda: self.full("proj/one") and "restore" not in self.saved() and len(self.windows()) == 2, "it to go on")
+        folder, mark = str(self.wt("one")), "abcdabcd"
+        one = {"name": "mine", "layout": "", "active": True, "zoomed": False}
+        with unittest.mock.patch.object(layouts, "read", lambda _: {
+                "folder": folder, "windows": [{**one, "panes": [{"pane": "%1", "folder": folder, "active": True, "back": f"{mark}.0.0", "ran": ["since"]}]}],
+                "restore": {"mark": mark, "folder": folder, "windows": [{**one, "panes": [{"folder": folder, "active": True, "ran": ["before"]}]}]}}):
+            self.assertEqual([["since"]], [pane["ran"] for window in layouts.pending(self.wt("one"), False)["windows"] for pane in window["panes"]])
 
     def test_killed_anywhere_the_same_command_brings_the_rest_back_once(self):
         self.dev("one")
