@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import test_page
 from support import DEV, FAKE_AGENT, DevCase, but, fresh
 
 sys.path.insert(0, str(DEV.parent))
@@ -24,9 +25,11 @@ from common.runtime import Fail  # noqa: E402
 
 # What Claude Code and Codex have for others' messages. Claude Code: a socket, named in a file for its process, and a
 # transcript that has what became of each message, by .dev/mode: hold or refuse, else it is let in. Codex: codex queue,
-# and a lock and, from the first prompt on, a log open for each session its process has loaded.
+# and a lock and, from the first prompt on, a log open for each session its process has loaded. OpenCode, as seen of 1.18.34: what
+# dev's plugin in it, src/opencode/dev.js, does: it reports the session on the screen, .dev/shown or none, and answers on a
+# socket, .dev/mode when it takes nothing.
 TALKS = r"""#!/usr/bin/env python3
-import fcntl, glob, json, os, socket, sys, threading, time
+import base64, fcntl, glob, json, os, socket, sys, threading, time
 kind, home = os.path.basename(sys.argv[0]), os.path.expanduser("~")
 def came(where, text):
     with open(where + "/.dev/came_" + kind + ".txt", "a") as f:
@@ -44,6 +47,24 @@ def listen(sock, log):
                                    else {"type": "queue-operation", "operation": "enqueue", "content": text}) + "\n")
         if not mode:
             came(".", text)
+def plugin(sock):
+    while True:
+        conn = sock.accept()[0]
+        asked = json.loads(conn.makefile().readline())
+        mode = open(".dev/mode").read() if os.path.exists(".dev/mode") else ""
+        if not mode and asked["session"] != (open(".dev/shown").read() if os.path.exists(".dev/shown") else "ses_first"):
+            mode = "another"
+        if not mode:
+            came(".", asked["text"])
+        conn.sendall((mode or "came").encode())
+        conn.close()
+if kind == "opencode" and "--pure" not in sys.argv and os.path.exists(os.environ.get("OPENCODE_TUI_CONFIG", "")):
+    SHOWN = ":msg=" + base64.b64encode(b"no session" if os.path.exists(".dev/none") else b"ses_first").decode()
+    if not os.path.exists(".dev/old"):
+        sock = socket.socket(socket.AF_UNIX)
+        sock.bind(f"{os.path.dirname(os.environ['HC_SOCKET'])}/run/opencode-{os.getpid()}.sock")
+        sock.listen()
+        threading.Thread(target=plugin, args=(sock,), daemon=True).start()
 def session(number, prompted, source="user", name="", fork="", locked=True):
     # What stays open for one session.
     own, day = f"{os.getpid():08x}-0000-4000-8000-{number:012}", f"{home}/.codex/sessions/2026/12/26"
@@ -289,7 +310,7 @@ class TellTests(DevCase):
     def setUp(self):
         super().setUp()
         self.agent_setup()
-        for kind in ("claude", "codex"):
+        for kind in ("claude", "codex", "opencode"):
             (self.root / "bin" / kind).write_text(TALKS)
 
     def started(self, branch, kind="claude", title="", marks=()):
@@ -361,6 +382,95 @@ class TellTests(DevCase):
         self.assertIn("waits for the developer", self.dev("tell", "claude", "e", cwd=self.root))
         self.assertEqual(["a", "d", "e"], re.findall("^[a-e]$", self.came("one"), re.M))
 
+    def test_an_opencode_gets_a_message_by_devs_plugin_or_says_why_not(self):
+        name = self.started("one", "opencode")
+        claude = self.started("two")
+        self.assertIn(f"delivered to proj-opencode-one-1 ({name}), which starts on it", self.runs(claude, "two", "tell", name, "is it tight?"))
+        self.assertRegex(self.came("one", "opencode"), rf"^Message from \S+ \({claude}\), another agent, Claude Code in proj/two:\n\nis it tight\?\n")
+        self.assertIn(f"delivered to proj-claude-two-1 ({claude})", self.runs(name, "one", "tell", claude, "it is"))
+        self.assertIn(f"Message from {name}, another agent, OpenCode in proj/one:", self.came("two").replace(f"proj-opencode-one-1 ({name})", name))
+        self.type(name, "work")
+        self.wait_for(lambda: self.hc_live()[0]["status"]["state"] == "working", "it to work")
+        self.assertIn("reads it at the next step", self.dev("tell", name, "-- a\u00e9\U0001f600"))
+        self.assertIn("\n\n-- a\u00e9\U0001f600\n", self.came("one", "opencode"))
+        before = self.came("one", "opencode")
+        for mode, why in (("blocked", "waits for the developer's answer"), ("undone", "undone a prompt"), ("unknown", "agent and model"),
+                          ("another", "another session meanwhile"), ("failed", "did not get it"), ("unsigned", "may have arrived"),
+                          ("unseen", "may have arrived"), ("of tomorrow", "may have arrived")):
+            (self.wt("one") / ".dev/mode").write_text(mode)
+            self.assertIn(why, self.dev("tell", name, "hello", ok=False), mode)
+        (self.wt("one") / ".dev/mode").unlink()
+        (self.root / "a.txt").write_text("a")
+        self.type(name, "block")
+        self.wait_for(lambda: self.hc_live()[0]["status"]["state"] == "blocked", "it to block")
+        self.assertIn("nothing is sent", self.dev("tell", name, "hello", "--file", str(self.root / "a.txt"), ok=False))
+        self.assertFalse((self.wt("one") / ".dev/share").exists())  # Not even the file.
+        self.assertEqual(before, self.came("one", "opencode"))
+        self.assertNotIn("hello", (self.wt("one") / ".dev/got_opencode.txt").read_text())
+
+    @unittest.skipUnless(test_page.CHROMIUM, "needs chromium")
+    def test_the_plugin_puts_a_message_in_the_session_on_the_screen_as_its_last_prompt_was_or_sends_nothing(self):
+        # The plugin itself, in a browser, with a stand-in for what OpenCode 1.18.34 gives it and for the files and the socket.
+        self.browser = test_page.Browser(self.root / "chromium", {**self.env, "PATH": os.environ["PATH"]})
+        self.addCleanup(self.browser.close)
+        source = re.sub(r'^import \{(.*)\} from "node:.*$', r"const {\1} = node", (DEV.parent / "opencode/dev.js").read_text(), flags=re.M)
+        window = test_page.Window(self)
+        window.js("""(async () => {
+            globalThis.sent = [], globalThis.on = new Set(), globalThis.served = undefined
+            globalThis.process = {pid: 7, env: {HC_SOCKET: "/hc/core.sock"}, getuid: () => 1}
+            globalThis.node = {dirname: path => path.replace(/\\/[^/]*$/, ""), join: (...parts) => parts.join("/"), rmSync() {},
+                chmodSync: (path, mode) => Object.assign(served, {mode}), statSync: () => ({uid: 1, mode: globalThis.folder ?? 0o40700}),
+                createServer: meet => ({on() {}, close() {}, listen: (path, then) => { globalThis.served = {path, meet}; then() }})}
+            const sessions = {ses_a: {agent: "plan", model: {providerID: "p", id: "m", variant: "high"}}, ses_sub: {parentID: "ses_a"},
+                              ses_b: {agent: "build", model: {providerID: "p", id: "m", variant: "default"}}}
+            globalThis.world = {sessions, at: "ses_a", permission: [], question: [], error: undefined, shows: true}
+            const list = kind => ({list: async () => ({data: world[kind]})})
+            globalThis.api = {
+                route: {get current() { return world.at ? {name: "session", params: {sessionID: world.at}} : {name: "home"} }},
+                state: {session: {get: id => sessions[id], permission: () => [], question: () => [], status: () => undefined}},
+                event: {on: (name, does) => { on.add(does); return () => on.delete(does) }}, renderer: {writeOut() {}}, lifecycle: {onDispose() {}},
+                client: {permission: list("permission"), question: list("question"), session: {promptAsync: async given => {
+                    sent.push(given)
+                    const {sessionID, parts: [{text}]} = given
+                    if (world.shows) for (const does of on) for (const at of ["ses_other", sessionID])
+                        setTimeout(() => does({properties: {part: {type: "text", sessionID: at, text}}}), 9)
+                    return {error: world.error}
+                }}}}
+            globalThis.plugin = (await import("data:text/javascript;base64," + btoa(unescape(encodeURIComponent(%s))))).default
+            await plugin.tui(api)
+            globalThis.ask = (asked, pieces = 1) => new Promise(resolve => {
+                const does = {}
+                served.meet({setEncoding() {}, on: (name, then) => { does[name] = then }, end: resolve})
+                const line = JSON.stringify(asked) + "\\n", size = Math.ceil(line.length / pieces)
+                for (let at = 0; at < line.length; at += size) does.data(line.slice(at, at + size))
+            })
+            globalThis.tell = (session, text = "Message from x:\\n\\ny") => ask({session, text}, 3)
+        })()""" % json.dumps(source))
+        self.assertEqual(["/hc/run/opencode-7.sock", 0o600], window.js("[served.path, served.mode]"))
+        self.assertEqual("came", window.js("tell('ses_a')"))
+        prompt = {"sessionID": "ses_a", "agent": "plan", "model": {"providerID": "p", "modelID": "m"}, "variant": "high",
+                  "parts": [{"type": "text", "text": "Message from x:\n\ny"}]}
+        self.assertEqual([prompt], window.js("sent.splice(0)"))
+        self.assertEqual("came", window.js("world.at = 'ses_sub', tell('ses_a')"))  # Which is that one's subagent.
+        self.assertEqual([prompt], window.js("sent.splice(0)"))
+        self.assertEqual("came", window.js("world.at = 'ses_b', tell('ses_b')"))
+        self.assertEqual([{**{k: v for k, v in prompt.items() if k != "variant"}, "sessionID": "ses_b", "agent": "build"}], window.js("sent.splice(0)"))
+        for change, said in (("0", "another"), ("world.at = ''", "another"), ("world.at = 'ses_a', world.permission = [{sessionID: 'ses_sub'}]", "blocked"),
+                             ("world.permission = [], world.question = [{sessionID: 'ses_a'}]", "blocked"), ("world.question = undefined", "failed"),
+                             ("world.question = [{sessionID: 'ses_b'}], world.sessions.ses_a.revert = {}", "undone"),
+                             ("delete world.sessions.ses_a.revert, delete world.sessions.ses_a.agent", "unknown")):
+            self.assertEqual(said, window.js(f"{change}, tell('ses_a')"), change)
+        window.js("world.sessions.ses_a.agent = 'plan', 0")
+        for text in ("do this", " Message from x", "", None, ["Message from x"]):
+            self.assertEqual("unsigned", window.js(f"tell('ses_a', {json.dumps(text)})"))
+        self.assertEqual("failed", window.js("ask(null)"))
+        self.assertEqual([], window.js("sent"))
+        self.assertEqual("failed", window.js("world.error = {}, tell('ses_a')"))
+        self.assertEqual("unseen", window.js("world.error = undefined, world.shows = false, tell('ses_a')"))
+        self.assertEqual(0, window.js("on.size"))
+        for change in ("folder = 0o40755", "folder = undefined, process.env = {}"):  # Where others could listen in, or without dev.
+            self.assertFalse(window.js(f"(async () => {{ {change}; served = undefined; await plugin.tui(api); return !!served }})()"), change)
+
     def test_a_codex_that_was_interrupted_is_said_to_wait_for_its_next_turn(self):
         self.started("one", "codex")
         [log] = (self.home / ".codex/sessions/2026/12/26").iterdir()
@@ -371,7 +481,7 @@ class TellTests(DevCase):
 
     def test_nothing_is_sent_to_an_agent_that_cannot_take_it_or_whose_session_is_not_certain(self):
         (self.root / "a.txt").write_text("a")
-        for branch, kind, marks, why in (("agy", "agy", (), "Antigravity"), ("open", "opencode", (), "is OpenCode"), ("early", "claude", ("none",), "no session yet"),
+        for branch, kind, marks, why in (("agy", "agy", (), "Antigravity"), ("open", "opencode", ("none",), "no session yet"), ("older", "opencode", ("old",), "without dev's plugin"), ("early", "claude", ("none",), "no session yet"),
                                          ("forked", "codex", ("fork",), "have or had one name"), ("first", "codex", ("first",), "first prompt"),
                                          ("elsewhere", "codex", ("none",), "open in another Codex")):
             name = self.started(branch, kind, marks=marks)
@@ -406,7 +516,7 @@ class TellTests(DevCase):
     def test_a_message_goes_to_no_other_session_than_the_one_there_when_its_files_were_sent(self):
         with (self.root / "big").open("wb") as file:
             file.truncate(1 << 30)
-        for branch, kind, marks in (("one", "codex", ("new",)), ("two", "claude", ())):
+        for branch, kind, marks in (("one", "codex", ("new",)), ("two", "claude", ()), ("three", "opencode", ())):
             name = self.started(branch, kind, marks=marks)
             sending = subprocess.Popen([sys.executable, str(self.program), "tell", name, "x", "--file", str(self.root / "big")], env=self.env,
                                        stderr=subprocess.PIPE, text=True)
@@ -415,6 +525,8 @@ class TellTests(DevCase):
             sending.send_signal(signal.SIGSTOP)
             if kind == "codex":
                 self.titled(name, "Another job | one")
+            elif kind == "opencode":
+                (self.wt(branch) / ".dev/shown").write_text("ses_second")
             else:
                 [record] = (self.home / ".claude/sessions").iterdir()
                 record.write_text(json.dumps({**json.loads(record.read_text()), "sessionId": "another"}))

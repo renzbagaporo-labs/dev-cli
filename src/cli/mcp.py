@@ -32,7 +32,7 @@ TOOLS = [
                     "For each: id_name, such as dev-codex-7, which is its alone for as long as it runs, so the one to use; "
                     "name, which the developer sees and which follows its title; worktree, as <repository>/<branch>; kind; "
                     "title, what it works on; state (idle, working, blocked: waits for the developer; unknown: nothing tells). "
-                    "\"you\": true is you. Only claude and codex take messages.",
+                    "\"you\": true is you. Only claude, codex and opencode take messages.",
      "inputSchema": {"type": "object", "additionalProperties": False},
      "annotations": {"readOnlyHint": True, "openWorldHint": False}},
     {"name": "tell", "title": "Message an agent",

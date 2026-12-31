@@ -137,7 +137,7 @@ dev update
 | `dev close [<branch>] [-f]` | End the tmux session and keep the worktree (`-f` ends busy sessions) |
 | `dev rm [<branch>] [-D] [--keep-tmp]` | Archive `.dev/` and agent sessions, remove worktree, session, and merged branch |
 | `dev rename [<old>] <new> [--yes]` | Rename a worktree's folder, session, and branch together; idle Claude Code, Codex and OpenCode agents start again with their conversations |
-| `dev tell <agent> <message> [--file <path>]...` | Send a message, with copies of files, to a running Claude Code or Codex |
+| `dev tell <agent> <message> [--file <path>]...` | Send a message, with copies of files, to a running Claude Code, Codex or OpenCode |
 | `dev mcp` | Serve MCP for an agent: tools to list the agents, send one a message, and share a file with you |
 | `dev share [<file>] [-m <note>] [--curl]` | Print the page link, copy a file to `.dev/share/`, or print a `curl` upload command |
 | `dev login [--off]` | Set the password the pages ask for, or remove it |

@@ -11,9 +11,9 @@ import time
 import unicodedata
 from pathlib import Path
 
-from common.agents import AGENTS, LASTING, hc_agents, recorded
+from common.agents import AGENTS, HC_HOME, LASTING, hc_agents, recorded
 from common.caller import agents, caller, for_agent, here, shared_by, within
-from common.names import Titles, claude_session, codex_loaded, codex_log, program_at
+from common.names import Titles, claude_session, codex_loaded, codex_log, opencode_shown, program_at
 from common.renames import all_notes, read_notes
 from common.repositories import main_checkout
 from common.runtime import Fail, commandline, objects_in, run, unmarked
@@ -305,6 +305,47 @@ def to_codex(agent, who):
     return send
 
 
+def to_opencode(agent, who):
+    """What gives a text to dev's plugin in the OpenCode agent, src/opencode/dev.js, which puts it in the session on the screen,
+    and says what became of it."""
+    session, path = opencode_shown(agent["terminal"]), HC_HOME / f"run/opencode-{agent['pid']}.sock"
+    why = {"another": f"{who} {ANOTHER}",
+           "blocked": f"{who} waits for the developer's answer, and would not read a message should that be no; nothing is sent. "
+                      "Send it again once it has the answer",
+           "undone": f"in {who} the developer has undone a prompt, which a message would delete for good; nothing is sent. The "
+                     "developer can go on there, or use /redo",
+           "unknown": f"nothing tells which agent and model {who} goes on with; nothing is sent. It has them from the developer's "
+                      "next prompt on",
+           "failed": f"{who} did not get it: its OpenCode refused it, and may be newer than dev"}
+    if session is None or not path.is_socket():
+        raise Fail(f"{who} runs without dev's plugin, or shows something dev does not know, so it takes no message; nothing is "
+                   "sent. Started again through dev, without --pure and without an OPENCODE_TUI_CONFIG of its own, it has the plugin")
+    if not session:
+        raise Fail(f"{who} has no session yet, before the developer's first prompt; nothing is sent")
+    if agent["state"] == "blocked":
+        raise Fail(why["blocked"])
+
+    def send(_, text):
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(15)
+            try:
+                conn.connect(str(path))
+            except OSError as error:
+                raise Fail(f"{who} did not get it: {error.strerror or error}")
+            said = b""
+            with contextlib.suppress(OSError):
+                conn.sendall(json.dumps({"session": session, "text": text}).encode() + b"\n")
+                while more := conn.recv(4096):
+                    said += more
+        if (said := said.decode(errors="replace")) in why:
+            raise Fail(why[said])
+        if said != "came":
+            raise Fail(f"given to {who}, but its session shows no sign of it. {MAYBE}")
+        return f"delivered to {who}, which " + (
+            "is working and reads it at the next step of its turn" if agent["state"] == "working" else "starts on it")
+    return send
+
+
 def send_files(files, message, me, agent):
     """Put the files in the agent's worktree, as dev share does; their paths there."""
     if not files:
@@ -345,11 +386,12 @@ def cmd_tell(wanted, message, files):
     who = named(agent)
     if me and not me.get("ref") and me["worktree"] in ("", agent["worktree"]) and me["kind"] in ("", agent["kind"]):
         raise Fail(f"dev cannot tell which agent sends this, and it may be {who} itself; nothing is sent")
-    if agent["kind"] not in ("claude", "codex"):
+    ways = {"claude": to_claude, "codex": to_codex, "opencode": to_opencode}
+    if agent["kind"] not in ways:
         raise Fail(f"{who} is {KINDS.get(agent['kind'], agent['kind'])}, which takes no message but at its own screen; nothing is sent")
     if not agent["pid"]:
         raise Fail(f"the process of {who} is not found: it may be starting; nothing is sent")
-    send = (to_claude if agent["kind"] == "claude" else to_codex)(agent, who)
+    send = ways[agent["kind"]](agent, who)
     paths = send_files(files, message, me, agent)
     try:
         print(send(*letter(message, me, paths)))

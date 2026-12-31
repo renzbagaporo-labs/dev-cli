@@ -232,7 +232,7 @@ Where your systemd user manager answers, one program that runs out of memory end
 - `dev` starts Codex with `--no-daemon`, where Codex has it. By default all your Codex share one background server, which has their sessions and runs their commands and MCP servers with the environment of the Codex that started it. With `--no-daemon` each Codex does that itself, so `dev` can tell which session, command and file is whose; a session then is not among those of the shared server, as for its remote control. Pass `--no-daemon` or `--remote` yourself and `dev` adds nothing.
 - `dev` also has Codex end its terminal title in the first part of the id of the conversation on its screen (`thread-id` in `tui.terminal_title`), behind what you set there, and leaves it out of the names it shows. Nothing else tells that for certain. It adds nothing where you pass that setting on the command line or turned the title off.
 - `dev` starts Antigravity with `--no-server`, where it has that, for the same reason. It adds nothing where you pass `--no-server`, `--server` or `--remote-agent` yourself.
-- `dev` starts OpenCode with a small plugin of its own for that one run, by the variable `OPENCODE_TUI_CONFIG`, which comes on top of your settings and changes none. The plugin reports whether OpenCode is idle, working, or blocked, and which session is on its screen; OpenCode tells neither by itself. With `--pure`, or with an `OPENCODE_TUI_CONFIG` of yours, there is no plugin, and `dev` only knows that OpenCode runs.
+- `dev` starts OpenCode with a small plugin of its own for that one run, by the variable `OPENCODE_TUI_CONFIG`, which comes on top of your settings and changes none. The plugin reports whether OpenCode is idle, working, or blocked, and which session is on its screen; OpenCode tells neither by itself. It also takes the messages of [`dev tell`](#messages-to-agents-dev-tell). With `--pure`, or with an `OPENCODE_TUI_CONFIG` of yours, there is no plugin, and `dev` only knows that OpenCode runs.
 - When neither the agent's files nor its terminal title tell which session it shows, `dev` uses its first name rather than another session's title.
 - `dev close` and `dev rm` list the agents they refuse for by the shown name.
 - An agent whose pane was closed runs on, also when that was the last pane and its session went with it, or when the worktree is removed outside `dev`. `dev ls` lists it (`no session`, `no worktree`), and `dev <branch>` says so when it opens the session.
@@ -243,7 +243,7 @@ Where your systemd user manager answers, one program that runs out of memory end
 
 ## Messages to agents (`dev tell`)
 
-`dev tell <agent> <message>` sends a message to a Claude Code or a Codex that `dev` runs in `herdr-core`, in any worktree, and says who sent it: the agent `dev tell` runs under, else you.
+`dev tell <agent> <message>` sends a message to a Claude Code, a Codex or an OpenCode that `dev` runs in `herdr-core`, in any worktree, and says who sent it: the agent `dev tell` runs under, else you.
 
 ```bash
 dev tell power-board-codex-move-the-gauge-connector "the tests pass, go on"
@@ -265,7 +265,8 @@ How a message goes in, and what `dev tell` can say of it:
 | --- | --- | --- |
 | Codex | `codex queue`, Codex's own command, to the session on its screen | `queued`: Codex's queue took it. Codex starts on it as a prompt of its own once it is idle, which can take some ten seconds, or after its turn |
 | Claude Code | The socket each session has for messages from other sessions | `delivered`, `held`, or that the session shows no sign of it, by the session's transcript |
-| Antigravity, OpenCode and others | None | Refused |
+| OpenCode | [`dev`'s plugin](#agent-names) in it, which gives it to OpenCode as a prompt of its own for the session on its screen | `delivered`: OpenCode has it in that session. It starts on it at once, or reads it at the next step of its turn |
+| Antigravity and others | None | Refused |
 
 - `dev` never types into an agent's terminal: a draft there stays as it is, and no menu or question is answered.
 - When something is not as expected, or the agent goes to another session while files are copied, nothing is sent and `dev tell` says why. When a message may have arrived or not, it says that.
@@ -285,6 +286,18 @@ Claude Code:
 
 - `held` means that Claude Code asks you whether to let the message in, as it does when it runs without permission prompts. Whether it asks, accepts or refuses is its setting `crossSessionInbound`, which `dev` leaves to you. A refused message leaves no trace, so `dev tell` then says it saw no sign of it.
 - Claude Code tells its model that any such message comes from another session, also one from you. The message itself names you.
+
+OpenCode:
+
+- `dev` refuses, and says why:
+  - without its plugin, as with `--pure` or an `OPENCODE_TUI_CONFIG` of yours;
+  - before the first prompt, also after `/new`;
+  - while OpenCode, or a subagent of it, waits for your answer: when you refuse a permission, the turn ends and OpenCode leaves a message that came meanwhile unread;
+  - after `/undo`, until your next prompt or `/redo`: OpenCode deletes what you undid as soon as any prompt comes.
+- When you interrupt a turn, or refuse a permission in it, before OpenCode has read a message, the message stays in the conversation, and OpenCode reads it with the next prompt. `dev tell` has said `delivered` by then.
+- The message goes with the agent (`build`, `plan`) and the model of the last prompt in the session. One you have chosen since without a prompt counts from your next prompt on.
+- While you look at a subagent's session, a message goes to the one that started it.
+- OpenCode shows and stores the message like a prompt you typed: only its first line says whom it is from. The plugin takes nothing without such a line. It listens on a socket only you can open, so another program of yours could write one, as with the other agents.
 
 ## Tools for agents (`dev mcp`)
 
@@ -945,6 +958,7 @@ An empty one counts as none. A fine-grained token needs read access to **Content
 | `$XDG_CONFIG_HOME/dev-cli/github-token` | A GitHub token you put there for `dev-install` and `dev update` ([a private repository](#a-private-repository)); keep it readable by you alone (`chmod 600`) |
 | `$XDG_CONFIG_HOME/dev-cli/hooks/<repo>` | Optional executable hook run in each new worktree |
 | `$XDG_STATE_HOME/dev-cli/hc/core.sock` | Unix socket of `dev`'s `herdr-core` server |
+| `$XDG_STATE_HOME/dev-cli/hc/run/opencode-<pid>.sock` | Unix socket on which `dev`'s plugin in the OpenCode of that process takes messages, for you alone |
 | `~/.agents/skills/dev-share/SKILL.md` | `dev-share` skill installed by `dev-install` |
 | `~/.claude/commands/dev-share.md` | Claude Code command copy of the `dev-share` skill |
 | `<worktree>/.dev/` | Per-branch scratch folder (`notes/`, `resources/`, `outputs/`, `tmp/`, `.gitignore`) |

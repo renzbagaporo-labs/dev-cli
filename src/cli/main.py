@@ -70,8 +70,8 @@
       Without a file, print the page's link. With --curl, print a curl
       command that sends FILE to the page from another machine.
   dev tell <agent> <message> [--file <path>]...
-      Send a message to a Claude Code or a Codex that dev runs, with who sent
-      it: the agent dev runs under, else you. <agent> is a name the agent has
+      Send a message to a Claude Code, a Codex or an OpenCode that dev runs, with
+      who sent it: the agent dev runs under, else you. <agent> is a name the agent has
       or had, as dev ls -l and the page show it, or whole words of it that fit
       a single agent; dev-<kind>-<n> is always one agent's alone. A kind alone,
       codex, is the one in this worktree. --file, as often as needed,
@@ -257,8 +257,8 @@ def main(argv):
         from cli.share import cmd_share
         return cmd_share(args.file, args.note, args.sender, args.session, args.curl)
     if argv[:1] == ["tell"]:
-        parser = argparse.ArgumentParser(prog="dev tell", description="Send a message to a Claude Code or Codex dev runs, "
-                                         "with who sent it; dev ls -l lists the agents.")
+        parser = argparse.ArgumentParser(prog="dev tell", description="Send a message to a Claude Code, Codex or OpenCode dev "
+                                         "runs, with who sent it; dev ls -l lists the agents.")
         parser.add_argument("agent", help="a name of the agent, whole words of it, or the kind of the one in this worktree")
         parser.add_argument("message")
         parser.add_argument("--file", dest="files", action="append", default=[], type=Path, metavar="PATH",
