@@ -477,8 +477,9 @@ def cmd_agent(kind, args):
                     return print(f"dev: {name} was to end for dev rename; once it has, this goes on with it:\n\n  {by_hand}\n", file=sys.stderr)
                 refused, begun = start(more), time.monotonic()
             show(refused)
-        except (Fail, HcDown, OSError) as error:
-            raise Fail(f"{kind} was not started again after dev rename: {error or type(error).__name__}; by hand, unless "
+        except (Fail, HcDown, OSError, KeyboardInterrupt) as error:
+            why = "you stopped it" if isinstance(error, KeyboardInterrupt) else error or type(error).__name__
+            raise Fail(f"{kind} was not started again after dev rename: {why}; by hand, unless "
                        f"dev ls -l has it running:\n\n  {by_hand}\n")
         if time.monotonic() - begun < SOON:
             print(f"dev: {kind} ended soon after dev rename had started it again; by hand:\n\n  {by_hand}\n", file=sys.stderr)

@@ -632,6 +632,34 @@ rename.rename_session = fails""", "old", "new")
         self.back([name], "proj/new")
         self.assertEqual(2, len(self.starts()))
 
+    def test_ctrl_c_in_a_pane_that_waits_leaves_the_command(self):
+        self.dev("old")
+        self.start("old", "claude")
+        pane, ended, go = f"={self.full('proj/old')}:1", self.root / "ended", self.root / "go"
+        screen = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", pane).stdout
+        def stop():
+            try:
+                self.wait_for(lambda: ended.exists() and "waiting for dev rename" in screen(), "the pane to wait")
+                self.sh("tmux", "send-keys", "-t", pane, "C-c")
+                self.wait_for(lambda: f"  claude --resume {self.starts()[0]['own']}\n" in screen(), "the command")
+                stopped.append(screen())
+            finally:
+                go.touch()
+        stopped, stopping = [], threading.Thread(target=stop)
+        stopping.start()
+        said = self.meeting(f"""def meet(method, given): pass
+ends = rename.finish
+def after(*args):
+    open({str(ended)!r}, "w")
+    while not os.path.exists({str(go)!r}): time.sleep(0.05)
+    ends(*args)
+rename.finish = after""", "old", "new")
+        stopping.join()
+        self.assertEqual(0, said.returncode, said.stderr)
+        self.assertEqual(1, len(stopped), "the command is in the pane")
+        self.assertIn("you stopped it", stopped[0])
+        self.assert_named("new")
+        self.assertEqual(1, len(self.starts()))
 
     def test_an_agent_that_turns_to_work_meanwhile_stops_it_and_the_ended_one_comes_back(self):
         self.dev("old")
