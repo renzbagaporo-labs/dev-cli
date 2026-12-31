@@ -1802,7 +1802,9 @@ class CliTests(DevCase):
         self.assertEqual("not managed by dev", self.ls()["proj/own"]["state"])
 
     def test_what_the_system_refuses_is_said_in_a_line(self):
-        (self.home / ".local/share/dev-cli/locks").write_text("no folder")
+        locks = self.home / ".local/share/dev-cli/locks"
+        shutil.rmtree(locks)
+        locks.write_text("no folder")
         said = self.dev("feat", ok=False)
         self.assertEqual(1, len(said.splitlines()), said)
         self.assertIn("dev-cli/locks", said)

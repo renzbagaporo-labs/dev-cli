@@ -10,13 +10,15 @@ import time
 import unicodedata
 from pathlib import Path
 
+from cli.restore import asked, opened, size
 from cli.worktrees import enter, exclude_dev, open_worktree, reopened
 from common.agents import HcDown, hc_call
+from common.layouts import pending
 from common.names import cmd_attach
 from common.renames import settled
 from common.repositories import configured_name, find, main_checkout, owner, repo, worktrees
 from common.runtime import ENTRY, Fail, slug, tmux
-from common.sessions import client_session, is_dev_session, keyed, made_session
+from common.sessions import client_session, is_dev_session, keyed
 from common.tree import Tree
 
 EVERY = 2  # Seconds between two looks at the agents.
@@ -79,10 +81,12 @@ def worktrees_of(tree):
                       "label": rest or name, "main": False, "folder": tree.agents[name][0]["folder"], "listed": False})
     for one in found:
         one["open"], one["agents"], one["failed"] = one["name"] in tree.live, tree.agents.get(one["name"], []), False
+        waits = one["listed"] and pending(one["folder"], one["open"])
+        one["waits"] = size(waits["windows"]) if waits else ""
         one["gone"] = not one["open"] and not os.path.isdir(one["folder"])
     # One whose worktrees could not be listed is not one without: a row says so, and nothing else.
     found += [{"repo": name, "name": slug(name), "label": "worktrees not listed", "main": False, "folder": "", "listed": False,
-               "open": False, "agents": [], "failed": True, "gone": True} for name in tree.failed if not tree.repos.get(name)]
+               "open": False, "agents": [], "failed": True, "gone": True, "waits": ""} for name in tree.failed if not tree.repos.get(name)]
     ranks = {}
     for one in found:
         one["agents"] = sorted(one["agents"], key=lambda agent: agent["state"] != "blocked")
@@ -335,6 +339,8 @@ class List:
             left = ("\N{BLACK CIRCLE} " if one["name"] == self.here else "  ") + one["label"]
             if one["agents"] and not one["open"]:
                 right = "no worktree" if one["gone"] else "no session", "red"
+            elif one["waits"]:
+                right = "to restore", "dim"
         room = width - len(right[0]) - 2
         left = fit(left, room)
         if chosen:
@@ -351,7 +357,8 @@ class List:
             return ""
         one, agent = self.rows[self.at]["worktree"], self.rows[self.at]["agent"]
         if not agent:
-            return one["name"] + (", the session you are in" if one["name"] == self.here else "")
+            waits = f": {one['waits']} to restore, which Enter asks about" if one["waits"] else ""
+            return one["name"] + (", the session you are in" if one["name"] == self.here else "") + waits
         if agent["pane"]:
             return (agent["name"] or agent["kind"]) + (f": {agent['title']}" if agent["title"] else "")
         if one["open"]:
@@ -386,18 +393,19 @@ def choose(here, ours):
         curses.endwin()
 
 
-def opened(one):
-    """The session of the closed worktree one, opened as dev <branch> does."""
+def session_of(one):
+    """The session of the worktree one, opened as dev <branch> does."""
     main, folder = owner(one["repo"]), one["folder"]
     if main and one["listed"] and not one["main"] and not one["label"].startswith("detached "):
+        said = asked(one["name"], folder)
         exclude_dev(main)
         with settled(main, Path(folder).name):
             if find(worktrees(main), folder) and os.path.isdir(folder):  # Else it would be made again.
-                return made_session(one["name"], open_worktree(main, one["label"], None))
+                return opened(one["name"], open_worktree(main, one["label"], None), said)
     elif main:
         return reopened(main, one["name"], folder)
     elif os.path.isdir(folder):
-        return made_session(one["name"], folder)
+        return opened(one["name"], folder, asked(one["name"], folder))
     raise Fail(f"{one['name']} is there no more: {folder} was removed meanwhile")
 
 
@@ -415,7 +423,7 @@ def cmd_overview():
     full = keyed(one["name"])
     if agent and not agent["pane"] and not full and one["gone"]:
         return cmd_attach(agent["ref"])
-    full, at = full or opened(one), agent["at"] if agent else ""
+    full, at = full if full and (agent or not one["waits"]) else session_of(one), agent["at"] if agent else ""
     if agent and not agent["pane"]:
         at = tmux("new-window", "-d", "-P", "-F", "#{window_id}.#{pane_id}", "-t", f"={full}:", "-c", one["folder"],
                   sys.executable, str(ENTRY), "__attach", agent["ref"]).stdout.strip()

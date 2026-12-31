@@ -410,10 +410,13 @@ def memory_limit():
     return limit
 
 
-def cmd_agent(kind, args):
+def cmd_agent(kind, args, back=None):
     """dev __agent <kind> [args]: the agent in an hc terminal, this pane on it; as it is outside a dev
     session, off a terminal, for a headless run, or without herdr-core. When dev rename ends the agent, it starts it again
-    where the folder is then, with its session."""
+    where the folder is then, with its session.
+
+    back is the entry of common/conversations.py for an agent that was there before, which it then is again: under its id and
+    name, with the session the entry has. One that runs still is only shown; Fail when its conversation is open elsewhere."""
     real = shutil.which(kind)
     if not real:
         raise Fail(f"{kind} is not installed")
@@ -421,12 +424,17 @@ def cmd_agent(kind, args):
     wrap = (sys.stdin.isatty() and sys.stdout.isatty() and hc_binary() and full and is_dev_session(full)
             and not headless(kind, args))
     if not wrap:
+        if back:
+            raise Fail("dev starts it again only in herdr-core, and in a session of its own, on a terminal")
         os.execv(real, [kind, *args])
     memory = memory_limit()
     hc_start()
     env = {k: v for k, v in unmarked().items() if not k.startswith("HC_")}
     # The id tells it from any other for good, also should NAMED get lost and its number be given again.
     own, name, first, notes = secrets.token_hex(8), "", "", None
+    if back:
+        own, name = back["id"], back["ref"]
+        first = next((entry["name"] for entry in recorded() if entry.get("id") == own and entry.get("name")), name)
     besides = []
     if kind == "codex":
         from common.conversations import title_with_id  # Which imports this.
@@ -483,6 +491,25 @@ def cmd_agent(kind, args):
         """The conversation dev rename noted for the agent, None without one."""
         return read_notes(notes).get("agents", {}).get(own) if notes else None
 
+    def started():
+        """Start the agent; None for one of before that runs still."""
+        nonlocal args, notes
+        if not back:
+            return start(args)
+        from common.conversations import open_in, write
+        if runs():
+            again_ = next((returns(terminal) for terminal in hc_agents() if terminal["name"] == name), {})
+            if again_ and not run("ps", "-o", "pid=", "-p", str(again_["pid"]), check=False).stdout.strip():
+                # So that dev rename has this pane start it again.
+                args, notes = again_["args"], Path(again_["notes"])
+                hc_call("terminal.label", terminal=name, labels={"dev.again": json.dumps({**again_, "pid": os.getpid()})})
+            return None
+        if back["session"] and (where := open_in(kind, back["session"], own)):
+            raise Fail(f"its conversation is open in {where}")
+        refused = start(args)
+        write({**back, "ref": name, "worktree": full[3:], "folder": os.getcwd(), "args": options, "ended": None})
+        return refused
+
     def show(refused):
         """Put the pane on the agent until it ends."""
         try:
@@ -490,14 +517,14 @@ def cmd_agent(kind, args):
         except HcSilent:
             if noted() is None:
                 raise
-        if refused.exists():
+        if refused and refused.exists():
             said = "; ".join(dict.fromkeys(filter(None, refused.read_text(errors="replace").splitlines())))
             refused.unlink()
             raise Fail(f"{kind} was not started, as systemd did not put it under the limit that git config dev.agentMemory sets: "
                        f"{said or 'its unit was made, but it was not moved there'}")
 
-    with starting("another agent to start"):  # Until it runs, so that no other takes its names.
-        refused = start(args)
+    with starting(None if back else "another agent to start"):  # Until it runs, so that no other takes its names.
+        refused = started()
     show(refused)
     while (session := noted()) is not None:
         by_hand = shlex.join([kind, *(RESUMED[kind](session, ".") if session else [])])

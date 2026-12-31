@@ -136,8 +136,10 @@ def free_key():
     return key
 
 
-def made_session(name, path):
-    """The session "<key> <name>", made at path when missing."""
+def made_session(name, path, begins=lambda waits: ()):
+    """The session "<key> <name>", made at path when missing; what one before had open then waits to be brought back, as
+    common/layouts.py has it. begins gives, for that or None, what tmux is to have of the first window."""
+    from common.layouts import start_keeping, take  # Which imports this.
     one_name(name, path)
     full = keyed(name)
     if not full:
@@ -146,11 +148,14 @@ def made_session(name, path):
             full = keyed(name)  # A second dev may have made it meanwhile.
             if not full:
                 full = f"{free_key()} {name}"
-                made = tmux("new-session", "-d", "-s", full, "-c", str(path), check=False, env=unmarked())
+                more = begins(take(path))
+                made = tmux("new-session", "-d", "-s", full, *(() if "-c" in more else ("-c", str(path))), *more, check=False,
+                            env=unmarked())
                 if not keyed(name):
                     # Say so, rather than print how to attach to a session that is not there.
                     raise Fail(f"tmux could not make the session {full}: {made.stderr.strip() or made.returncode}")
                 full = keyed(name)
+    start_keeping()
     return full
 
 

@@ -11,7 +11,7 @@ from pathlib import Path
 from cli.archive import agent_sessions, drop_snapshots
 from common.agents import RESUMED, HcDown, HcRefused, again, hc_agents, hc_call, move_agents, returns
 from common.caller import caller
-from common.conversations import now_in
+from common.conversations import move, now_in
 from common.names import Titles, clean, live_agents, shown_by, what_runs
 from common.renames import all_notes, notes_of, read_notes, refuse_unfinished, take_agent, to_finish, unfinished, write_notes
 from common.repositories import (
@@ -305,6 +305,7 @@ def finish(main, doing, file):
         # Those that started in the new folder after a dev rename that was stopped.
         if left := move_agents(lambda terminal: after if terminal["labels"]["dev.session"] == before else None):
             raise Fail(f"{', '.join(left)} could not be given the new name")
+        move(lambda entry: after if entry.get("worktree") == before else None)
         move_archive(ARCHIVE / repo(main) / Path(old).name, ARCHIVE / repo(main) / Path(new).name)
     write_notes(file, {**read_notes(file), "doing": None})
 

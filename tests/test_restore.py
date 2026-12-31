@@ -1,0 +1,585 @@
+"""What a session had open comes back when it is opened again: how it is saved, what is asked, and what is started."""
+
+import contextlib
+import fcntl
+import json
+import os
+import pty
+import re
+import shlex
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import threading
+import time
+import types
+import unittest
+from pathlib import Path
+
+from support import DEV, DevCase, but, fresh
+from test_rename import KEEPS
+
+sys.path.insert(0, str(DEV.parent))
+from common import layouts  # noqa: E402
+
+
+class Terminal:
+    """A command on a terminal of its own, outside tmux: what it wrote so far, and what is typed."""
+
+    def __init__(self, case, *command, size=(40, 120), cwd=None):
+        self.said = b""
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            try:
+                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
+                os.chdir(cwd or case.main)
+                os.execve(command[0], command, case.env)
+            finally:
+                os._exit(1)
+        threading.Thread(target=self.read, daemon=True).start()
+        case.addCleanup(self.close)
+
+    def read(self):
+        with contextlib.suppress(OSError):
+            while more := os.read(self.fd, 4096):
+                self.said += more
+
+    def text(self):
+        return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", self.said.decode(errors="replace")).replace("\r", "")
+
+    def type(self, text):
+        os.write(self.fd, text.encode())
+
+    def close(self):
+        with contextlib.suppress(OSError):
+            os.kill(self.pid, signal.SIGKILL)
+        with contextlib.suppress(OSError):
+            os.waitpid(self.pid, 0)
+        with contextlib.suppress(OSError):
+            os.close(self.fd)
+
+
+class RestoreCase(DevCase):
+    keeps = True
+
+    def setUp(self):
+        super().setUp()
+        self.agent_setup()
+        for kind in ("claude", "codex"):
+            (self.root / "bin" / kind).write_text(KEEPS)
+        # As a shell of yours has it: tmux has no such PATH.
+        (self.home / ".profile").write_text(f"export PATH={self.root / 'bin'}:$PATH FROM_PROFILE=yes\n")
+        self.addCleanup(self.end_keeping)
+
+    def end_keeping(self):
+        self.sh("tmux", "kill-server", check=False)
+
+    def saved(self, name="one"):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            return json.loads(layouts.file_of(self.wt(name)).read_text())
+        return {}
+
+    def windows(self, name="one"):
+        return self.saved(name).get("windows") or []
+
+    def conversations(self):
+        return {f.stem: json.loads(f.read_text()) for f in (self.home / ".local/share/dev-cli/conversations").glob("*.json")}
+
+    def window(self, name="", folder=None, line="", session="one"):
+        """A window of the session, with line typed in it; its pane."""
+        pane = self.sh("tmux", "new-window", "-P", "-F", "#{pane_id}", "-t", f"={self.full(f'proj/{session}')}:", *(["-n", name] if name else []),
+                       "-c", str(folder or self.wt(session))).stdout.strip()
+        if line:
+            self.sh("tmux", "send-keys", "-t", pane, line, "Enter")
+        return pane
+
+    def agent(self, line, name="", **more):
+        """An agent in a window of its own; its name in herdr-core."""
+        before = len(self.starts())
+        ref = self.start_agent(self.window(name, **more), kind=line)
+        self.wait_for(lambda: len(self.starts()) > before, "its start")
+        return ref
+
+    def starts(self):
+        file = self.home / "starts.jsonl"
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+    def live(self):
+        return {t["name"]: t for t in self.hc_live()}
+
+    def ids(self):
+        return {name: t["labels"]["dev.id"] for name, t in self.live().items()}
+
+    def certain(self, count):
+        """Wait until so many conversations are kept as certain, and every agent is in the file of its session."""
+        self.wait_for(lambda: sum(bool(one["session"]) for one in self.conversations().values()) == count, "the conversations")
+        self.wait_for(lambda: {*self.ids().values()} == {*layouts.agents_in(self.windows()), *self.saved().get("loose", [])}, "the agents to be saved")
+
+    def panes(self, name="one"):
+        """[(the window's name, "" for one that follows its program, its layout but for the sizes, whether it is active, whether
+        zoomed, [(a pane's folder, whether it is active)])]"""
+        found = {}
+        for line in self.sh("tmux", "list-panes", "-s", "-t", f"={self.full(f'proj/{name}')}", "-F", "#{window_index}\t#{window_name}\t"
+                            "#{automatic-rename}\t#{window_layout}\t#{window_active}\t#{window_zoomed_flag}\t#{pane_active}\t#{pane_current_path}").stdout.splitlines():
+            index, own, follows, layout, active, zoomed, chosen, folder = line.split("\t")
+            found.setdefault(int(index), (own if follows == "0" else "", re.sub(r"[\da-f]+", "", layout), active, zoomed, []))[4].append((folder, chosen))
+        return [found[index] for index in sorted(found)]
+
+    def screen(self, pane):
+        said = self.sh("tmux", "capture-pane", "-p", "-J", "-S", "-", "-t", pane, check=False).stdout
+        return re.sub(" +$", "", said, flags=re.M)  # -J keeps the spaces at the end of a line with an older tmux.
+
+    def screens(self, name="one"):
+        return "\n".join(self.screen(pane) for pane in self.sh("tmux", "list-panes", "-s", "-t", f"={self.full(f'proj/{name}')}",
+                                                              "-F", "#{pane_id}", check=False).stdout.split())
+
+    def go_down(self):
+        """All of dev's ends at once, as with the power: tmux, herdr-core, the agents, and dev in its panes."""
+        tmux = self.sh("tmux", "display-message", "-p", "#{pid}", check=False).stdout.split()
+        under = [t["pid"] for t in self.hc_live()]
+        status = self.hc_said("server.status")
+        core = [one["pid"] for one in (status, *status.get("holders", []))] if status else []
+        for pid in map(int, [*tmux, *core, *under]):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        self.wait_for(lambda: self.sh("tmux", "list-sessions", check=False).returncode, "tmux to be gone")
+        self.wait_for(lambda: not self.hc_live(), "herdr-core to be gone")
+
+    def asked(self, *args, **more):
+        """dev on a terminal, once it asks whether to bring it all back."""
+        terminal = Terminal(self, sys.executable, str(DEV), *(args or ["one"]), **more)
+        self.wait_for(lambda: "[Y/n]" in terminal.text(), f"the question, not {terminal.text()!r}")
+        return terminal
+
+    def reopen(self, answer="\n", *args, **more):
+        terminal = self.asked(*args, **more)
+        said = terminal.text()
+        terminal.type(answer)
+        return said
+
+    def back(self, ids):
+        """Wait until just these agents, {name: id}, run, idle, and nothing waits any more."""
+        self.wait_for(lambda: self.ids() == ids and all((t.get("status") or {}).get("state") == "idle" for t in self.live().values()),
+                      f"{ids}, not {self.ids()}")
+        self.wait_for(lambda: "restore" not in self.saved(), "nothing to wait")
+
+
+class SaveTests(RestoreCase):
+    def test_what_is_open_is_saved_for_you_alone_and_what_you_close_is_not(self):
+        self.dev("one")
+        self.assertEqual({}, self.saved().get("restore", {}))
+        (self.wt("one") / "sub").mkdir()
+        gone = self.window("mine", self.wt("one") / "sub", "sleep 1234")
+        self.wait_for(lambda: len(self.windows()) == 2 and self.windows()[1]["panes"][0].get("ran") == ["sleep 1234"], "the program")
+        self.assertEqual(["", "mine"], [window["name"] for window in self.windows()])
+        self.assertEqual([str(self.wt("one")), str(self.wt("one") / "sub")], [window["panes"][0]["folder"] for window in self.windows()])
+        file = layouts.file_of(self.wt("one"))
+        self.assertEqual(0o600, file.stat().st_mode & 0o777)
+        stamp = file.stat().st_mtime_ns
+        time.sleep(2 * layouts.EVERY + 0.5)
+        self.assertEqual(stamp, file.stat().st_mtime_ns)  # Written only when something changed.
+        self.sh("tmux", "kill-window", "-t", gone)
+        self.wait_for(lambda: len(self.windows()) == 1, "the window you closed to be forgotten")
+        self.assertEqual("", self.git("status", "--porcelain", where=self.wt("one")).stdout)
+
+    def test_a_session_that_ends_as_a_whole_leaves_what_was_there_last(self):
+        self.dev("one")
+        for name in ("a", "b", "c"):
+            self.window(name)
+        self.wait_for(lambda: len(self.windows()) == 4, "the windows")
+        # One by one, as when what runs in them ends before tmux does.
+        for name in ("c", "b"):
+            self.sh("tmux", "kill-window", "-t", f"={self.full('proj/one')}:{name}")
+            time.sleep(1)
+        self.sh("tmux", "kill-server")
+        time.sleep(layouts.EVERY + 1)
+        self.assertEqual(["", "a", "b", "c"], [window["name"] for window in self.windows()])
+
+    def test_dev_ends_no_hook_of_yours_and_saves_no_session_of_yours_nor_a_browsers(self):
+        self.dev("one")
+        self.sh("tmux", "set-hook", "-g", "after-new-window", "display-message hi")
+        hooks = self.sh("tmux", "show-hooks", "-g").stdout
+        self.sh("tmux", "new-session", "-d", "-s", "yours", "-c", str(self.main))
+        self.sh("tmux", "new-session", "-d", "-t", f"={self.full('proj/one')}", "-s", "web-1")
+        self.window("mine")
+        self.wait_for(lambda: len(self.windows()) == 2, "the window")
+        self.assertEqual(hooks, self.sh("tmux", "show-hooks", "-g").stdout)
+        self.assertEqual("", self.sh("tmux", "show-hooks", "-t", f"={self.full('proj/one')}:").stdout)
+        self.assertFalse(layouts.file_of(self.main).exists())
+        self.assertEqual(self.full("proj/one"), self.sh("tmux", "display-message", "-p", "-t", self.saved()["session"], "#{session_name}").stdout.strip())
+
+    def test_the_prompt_of_an_agent_on_a_command_line_is_not_saved(self):
+        for line, kept in (("claude -p 'a secret'", "claude -p"), ("codex -m x exec 'a secret'", "codex exec -m x"),
+                           ("timeout 9 claude --model opus -p 'a secret'", "timeout 9 claude --model opus -p"),
+                           ("env A=b npx codex 'a secret'", "env A=b npx codex"), ("grok 'a secret'", "grok"),
+                           ("vim claude notes", "vim claude notes"), ("npm run dev", "npm run dev"), ("env", "env"), ("grep claude x", "grep claude x")):
+            self.assertEqual(kept, shlex.join(layouts.without_prompt(shlex.split(line))), line)
+
+    def test_a_dev_killed_as_it_saves_leaves_the_file_whole(self):
+        self.dev("one")
+        self.window("a")
+        self.wait_for(lambda: len(self.windows()) == 2, "the window")
+        before = self.saved()
+        code = ("import os, sys; sys.path.insert(0, sys.argv[1]); from common import layouts\n"
+                "sys.addaudithook(lambda event, args: event == 'os.rename' and os._exit(9))\n"
+                "with layouts.changed(sys.argv[2]) as saved: saved['windows'] = []")
+        self.assertEqual(9, self.sh(sys.executable, "-c", code, str(DEV.parent), str(self.wt("one")), check=False).returncode)
+        self.assertEqual(before, self.saved())
+        self.window("b")
+        self.wait_for(lambda: len(self.windows()) == 3, "the next window")
+
+    def test_one_dev_keep_looks_and_it_ends_with_the_last_session(self):
+        self.dev("one")
+        self.dev("two")
+        ours = lambda: self.running("__keep")
+        self.wait_for(lambda: len(ours()) == 1, "dev __keep")
+        self.sh("tmux", "kill-session", "-t", f"={self.full('proj/two')}")
+        time.sleep(layouts.EVERY + 1)
+        self.assertEqual(1, len(ours()))
+        os.kill(int(ours()[0]), signal.SIGKILL)
+        self.wait_for(lambda: not ours(), "it to be gone")
+        self.dev("one")
+        self.wait_for(lambda: len(ours()) == 1, "another, by the next dev")
+        self.sh("tmux", "kill-session", "-t", f"={self.full('proj/one')}")
+        self.wait_for(lambda: not ours(), "it to end")
+
+    def running(self, word):
+        """The dev processes of this test with word on their command line."""
+        found = self.sh("pgrep", "-f", f"{DEV} {word}", check=False).stdout.split()
+        lock = next(iter((self.home / ".local/share/dev-cli/locks").glob("keep-*")), None)
+        return [pid for pid in found if lock and self.holds(pid, lock)]
+
+    @staticmethod
+    def holds(pid, file):
+        if sys.platform == "linux":
+            with contextlib.suppress(OSError):
+                return any(os.path.realpath(link.path) == str(file) for link in os.scandir(f"/proc/{pid}/fd"))
+            return False
+        return str(file) in subprocess.run(["lsof", "-p", pid], capture_output=True, text=True).stdout
+
+
+class SettleTests(unittest.TestCase):
+    """What vanishes counts as closed only when the rest stays."""
+
+    def setUp(self):
+        self.now, self.files, self.pane_ids, self.raw = 0.0, {}, ["%1", "%2", "%3"], []
+        case = self
+
+        class Looks:
+            def __init__(self):
+                self.sessions = None if case.pane_ids is None else {"$1": {"full": "d0 proj/one", "folder": "/", "server": "s"}} if case.pane_ids else {}
+                self.raw, self.active, self.commands = [*(case.pane_ids or [])], [], {}
+
+            def scan(self):
+                pass
+
+        @contextlib.contextmanager
+        def changed(path):
+            yield self.files
+
+        self.module = fresh("common.layouts", Look=Looks, changed=changed, read=lambda path: json.loads(json.dumps(self.files)),
+                            time=but(time, monotonic=lambda: self.now))
+        self.saving = self.module.Saving()
+        self.saving.keeper = types.SimpleNamespace(seen=set(), saved_as=lambda look, one, saved: {
+            "server": "s", "folder": "/", "loose": [], "windows": [
+                {"name": "", "layout": "", "panes": [{"pane": pane}]} for pane in self.pane_ids]})
+
+    def at(self, now, panes):
+        self.now, self.pane_ids = now, panes
+        self.saving.step()
+        return len(self.files["windows"])
+
+    def test_what_vanishes_is_forgotten_only_once_the_rest_stayed(self):
+        self.assertEqual(3, self.at(0, ["%1", "%2", "%3"]))
+        self.assertEqual([3, 3, 2], [self.at(now, ["%1", "%2"]) for now in (2, 4, 8)])
+        self.assertEqual(4, self.at(10, ["%1", "%2", "%4", "%5"]))  # What is new is saved at once.
+        self.assertEqual([4, 4, 4, 1], [self.at(12, ["%1", "%2", "%4"]), self.at(16, ["%1"]), self.at(20, ["%1"]), self.at(22, ["%1"])])
+
+    def test_a_session_that_ends_soon_after_keeps_it_unless_only_that_session_does(self):
+        self.at(0, ["%1", "%2", "%3"])
+        self.assertEqual([3, 3], [self.at(2, ["%1"]), self.at(9, None)])  # tmux went down.
+        self.at(10, ["%1", "%2", "%3"])
+        self.assertEqual([3, 3, 1], [self.at(12, ["%1"]), self.at(14, []), self.at(18, [])])  # You closed the last one too.
+
+    def test_what_another_dev_saved_meanwhile_stays(self):
+        self.at(0, ["%1", "%2", "%3"])
+        self.at(2, ["%1"])
+        self.files["windows"] = self.files["windows"][:2]
+        self.assertEqual(2, self.at(9, []))
+
+
+class RestoreTests(RestoreCase):
+    def test_all_comes_back_after_the_machine_went_down(self):
+        self.dev("one")
+        wt = self.wt("one")
+        (wt / "sub/.dev").mkdir(parents=True)
+        claude = self.agent("claude --model opus 'a prompt'", "a")
+        codex = self.agent("codex -s read-only", folder=wt / "sub")
+        first = self.window("many", wt / "sub", "sleep 4321")
+        for way in ("-h", "-v"):
+            self.sh("tmux", "split-window", way, "-t", first, "-c", str(self.main))
+        self.sh("tmux", "resize-pane", "-Z", "-t", first)
+        self.sh("tmux", "select-window", "-t", f"={self.full('proj/one')}:2")
+        self.certain(2)
+        self.wait_for(lambda: len(self.windows()) == 4 and self.windows()[3]["panes"][0].get("ran") and self.windows()[3]["zoomed"], "the program")
+        self.wait_for(lambda: self.windows()[2]["active"], "the active window")
+        before, ids, starts = self.panes(), self.ids(), self.starts()
+        self.assertNotIn("a prompt", json.dumps([self.saved(), self.conversations()]))
+        self.go_down()
+        self.assertIn("to restore: 4 windows, 2 agents", self.dev("ls"))
+        self.assertIn("sleep 4321", self.dev("ls", "-l"))
+        said = self.reopen(size=(20, 70))
+        for part in ("proj/one had this open", "a: proj-claude-one-1: goes on with its conversation", " in sub: goes on with its conversation",
+                     "many: a shell in sub, with what ran there, which is not started:\n       sleep 4321", f"a shell in {self.main}"):
+            self.assertIn(part, said)
+        self.back(ids)
+        self.assertEqual(before, self.panes())
+        again = {one["own"]: one for one in self.starts()[2:]}
+        self.assertEqual({one["own"] for one in starts}, {*again})
+        self.assertEqual(["--resume", starts[0]["own"], "--model", "opus"], again[starts[0]["own"]]["args"])
+        self.assertEqual(["resume", "-C", str(wt / "sub"), starts[1]["own"], "-s", "read-only"], again[starts[1]["own"]]["args"][3:])
+        self.assertEqual({claude, codex}, {*self.live()})
+        self.assertIn("this ran here, and is not started again:\n\n  sleep 4321", self.screens())
+        self.assertFalse(self.sh("pgrep", "-f", "^sleep 4321$", check=False).stdout)
+        self.assertNotIn("to restore", self.dev("ls"))
+        # It is all saved as before, and one you quit leaves a shell and does not come back.
+        self.assertEqual({*ids.values()}, {*layouts.agents_in(self.windows())})
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "C-d")
+        self.wait_for(lambda: ids[claude] not in self.conversations(), "it to be forgotten")
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "echo in-$((40 + 2))", "Enter")
+        self.wait_for(lambda: "in-42" in self.screen(f"={self.full('proj/one')}:a"), "a shell")
+        self.go_down()
+        self.assertIn("a: a shell", self.reopen())
+        self.back({codex: ids[codex]})
+
+    def test_agents_that_dev_close_ended_come_back_and_those_that_run_on_are_shown(self):
+        self.dev("one")
+        name = self.agent("claude")
+        self.certain(1)
+        ids = self.ids()
+        self.dev("close", "-f", "one")
+        self.assertEqual({}, self.live())
+        self.reopen()
+        self.back(ids)
+        self.assertEqual(self.starts()[0]["own"], self.starts()[1]["own"])
+        pid = self.live()[name]["pid"]
+        self.sh("tmux", "kill-session", "-t", f"={self.full('proj/one')}")
+        self.assertIn("proj-claude-one-1: runs still", self.reopen())
+        self.wait_for(lambda: not self.sh("pgrep", "-f", f"{self.root}/bin/herdr-core attach {name}$", check=False).returncode, "its pane")
+        self.assertEqual((pid, 2), (self.live()[name]["pid"], len(self.starts())))
+        # dev rename finds in it a pane that starts it again.
+        self.wait_for(lambda: "restore" not in self.saved(), "nothing to wait")
+        self.dev("rename", "one", "two", "--yes")
+        self.wait_for(lambda: self.ids() == ids and len(self.starts()) == 3, "it to start again")
+        self.assertEqual(self.starts()[0]["own"], self.starts()[2]["own"])
+
+    def test_no_and_ctrl_c_and_no_terminal(self):
+        self.dev("one")
+        self.agent("claude --verbose")
+        self.certain(1)
+        self.go_down()
+        saved, kept = self.saved(), self.conversations()
+        self.asked().type("\x03")
+        time.sleep(1)
+        self.assertEqual((None, saved, kept), (self.full("proj/one"), self.saved(), self.conversations()))
+        out = self.dev("one")
+        self.assertIn("proj/one had 2 windows, 1 agent open before, which wait: dev one in a terminal asks", out)
+        self.assertEqual(1, len(self.panes()))
+        self.assertIn("to restore: 2 windows, 1 agent", self.dev("ls"))
+        self.wait_for(lambda: len(self.windows()) == 1, "the plain session to be saved")
+        terminal = self.asked()
+        terminal.type("n\n")
+        self.wait_for(lambda: "Enter opens the session" in terminal.text(), "the commands")
+        self.assertIn(f"cd {self.wt('one')} && claude --resume {self.starts()[0]['own']} --verbose", terminal.text())
+        terminal.type("\n")
+        self.wait_for(lambda: self.client_session() == "proj/one", "the session")
+        self.assertEqual((1, {}, False), (len(self.panes()), self.conversations(), "restore" in self.saved()))
+        self.assertEqual(1, len(self.starts()))
+
+    def test_dev_a_tells_that_something_waits_and_asks_once_it_is_chosen(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.certain(1)
+        ids = self.ids()
+        self.go_down()
+        terminal = Terminal(self, sys.executable, str(DEV), "-a")
+        self.wait_for(lambda: "to restore" in terminal.text(), "the list")
+        terminal.type("one")
+        self.wait_for(lambda: "2 windows, 1 agent to restore, which Enter asks about" in terminal.text(), "the choice")
+        terminal.type("\r")
+        self.wait_for(lambda: "[Y/n]" in terminal.text(), "the question")
+        terminal.type("\n")
+        self.back(ids)
+
+    def test_what_waits_comes_to_a_session_that_is_open_and_again_after_that_ended(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.certain(1)
+        ids = self.ids()
+        self.go_down()
+        self.dev("one")
+        self.window("later")
+        self.wait_for(lambda: len(self.windows()) == 2, "the plain session")
+        self.go_down()
+        self.reopen()
+        self.back(ids)
+        self.assertEqual(["", "later", "", "a"], [window[0] for window in self.panes()])
+
+    def test_not_certain_opens_the_agents_own_list_and_names_the_likely_one(self):
+        self.dev("one")
+        for name in ("a", "b"):
+            self.agent("claude", name)
+        self.certain(2)
+        [a, b] = [start["own"] for start in self.starts()]
+        for t in self.live().values():
+            record = self.home / f".claude/sessions/{t['pid']}.json"
+            record.write_text(json.dumps({**json.loads(record.read_text()), "parkedJobId": "4de0a4b6"}))
+        self.wait_for(lambda: all(one["why"] == "background" for one in self.conversations().values()), "the doubt")
+        self.go_down()
+        said = self.reopen()
+        self.assertEqual(2, said.count("not certain which conversation it was in, so its own list opens; likely"))
+        self.wait_for(lambda: self.screens().count("Enter opens Claude Code's own list, y this one, Ctrl-C a shell:") == 2, "the questions")
+        self.assertIn(f"Likely it was {a}.", self.screen(f"={self.full('proj/one')}:a"))
+        self.assertEqual(2, len(self.starts()))
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "Enter")
+        self.wait_for(lambda: len(self.starts()) == 3, "the list")
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:b", "y", "Enter")
+        self.wait_for(lambda: len(self.starts()) == 4, "the likely one")
+        self.assertEqual([["--resume"], ["--resume", b]], [start["args"] for start in self.starts()[2:]])
+        # In the list nothing was picked, so the doubt stays, with the likely one.
+        time.sleep(2)
+        self.assertEqual([a, b], [next(one["session"] or one["last"]["session"] for one in self.conversations().values() if one["ref"] == f"dev-claude-{n}")
+                                  for n in (1, 2)])
+
+    def test_what_dev_cannot_start_again_is_a_shell_that_says_so(self):
+        self.dev("one")
+        self.agent("claude --new-thing", "odd")
+        self.start_agent(self.window("other"), kind="agy")
+        (self.wt("one") / ".dev/fresh").touch()
+        self.agent("claude --model opus", "new")
+        (self.wt("one") / "sub").mkdir()
+        self.window("lost", self.wt("one") / "sub")
+        self.wait_for(lambda: len(self.windows()) == 5 and len(layouts.agents_in(self.windows())) == 3 and self.windows()[4]["panes"][0]["folder"].endswith("sub")
+                      and any(one["session"] == "" for one in self.conversations().values()), "all to be saved")
+        self.go_down()
+        (self.wt("one") / "sub").rmdir()
+        said = self.reopen(size=(40, 200))
+        for part in ("odd: proj-claude-one-1: it was started with --new-thing, which dev cannot start it with again, so it is not started",
+                     "other: proj-agy-one-1: dev cannot tell which conversation Antigravity was in, so it is not started",
+                     "new: proj-claude-one-2: nothing was said in it yet: starts anew", "lost: a shell in sub, which is gone: in the worktree's folder"):
+            self.assertIn(part, said)
+        self.wait_for(lambda: [start["args"] for start in self.starts()[2:]] == [["--model", "opus"]], "the new one")
+        self.wait_for(lambda: f"cd {self.wt('one')} && claude --resume {self.starts()[0]['own']}" in self.screens(), "the command")
+        self.wait_for(lambda: "sub, where this was, is gone" in self.screens(), "the folder")
+        self.assertEqual(1, len(self.live()))
+
+    def test_a_conversation_goes_on_in_one_place(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.agent("codex", "b")
+        self.certain(2)
+        ids, [claude, codex] = self.ids(), [start["own"] for start in self.starts()]
+        self.go_down()
+        # Two dev at once.
+        terminals = [self.asked(), self.asked()]
+        for terminal in terminals:
+            terminal.type("\n")
+        self.back(ids)
+        self.wait_for(lambda: len(self.sh("tmux", "list-clients").stdout.splitlines()) == 2, "both in the session")
+        self.assertEqual((3, 4), (len(self.panes()), len(self.starts())))
+        self.go_down()
+        # One that you started by hand, outside dev: Claude Code notes its process, and Codex holds its lock.
+        hand = Terminal(self, str(self.root / "bin/claude"), "--resume", claude, cwd=self.wt("one"))
+        with (self.home / f".codex/thread-writer-locks/{codex}.lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.wait_for(lambda: len(self.starts()) == 5, "the one by hand")
+            said = self.reopen(size=(40, 200))
+            self.assertIn(f"its conversation is open in another Claude Code, process {hand.pid}, so it is not started", said)
+            self.assertIn("its conversation is open in another Codex, so it is not started", said)
+            self.wait_for(lambda: self.screens().count("its conversation is open in") == 2, "both to say so")
+        self.assertEqual((5, {}), (len(self.starts()), self.live()))
+
+    def test_killed_anywhere_the_same_command_brings_the_rest_back_once(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        many = self.window("many", line="sleep 1234")
+        self.sh("tmux", "split-window", "-t", many, "-c", str(self.main))
+        self.certain(1)
+        self.wait_for(lambda: len(self.windows()) == 3 and self.windows()[2]["panes"][0].get("ran"), "the program")
+        before, ids = self.panes(), self.ids()
+        # Kills dev before the nth command it gives tmux, or file it puts in place, once it was answered.
+        killed = self.root / "killed.py"
+        killed.write_text("import os, runpy, sys\nleft = int(sys.argv[1])\nsys.argv = sys.argv[2:]\n"
+                          "def count(event, args):\n    global left\n"
+                          "    if event == 'os.rename' or event == 'subprocess.Popen' and {*map(str, args[1])} & {'new-session', 'new-window',"
+                          " 'split-window', 'select-layout', 'select-pane', 'select-window'}:\n"
+                          "        left -= 1\n        if left < 0: os._exit(9)\n"
+                          "sys.addaudithook(count)\nrunpy.run_path(sys.argv[0], run_name='__main__')\n")
+        for alone in (False, True):
+            for left in range(0, 9, 1 + alone * 3):
+                with self.subTest(left=left, alone=alone):
+                    self.go_down()
+                    terminal = Terminal(self, sys.executable, str(killed), str(left), str(DEV), "one")
+                    self.wait_for(lambda: "[Y/n]" in terminal.text(), "the question")
+                    terminal.type("\n")
+                    if left < 8:
+                        self.assertEqual(9, os.waitstatus_to_exitcode(os.waitpid(terminal.pid, 0)[1]))
+                    if not alone and self.sh("tmux", "list-sessions", check=False).returncode == 0:
+                        self.go_down()  # And all else soon after.
+                    if self.saved().get("restore") or not self.full("proj/one"):
+                        self.reopen()
+                    self.back(ids)
+                    self.assertEqual(before, self.panes())
+        self.assertEqual({self.starts()[0]["own"]}, {start["own"] for start in self.starts()})
+
+    def test_a_restore_that_is_not_done_keeps_what_comes_last(self):
+        self.dev("one")
+        pane = lambda at, **more: {"pane": f"%{at}", "folder": str(self.wt("one")), "active": not at, **more}
+        window = lambda *panes, **more: {"name": "", "layout": "", "active": False, "zoomed": False, "panes": [*panes], **more}
+        self.sh("tmux", "kill-server")
+        time.sleep(layouts.EVERY + 1)
+        with layouts.changed(self.wt("one")) as saved:
+            saved.update(folder=str(self.wt("one")), windows=[window(pane(0, back="ab.0.0"), active=True), window(
+                pane(0, back="ab.1.0"), pane(1, back="ab.1.1"), layout="0000,made")], restore={
+                    "mark": "ab", "time": "", "folder": str(self.wt("one")), "windows": [
+                        window(pane(0)), window(pane(0), pane(1), active=True, zoomed=True, layout="0000,saved")]})
+        waits = layouts.pending(self.wt("one"), False)["windows"]
+        self.assertEqual([("", False, False), ("0000,saved", True, True)], [(one["layout"], one["active"], one["zoomed"]) for one in waits])
+
+    def test_what_is_kept_goes_with_the_worktree(self):
+        self.dev("one")
+        self.window("mine", line="sleep 1234")
+        self.agent("claude", "a")
+        self.certain(1)
+        self.wait_for(lambda: len(self.windows()) == 3 and self.windows()[1]["panes"][0].get("ran"), "the program")
+        self.dev("close", "-f", "one")
+        self.dev("rename", "one", "two")
+        self.assertEqual(["proj/two"], [one["worktree"] for one in self.conversations().values()])
+        self.assertIn("to restore: 3 windows, 1 agent", self.ls()["proj/two"]["state"])
+        self.reopen("\n", "two")
+        self.wait_for(lambda: len(self.starts()) == 2, "the agent")
+        self.assertEqual((str(self.wt("two")), ["--resume", self.starts()[0]["own"]]), (self.starts()[1]["cwd"], self.starts()[1]["args"]))
+        self.assertEqual({str(self.wt("two"))}, {folder for window in self.panes("two") for folder, _ in window[4]})
+        self.wait_for(lambda: "restore" not in self.saved("two"), "nothing to wait")
+        self.dev("close", "-f", "two")
+        self.dev("rm", "two")
+        self.assertEqual(({}, []), (self.conversations(), [*self.main.glob(".git/worktrees/*/dev-session")]))
+        self.dev("two")
+        self.assertEqual((1, {}), (len(self.panes("two")), self.saved("two").get("restore", {})))
+
+    def test_the_main_checkouts_goes_with_dev_name(self):
+        self.dev("main")
+        self.sh("tmux", "new-window", "-t", f"={self.full('proj')}:", "-n", "mine", "-c", str(self.main))
+        file = self.main / ".git/dev-session"
+        self.wait_for(lambda: file.exists() and len(json.loads(file.read_text())["windows"]) == 2, "it to be saved")
+        self.dev("close", "main")
+        self.dev("name", "other")
+        self.assertIn("other had this open", self.reopen("\n", "main"))
+        self.wait_for(lambda: self.full("other") and "restore" not in json.loads(file.read_text()), "it to be back")
+        self.assertEqual(2, len(self.sh("tmux", "list-windows", "-t", f"={self.full('other')}").stdout.splitlines()))
+
+
+if __name__ == "__main__":
+    unittest.main()

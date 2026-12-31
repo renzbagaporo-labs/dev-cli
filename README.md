@@ -52,6 +52,8 @@ Send a message to the Codex in the same worktree, or to any agent by its name, o
 dev tell codex "the gauge connector moved, see the new drawing" --file drawing.svg
 ```
 
+After a reboot, a crash, or `dev close`, `dev <branch>` asks whether to bring back what the session had open: its windows and panes, and Claude Code and Codex with their conversations. Other programs are shown, not started. See [Bringing a session back](docs/reference.md#bringing-a-session-back).
+
 When the branch is finished, remove its worktree and session:
 
 ```bash
@@ -182,6 +184,7 @@ For reverse-proxy HTTPS setup, `curl` uploads, and `share.json` options, see [do
 - `~/.local/share/dev-cli/agents.jsonl`: the names each agent had
 - `~/.local/share/dev-cli/releases/<tag>/`: the installed releases
 - `~/.config/dev-cli/`: your settings, the GitHub token for `dev update` if you put one there, and a script per repository in `hooks/` that runs in each new worktree
+- `dev-session` in git's own folder for each worktree: what its session had open, with the command lines that ran there, readable by you alone
 - `~/.local/state/dev-cli/`: the socket of the server the agents run in
 
 `.dev/` is for notes and scratch files. `dev` keeps it out of git through the repository's `info/exclude`.

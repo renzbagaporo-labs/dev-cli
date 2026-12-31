@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 
 from cli.branches import base_of, born, default_ref
+from cli.restore import described, size
+from common.layouts import pending
 from common.names import Titles, live_agents, shown_by, what_runs
 from common.repositories import dev_worktrees, label, main_checkout, registered_mains, repo, worktrees
 from common.runtime import Fail, git, same, slug
@@ -150,6 +152,10 @@ def ls_rows(main, opened, agents, long, details):
                     state.append(("merged", "green"))
                 if unfetched_submodules(path):
                     state.append(("no submodules", "dim"))
+        if path in ours and (waits := pending(path, bool(full))):
+            state.append((f"to restore: {size(waits['windows'])}", "cyan"))
+            if long:
+                details.append((f"{name}, to restore", described(waits, path)))
         # Those of an open session of this name in another repository are not this one's.
         state += busy_state(full, agents.get(name, []) if full or name not in live else [], long, details)
         if path not in ours:

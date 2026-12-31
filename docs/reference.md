@@ -15,6 +15,7 @@ Rules, configuration, and edge cases for `dev`. See [README.md](../README.md) fo
 - [Messages to agents (`dev tell`)](#messages-to-agents-dev-tell)
 - [Tools for agents (`dev mcp`)](#tools-for-agents-dev-mcp)
 - [Closing and switching tmux sessions](#closing-and-switching-tmux-sessions)
+- [Bringing a session back](#bringing-a-session-back)
 - [Working across repositories and outside one](#working-across-repositories-and-outside-one)
 - [The list of worktrees and agents (`dev -a`)](#the-list-of-worktrees-and-agents-dev--a)
 - [Renaming worktrees (`dev rename`)](#renaming-worktrees-dev-rename)
@@ -327,7 +328,53 @@ dev close -f feat/my-fix
 - Without `<branch>`, `dev close` closes the dev session it runs in, or opens a picker on a terminal when run outside a dev session.
 - `dev close` refuses while anything runs in the session's panes or while an agent runs in it, with a pane or without, unless `-f` is passed.
 - Before ending a session, `dev close` moves every client attached to it to the main checkout's session (or, outside a repository, to another open dev session if one exists).
-- tmux sessions are not saved or restored across reboots; `.dev/` stays on disk and `dev <branch>` recreates the session.
+- What was open in a session that ended, by a reboot, a crash, `tmux kill-server` or `dev close`, [comes back](#bringing-a-session-back) when you open it again.
+
+## Bringing a session back
+
+When you open a worktree or the main checkout whose session ended with more in it than one shell in its folder, `dev` shows what that was and asks once:
+
+```text
+proj/feat had this open, by its last change of 2026-12-31 14:02:
+
+  1  a shell
+  2  api: proj-claude-fix-the-login: goes on with its conversation
+  3  proj-codex-feat-1: not certain which conversation it was in, so its own list opens; likely "Add tests", 01a2cb69-…
+  4  a shell in web, with what ran there, which is not started:
+       npm run dev
+     a shell in web
+
+Bring it back? [Y/n]
+```
+
+- Enter brings it back: the windows in their order, with the names you gave them, their layout, folders, active panes and zoom. A folder that is gone becomes the worktree's.
+- `n` opens a plain session and lets the rest go, after `dev` printed the commands that go on with the agents by hand. Ctrl-C opens nothing and loses nothing.
+- Without a terminal to ask on, as from a script, `dev` opens a plain session and says that the rest waits. The next `dev <branch>` on a terminal asks, and then adds it to the open session. `dev ls` (`to restore`, with `-l` what it is) and `dev -a` show where something waits.
+- A restore that was stopped on the way asks again and brings back what is missing.
+
+What becomes of each agent:
+
+| The agent | What `dev` does |
+| --- | --- |
+| Runs still, as after `tmux kill-session` | Shows it in its pane again |
+| Claude Code or Codex that ended, by `dev close -f`, a crash or a reboot | Starts it again with its conversation, name and options, as [`dev rename`](#renaming-worktrees-dev-rename) does. The model or mode you chose in it goes back to the one it was started with |
+| One in which nothing was said yet | Starts it anew with its options |
+| One whose conversation is not certain: a Claude Code moved to the background with the left arrow, a copy (`--fork-session`) without a prompt, one that still showed its list of conversations | Opens its own list once you press Enter in the pane, or the likely conversation, which `dev` names, with `y` |
+| One whose conversation is open in another agent, also one you started outside `dev` | Does not start it, and says where the conversation is open |
+| Any other kind, or one started with an option `dev` does not know | Opens a shell with a line that says what ran, and how to resume it where `dev` knows |
+| One you quit yourself (`/exit`, Ctrl-C, Ctrl-D) | Nothing: it is a shell |
+
+- An agent is started with the variables a new login shell of yours has. What you set by hand in the old shell, or a virtualenv that was active there, is not among them. When you quit it, you are in a shell.
+- Other programs are never started. Their command line is shown above the prompt of a shell in their folder.
+- An agent that ran without a pane comes back in a window of its own.
+- Several `dev` at once, or one that was killed on the way, start no conversation twice.
+
+How it is kept:
+
+- One background process per tmux server, `dev __keep`, looks at tmux every two seconds while a `dev` session is open, and writes only what changed. `dev` starts it when it opens a session, and it ends with the last one. It sets no tmux hooks or options, and leaves other sessions alone.
+- A window or pane you close is forgotten once the rest of the session has been there for five seconds more. What goes within the last seconds before the session ends comes back, as `dev` cannot tell that from a machine that shuts down.
+- It is in the file `dev-session` in git's folder for the worktree (`.git/worktrees/<id>/`, or `.git/` for the main checkout), so it goes along with `dev rename` and `dev name` and goes with `dev rm`. Only you can read it. It has the command lines of the programs that ran, which can hold secrets, but not the prompt you gave an agent there. They are shown only in your terminal: neither on the page nor in a log.
+- It needs tmux 3.2 or later. An older tmux does not tell the folder of a session, so nothing is saved.
 
 ## Working across repositories and outside one
 
@@ -844,12 +891,13 @@ An empty one counts as none. A fine-grained token needs read access to **Content
 | `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>/` | Worktrees created by `dev` |
 | `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<time>/` | Archived `.dev/` folders and `sessions/` from `dev rm` |
 | `<git-common-dir>/worktrees/<id>/dev-rename` | What `dev rename` noted of a worktree: the conversations that are its own, the folders it had, and what is still to do. `dev rm` keeps it in the archive's `sessions/`, and `dev <branch>` restores it |
+| `<git-common-dir>/worktrees/<id>/dev-session`, `<git-common-dir>/dev-session` | What the session of the worktree, or of the main checkout, [had open](#bringing-a-session-back), readable by you alone |
 | `$XDG_DATA_HOME/dev-cli/names/<repo>` | Main checkout path that holds the repository name `<repo>` |
 | `$XDG_DATA_HOME/dev-cli/releases/<tag>/` | Installed release files (including `dev`, `dev-install`, and `herdr-core`) |
 | `$XDG_DATA_HOME/dev-cli/share/server.json` | Share server lock file holding its PID and port |
 | `$XDG_DATA_HOME/dev-cli/share/server.log` | Share server log file |
 | `$XDG_DATA_HOME/dev-cli/agents.jsonl` | Every name each agent had: `time`, `id`, `name`, `ref`, `kind`, `worktree`, and the `title` of its session. An agent whose title changes gets another line, a minute after its last at the soonest |
-| `$XDG_DATA_HOME/dev-cli/conversations/<id>.json` | Which conversation the agent of this id is in, for after a crash or a reboot: `session` is its id, `""` while nothing was said in it, and `null` when that is not certain, with `why`, and in `last` the one to offer. The `dev` in the agent's pane writes it at each change. It goes when you quit the agent, and stays, with `ended`, when something else ended it |
+| `$XDG_DATA_HOME/dev-cli/conversations/<id>.json` | Which conversation the agent of this id is in, for after a crash or a reboot: `session` is its id, `""` while nothing was said in it, and `null` when that is not certain, with `why`, and in `last` the one to offer. The `dev` in the agent's pane writes it at each change. It goes when you quit the agent, and stays, with `ended`, when something else ended it, until the agent is brought back or declined, or `dev rm` removes the worktree |
 | `$XDG_DATA_HOME/dev-cli/locks/` | Exclusive lock files for `dev-install`, sessions, agents, repositories, and worktrees |
 | `$XDG_DATA_HOME/dev-cli/dev-shell.bash` | Bash prompt variables and `herdr-core` agent wrappers |
 | `$XDG_DATA_HOME/bash-completion/completions/dev` | Bash tab completion script |

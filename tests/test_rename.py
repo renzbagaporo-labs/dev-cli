@@ -21,13 +21,15 @@ from common.runtime import Fail  # noqa: E402
 # for its process that names its session, and a transcript, from the start on unless .dev/fresh is there, that --resume needs.
 # Codex: a lock and, likewise, a log for its session, whose name its title has, and the id where it is to have that.
 KEEPS = r"""#!/usr/bin/env python3
-import fcntl, glob, json, os, sys, time, uuid
+import atexit, fcntl, glob, json, os, sys, time, uuid
 kind, home, args = os.path.basename(sys.argv[0]), os.path.expanduser("~"), sys.argv[1:]
 if kind != "agy" and not {"--help", "--version"} & {*args}:
     if "-C" in args:
         os.chdir(args[args.index("-C") + 1])
-    back = "--resume" in args or "resume" in args
-    own = args[args.index("--resume") + 1] if "--resume" in args else args[args.index("-C") + 2] if back else str(uuid.uuid4())
+    asked = args.index("--resume") + 1 if "--resume" in args else args.index("-C") + 2 if "resume" in args and "-C" in args else len(args)
+    back = args[asked:] and not args[asked].startswith("-")
+    listed = not back and bool({"--resume", "resume"} & {*args})  # Its list of conversations, of which none is picked yet.
+    own = args[asked] if back else str(uuid.uuid4())
     with open(home + "/starts.jsonl", "a") as f:
         f.write(json.dumps({"kind": kind, "args": args, "cwd": os.getcwd(), "pwd": os.environ.get("PWD"), "own": own, "foo": os.environ.get("FOO")}) + "\n")
     where = home + ("/.claude/projects/" + "".join(c if c.isalnum() else "-" for c in os.getcwd()) if kind == "claude" else "/.codex/sessions/2026/12/26")
@@ -36,7 +38,7 @@ if kind != "agy" and not {"--help", "--version"} & {*args}:
     log = (glob.glob(pattern) or [f"{where}/{own}.jsonl" if kind == "claude" else pattern])[0]
     if back and not os.path.exists(log):
         sys.exit("No conversation found")
-    if not os.path.exists(".dev/fresh"):
+    if not listed and not os.path.exists(".dev/fresh"):
         with open(log, "a") as f:
             f.write(json.dumps({"type": "user", "cwd": os.getcwd(), "message": {"content": "hi"}} if kind == "claude" else {"type": "session_meta", "payload": {
                 "id": own, "cwd": os.getcwd(), "source": "cli", "thread_source": "user"}}) + "\n")
@@ -44,7 +46,8 @@ if kind != "agy" and not {"--help", "--version"} & {*args}:
         os.makedirs(home + "/.claude/sessions", exist_ok=True)
         with open(f"{home}/.claude/sessions/{os.getpid()}.json", "w") as f:
             json.dump({"pid": os.getpid(), "sessionId": own, "startedAt": time.time() * 1000}, f)
-    else:
+        atexit.register(lambda: os.unlink(f"{home}/.claude/sessions/{os.getpid()}.json"))  # Not when it is killed.
+    elif not listed:
         os.makedirs(home + "/.codex/thread-writer-locks", exist_ok=True)
         lock = open(f"{home}/.codex/thread-writer-locks/{own}.lock", "w")
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1125,8 +1128,8 @@ rename.rename_session = after""", "old", "new")
         overview = lambda label: f"""if True:
             import sys
             sys.path.insert(0, {str(DEV.parent)!r})
-            from cli.overview import opened
-            print(opened({{"repo": "proj", "name": "proj/new", "label": {label!r}, "folder": {str(self.wt("new"))!r}, "main": False, "listed": True}}))"""
+            from cli.overview import session_of
+            print(session_of({{"repo": "proj", "name": "proj/new", "label": {label!r}, "folder": {str(self.wt("new"))!r}, "main": False, "listed": True}}))"""
         self.assertIn(finish, self.dev(ok=False, tty=True))
         self.assertIn(finish, self.dev("proj/new", cwd=self.root, ok=False))
         self.assertIn(finish, self.sh(sys.executable, "-c", overview("old"), check=False).stderr)

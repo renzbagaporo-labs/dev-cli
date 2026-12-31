@@ -8,7 +8,10 @@ from pathlib import Path
 
 from cli.archive import set_up_dev
 from cli.branches import add, full as full_ref
+from cli.restore import asked, brought, opened
 from common.agents import hc_agents, move_agents
+from common.conversations import move
+from common.layouts import forget
 from common.names import refuse_running, unseen
 from common.renames import settled, take_over
 from common.repositories import (
@@ -17,17 +20,19 @@ from common.repositories import (
 )
 from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, git, held, ident, refuse, run, same, slug, tmux
 from common.sessions import (
-    client_session, clients_of, dev_sessions, keyed, kill_session, made_session, message, one_name, pick, session,
+    client_session, clients_of, dev_sessions, keyed, kill_session, message, one_name, pick, session,
     session_for,
 )
 from common.sharing import start_server
 
 def reopened(main, name, path):
-    """The session name of the checkout at path, one of main's, which is there, made when missing."""
+    """The session name of the checkout at path, one of main's, which is there, made when missing, with what it had open before
+    when you want that."""
+    said = asked(name, path)
     with contextlib.nullcontext() if same(main, path) else settled(main, Path(path).name):
         if not os.path.isdir(path):
             raise Fail(f"{name} is there no more: {path} was removed or renamed meanwhile")
-        return made_session(name, path)
+        return opened(name, path, said)
 
 
 def enter(full, path, at="", said=None):
@@ -37,7 +42,7 @@ def enter(full, path, at="", said=None):
     at is the window and pane to go to, as live_agents has them, and said what to tell there, by default which agents
     run in the session without a pane."""
     start_server()
-    said = unseen(full[3:]) if said is None else said
+    said = "" if full in brought else unseen(full[3:]) if said is None else said
     target = f"={full}:{at}" if at and not tmux("display-message", "-p", "-t", f"={full}:{at}", "", check=False).returncode \
         else f"={full}"
     if os.environ.get("TMUX") and os.environ.get("TMUX_PANE"):
@@ -88,10 +93,12 @@ def cmd_open(branch, base):
         base = full_ref(Path(run("git", "rev-parse", "--show-toplevel").stdout.strip()), base)
     if not base and worktrees(main)[0].get("branch") == f"refs/heads/{branch}":
         return enter(reopened(main, session(main, main), main), main)
+    entry = named(worktrees(main), branch)
+    said = asked(session(main, entry["worktree"]), entry["worktree"]) if entry and os.path.isdir(entry["worktree"]) else ""
     # One dev of this worktree at a time, picker, fetches and hook included; others go on.
     with settled(main, branch):
         path = open_worktree(main, branch, base)
-        full = made_session(session(main, path), path)
+        full = opened(session(main, path), path, said)
     enter(full, path)
 
 
@@ -130,6 +137,7 @@ def open_worktree(main, branch, base):
                        f"first, then dev {branch} replaces the session, or dev close -f {branch} ends it:")
         if stale:
             kill_session(stale)
+        forget(name, None)
         add(main, branch, path, base)
         run_hook(main, path)
     dev = path / ".dev"
@@ -145,9 +153,9 @@ def open_worktree(main, branch, base):
 def switch_to(name):
     """Outside a repository: the open session named name, <repo> or <repo>/<name>, else the worktree of
     a named repository whose session would be so named, opened."""
-    for full, session_name, path in dev_sessions():
+    for _, session_name, path in dev_sessions():
         if session_name == name:
-            return enter(full, path)
+            return enter(opened(name, path, asked(name, path)), path)
     found = [(main, entry["worktree"]) for main, entry in everywhere()
              if os.path.isdir(entry["worktree"]) and session(main, entry["worktree"]) == name]
     if len(found) > 1:
@@ -164,7 +172,7 @@ def cmd_pick():
     if not main:
         choice = pick([f"{name}\t{path}\t{full}" for full, name, path in dev_sessions()], "sessions", marked=True)
         if choice:
-            enter(choice[2], choice[1])
+            enter(opened(choice[0], choice[1], asked(choice[0], choice[1])), choice[1])
         return
     lines = [f"{session(main, e['worktree'])}\t{label(e)}\t{e['worktree']}"
              for e in dev_worktrees(main) if os.path.isdir(e["worktree"])]
@@ -253,6 +261,9 @@ def move_name(main, old, name):
                 left += [f"the agent {agent} could not be moved" for agent in move_agents(new_session)]
             except Fail as error:
                 left.append(str(error))
+            within_it = lambda entry: Path(os.path.realpath(entry.get("folder") or "/")).is_relative_to(os.path.realpath(main))
+            move(lambda entry: after + entry["worktree"][len(before):] if renamed(entry.get("worktree", ""))
+                 and (not other or within_it(entry)) else None)
         if stay:
             print(f"dev: left with {before}, as {other} gives its sessions the same names: {', '.join(stay)}", file=sys.stderr)
     # The archive, which dev <branch> restores from, and the hook go with the name.

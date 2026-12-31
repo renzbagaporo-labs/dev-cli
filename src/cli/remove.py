@@ -8,7 +8,9 @@ from pathlib import Path
 
 from cli.archive import archive_sessions, latest_archive, new_archive
 from cli.branches import born, remove_branch
+from cli.restore import opened
 from common.agents import kill_agents
+from common.layouts import forget, save
 from common.names import refuse_running, still_running
 from common.renames import settled
 from common.repositories import (
@@ -16,7 +18,7 @@ from common.repositories import (
 )
 from common.runtime import ARCHIVE, LOCK, NAMES, Fail, git, refuse, slug, tmux
 from common.sessions import (
-    client_session, clients_of, dev_sessions, is_dev_session, keyed, kill_session, made_session,
+    client_session, clients_of, dev_sessions, is_dev_session, keyed, kill_session,
     managed_sessions, pick, plain, session, session_for,
 )
 
@@ -197,6 +199,8 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
             raise
         failed = f"{path} is gone, but git failed on the way, so what else it has of the worktree, and its branch, may be left: {error}"
         messages.append(failed)
+    with contextlib.suppress(Fail):
+        forget(name, None)
     if "branch" in entry and not failed:
         try:
             messages.append(remove_branch(main, label(entry), delete_branch))
@@ -218,7 +222,7 @@ def move_clients(full, main):
     """Move every client on the session full, as killing it would end them, to the main checkout's session, or outside a
     repository to another open one; the clients."""
     clients = clients_of(full)
-    other = clients and (made_session(session(main, main), main) if main else
+    other = clients and (opened(session(main, main), main) if main else
                          next((f for f, _, _ in dev_sessions() if f != full), None))
     for client in clients if other else []:
         tmux("switch-client", "-c", client, "-t", f"={other}", check=False)
@@ -277,6 +281,8 @@ def close(main, name, open_name, full, force):
     # An agent outlives its pane in hc: ended with the session, not left running in the background.
     agents = still_running(open_name, full)[0] if force else []
     if full:
+        with contextlib.suppress(OSError, Fail):  # It ends all the same.
+            save(full)
         return end_session(agents, full, main, f"closed session {full}; the worktree stays, dev opens it again")
     if not agents:
         raise Fail(f"no open session for {name}; dev ls lists the open ones")

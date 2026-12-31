@@ -31,7 +31,7 @@ class Choice(unittest.TestCase):
     def there(self, *names, agents=()):
         """Have the feed bring open worktrees with these names, each with agents."""
         self.feed.worktrees = [{"repo": "proj", "name": f"proj/{name}", "label": name, "main": False, "folder": "/", "listed": True,
-                                "failed": False, "open": True, "gone": False, "rank": 1, "agents": [
+                                "failed": False, "open": True, "gone": False, "waits": "", "rank": 1, "agents": [
                                     {"ref": ref, "at": "", "pane": "", "kind": "claude", "name": ref, "short": ref, "title": "", "state": "idle"}
                                     for ref in agents]} for name in names]
         self.feed.fresh.set()
@@ -322,7 +322,7 @@ class Overview(DevCase):
         self.dev("feat")
         self.dev("close", "feat")
         one = {"repo": "proj", "name": "proj/feat", "label": "feat", "main": False, "folder": str(self.wt("feat")), "listed": True}
-        opened = lambda **other: self.sh(sys.executable, "-c", f"from cli.overview import opened; print(opened({({**one, **other})!r}))",
+        opened = lambda **other: self.sh(sys.executable, "-c", f"from cli.overview import session_of; print(session_of({({**one, **other})!r}))",
                                          env={"PYTHONPATH": str(DEV.parent)}, check=False)
         self.assertIn("proj/feat", opened().stdout)
         self.dev("rm", "feat")

@@ -7,6 +7,7 @@ excludes are left empty on purpose: dev has to keep .dev/ out of git itself.
 """
 
 import fcntl
+import hashlib
 import http.client
 import importlib.util
 import json
@@ -109,6 +110,7 @@ def real_server(test):
 class DevCase(unittest.TestCase):
     """The temporary directory and the helpers, for every test of dev."""
     program = DEV  # The dev under test.
+    keeps = False  # Whether dev __keep runs: elsewhere dev finds its lock held, so starts none.
 
     def setUp(self):
         # In /tmp whatever TMPDIR says: on macOS that is so long that herdr-core's socket would not fit in it.
@@ -154,6 +156,12 @@ class DevCase(unittest.TestCase):
             held = state.open("a")
             self.addCleanup(held.close)
             fcntl.flock(held, fcntl.LOCK_EX)
+        if not self.keeps:
+            lock = self.home / ".local/share/dev-cli/locks" / f"keep-{hashlib.sha256(str(self.root / 'tmux.sock').encode()).hexdigest()[:8]}"
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            kept = lock.open("a")
+            self.addCleanup(kept.close)
+            fcntl.flock(kept, fcntl.LOCK_EX)
         for bare in ("origin.git", "upstream.git"):
             self.sh("git", "init", "-q", "--bare", bare)
         self.sh("git", "clone", "-q", "origin.git", "seed")

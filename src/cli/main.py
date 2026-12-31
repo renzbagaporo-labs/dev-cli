@@ -17,6 +17,10 @@
       remote's default branch, the main checkout's branch, then any branch
       or tag as you type; a remote's branch is fetched first. The base is
       recorded with the branch, which dev ls and dev rm measure against it.
+      When the session had more open as it ended, by a reboot or dev close say,
+      dev shows that and asks whether to bring it back: windows, panes, and
+      Claude Code and Codex with their conversations. Other programs are only
+      shown.
   dev init [<ref>]
       Record the default base of new branches, git config dev.base: <ref>,
       else origin/HEAD, else the main checkout's branch; with it set and no
@@ -218,6 +222,12 @@ def main(argv):
     if argv[:1] == ["__agent"] and len(argv) > 1:
         from common.agents import cmd_agent
         return cmd_agent(argv[1], argv[2:])
+    if argv == ["__keep"]:
+        from common.layouts import cmd_keep
+        return cmd_keep()
+    if argv[:1] == ["__back"] and len(argv) == 3:
+        from cli.restore import cmd_back
+        return cmd_back(*argv[1:])
     if argv == ["__blocked"]:
         from common.agents import cmd_blocked
         return cmd_blocked()
@@ -297,7 +307,7 @@ def main(argv):
         return cmd_rename(args.names, args.yes)
     if argv[:1] == ["close"]:
         parser = argparse.ArgumentParser(prog="dev close", description="End a worktree's tmux session and "
-                                         "keep the worktree; dev <branch> opens the session again.")
+                                         "keep the worktree; dev <branch> brings back what it had open.")
         parser.add_argument("branch", nargs="?", help="in a repository the branch, outside it the session "
                             "name; without it, the session dev runs in")
         parser.add_argument("-f", dest="force", action="store_true", help="end it even while something runs there")
