@@ -376,6 +376,7 @@ What becomes of each agent:
 | One that crashed or was killed while the session went on | As one that ended, until you run something else in its pane |
 | One `dev` has no record of, as one that has run since before `dev` kept their conversations | Nothing: it is a shell. Quit it and start it again, and it is covered. `dev ls -l` says which these are, and so does `dev update` |
 
+- One that was at work as it ended, or waited for your answer, is said to have been, in the question and in its pane. It goes on with the conversation and waits there: tell it to go on.
 - An agent is started with the variables a new login shell of yours has. What you set by hand in the old shell, or a virtualenv that was active there, is not among them. When you quit it, you are in a shell.
 - Other programs are never started. Their command line is shown above the prompt of a shell in their folder.
 - An agent that ran without a pane comes back in a window of its own.

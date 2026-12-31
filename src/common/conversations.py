@@ -22,6 +22,7 @@ id>.json, written by the dev that has a pane on the agent, each time it changes.
               unknown     dev cannot tell for this kind of agent
   last      for null, {session, time} of the one to offer, if any, not to take for the one it is in: the last that was certain,
             or for "background" the one that goes on there
+  state     idle, working or blocked, as dev has an agent's, and as it was when it ended; running while nothing tells
   ended     null, or {time, reason, exit_code, signal} as herdr-core has them, once it was ended: by dev close, a signal, the
             machine going down. One that you quit has no file any more, a few seconds later: Antigravity and OpenCode end in
             the same way when they get a signal, as when the machine goes down, and then herdr-core goes too.
@@ -45,7 +46,7 @@ import threading
 import time
 from pathlib import Path
 
-from common.agents import TIME, HcDown, hc_agents, hc_call, hc_events, options_of, parts_of, returns
+from common.agents import TIME, HcDown, agent_word, hc_agents, hc_call, hc_events, options_of, parts_of, returns
 from common.names import (
     Titles, agy_folders, agy_open, claude_home, claude_jobs, claude_moved, claude_session, codex_home, codex_log, codex_meta, codex_others, codex_shown, clean, kind_in,
     opencode_db, opencode_sessions, opencode_shown,
@@ -58,6 +59,7 @@ EVERY = 1  # Seconds between two looks at what no event of herdr-core tells.
 # Both agents take away what tells their conversation as they end, also when the machine goes down, and end some seconds later
 # at most, or after hooks of yours. So long what was known holds.
 ENDING = 15
+STOPPING = 2  # So long before it ends an agent that is told to can say that it is idle.
 QUIT = 5  # Seconds that herdr-core is to go on for, for an agent that ended by itself to have been quit by you.
 SELDOM = 10  # Seconds between two looks at what costs more, unless the agent did something.
 # What Codex's terminal title has unless you set it, by its names for them.
@@ -481,7 +483,7 @@ def write(entry):
 def follow(name, args, stopped):
     """Keep the file of the agent that runs as name in herdr-core until it ends, stopped, an event, is set, or herdr-core says
     nothing more: False then, None when it never said how the agent is, else True."""
-    look = None
+    look, left = None, ("", 0)
     for event in hc_events(name, EVERY):
         if stopped.is_set():
             return True
@@ -494,22 +496,25 @@ def follow(name, args, stopped):
             before = read(own)
             entry = {"id": own, "ref": name, "kind": labels.get("dev.kind", ""), "worktree": labels.get("dev.session", ""),
                      "folder": terminal.get("cwd", ""), "args": args if args is not None else before.get("args")}
-            kept = {key: before.get(key) for key in ("session", "why", "last", "ended", "turn")}
+            kept = {key: before.get(key) for key in ("session", "why", "last", "ended", "turn", "state")}
             if not before or before.get("ended"):  # Started just now, or again, by dev rename.
-                kept = {"session": None, "why": "starting", "last": last_of(before), "ended": None, "turn": None}
+                kept = {"session": None, "why": "starting", "last": last_of(before), "ended": None, "turn": None, "state": agent_word(terminal)}
             look, judge = looks(entry["kind"], kept["session"]), Judge(kept)
         elif look is None:
             continue  # herdr-core has not said how it is yet.
         elif kind == "finished":
             ended = {"time": time.strftime(TIME), **{key: data.get(key) for key in ("reason", "exit_code", "signal")}}
-            write({**entry, **kept, "ended": ended})
+            write({**entry, **kept, "ended": ended, **({"state": left[0]} if time.monotonic() - left[1] < STOPPING else {})})
             if data.get("reason") == "exited" and (data.get("exit_code") in (0, 130) or data.get("signal") == 2):
                 start_forgetting(entry["id"])
             return True
         elif kind == "title":
             terminal["title"] = data.get("title")
         elif kind == "status":
-            terminal["status"] = data.get("status")
+            if (doing := agent_word(terminal)) in ("working", "blocked"):
+                left = doing, time.monotonic()
+            if data.get("status"):  # Claude Code and Codex take it back as they end.
+                terminal["status"] = data["status"]
         elif kind == "turn":
             terminal["turn"] = data.get("turn")
         elif kind == "labels" and "dev.session" in (data.get("labels") or {}):
@@ -524,7 +529,8 @@ def follow(name, args, stopped):
         last = last_of(read(entry["id"])) if session is None else None
         if offer and offer != (last or {}).get("session"):
             last = {"session": offer, "time": time.strftime(TIME)}
-        now = {"session": session, "why": why, "last": last, "ended": None, "turn": terminal.get("turn") or 0 if session == "" else None}
+        now = {"session": session, "why": why, "last": last, "ended": None, "turn": terminal.get("turn") or 0 if session == "" else None,
+               "state": agent_word(terminal)}
         if {**entry, **now} != {key: value for key, value in read(entry["id"]).items() if key != "time"}:
             write({**entry, **now})
         kept = now

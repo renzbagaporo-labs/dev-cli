@@ -477,6 +477,21 @@ class RestoreTests(RestoreCase):
                 self.assertIn(part, " ".join(said.split()))
         self.assertEqual(1, len(self.starts()))
 
+    def test_an_agent_that_was_cut_off_at_work_is_said_to_have_been(self):
+        self.dev("one")
+        names = {word: self.agent("claude", word) for word in ("work", "block", "rest")}
+        self.certain(3)
+        for word, name in names.items():
+            self.sh("herdr-core", "send", name, word, env=self.hc_env())
+        states = lambda: sorted(one["state"] for one in self.conversations().values())
+        self.wait_for(lambda: states() == ["blocked", "idle", "working"], "what each does")
+        self.go_down()
+        said = self.reopen(size=(40, 200))
+        for part in ("work: proj-claude-one-1: goes on with its conversation; was at work when it was cut off",
+                     "block: proj-claude-one-2: goes on with its conversation; was waiting for your answer when it was cut off 3 rest: proj-claude-one-3: goes on with its conversation Bring"):
+            self.assertIn(part, said)
+        self.wait_for(lambda: "was at work when it was cut off" in self.screens(), "it in the pane")
+
     def test_dev_a_tells_that_something_waits_and_asks_once_it_is_chosen(self):
         self.dev("one")
         self.agent("claude", "a")

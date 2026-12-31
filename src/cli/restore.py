@@ -29,6 +29,14 @@ PICKS = {"claude": lambda given: ["--resume", *given], "codex": lambda given: ["
 
 
 def how(own, path, taken=()):
+    """What way_on has, and what the agent did when it was cut off."""
+    does, said, words, folder, offer = way_on(own, path, taken)
+    cut = {"working": "was at work when it was cut off", "blocked": "was waiting for your answer when it was cut off"}
+    more = cut.get(conversation(own).get("state")) if does != "shown" else ""
+    return does, f"{said}; {more}" if more else said, words, folder, offer
+
+
+def way_on(own, path, taken):
     """(what is done for the agent with this id: "shown", "resumed", "new", "list" or, where it is not started, "shell"; what is
     said of it; the words that start it, or that you can type; its folder; the conversation to offer) in the checkout at path.
     taken are the conversations that others get."""
