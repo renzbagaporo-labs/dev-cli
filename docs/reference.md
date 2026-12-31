@@ -741,7 +741,7 @@ curl -fsSL \
   | python3 -
 ```
 
-Updating, pinning, and rolling back:
+Updating, pinning, and rolling back (see [below](#a-private-repository) for a private repository):
 
 ```bash
 dev update
@@ -781,6 +781,48 @@ scripts/build_release.py v1.0.0 /tmp/dev-release
 
 - `scripts/build_release.py <tag> <outdir>` writes `dev-cli.tar.gz`, `dev-install`, and `SHA256SUMS` from the checkout as it stands, with deterministic bytes for identical inputs.
 
+### A private repository
+
+While the repository is private, GitHub gives its releases only for a token with read access to the contents of `renzbagaporo-labs/dev-cli`. With [`gh`](https://cli.github.com) signed in (`gh auth login`), install with:
+
+```bash
+gh release download \
+  --repo renzbagaporo-labs/dev-cli \
+  --pattern dev-install --output - \
+  | python3 -
+```
+
+Without `gh`, put a token in `~/.config/dev-cli/github-token`: run this, paste the token, and press Enter and Ctrl-D:
+
+```bash
+mkdir -p ~/.config/dev-cli
+(umask 077; cat > ~/.config/dev-cli/github-token)
+```
+
+Then this fetches `dev-install` from the repository's default branch and runs it. `curl` gets the token on its standard input, as others on the machine can see its arguments:
+
+```bash
+sed 's/^/Authorization: Bearer /' \
+  ~/.config/dev-cli/github-token \
+  | curl -fsS -H @- \
+  -H 'Accept: application/vnd.github.raw+json' \
+  https://api.github.com/repos/renzbagaporo-labs/dev-cli/contents/src/dev-install \
+  | python3 -
+```
+
+`dev-install`, and `dev update`, which runs it, take the first token there is:
+
+1. the file `$XDG_CONFIG_HOME/dev-cli/github-token`, without the space around it;
+2. `GH_TOKEN`;
+3. what `gh auth token --hostname github.com` prints, where `gh` is installed and answers within 30 seconds.
+
+An empty one counts as none. A fine-grained token needs read access to **Contents** of the repository, a classic one the scope `repo`.
+
+- With a token they ask GitHub's API; without one, the public release pages, which works while the repository is public. When those are not there, they say that the repository may be private.
+- When GitHub refuses a token, they say where it came from and stop. They try no other, and not the public pages.
+- The token goes only to `https://api.github.com`: not to the host GitHub redirects a download to, not to `herdr-core`'s, and not to `DEV_RELEASES_URL`, with which none is looked for. They do not print it, hand it to a program, or write it anywhere.
+- Of `dev`, only `dev update` contacts GitHub's releases and `herdr-core`'s host, and only it and `dev-install` look for the token or need it. Everything else works without one; `git` fetches with its own credentials.
+
 ## Reference tables
 
 ### Git config keys
@@ -800,12 +842,13 @@ scripts/build_release.py v1.0.0 /tmp/dev-release
 | Variable | Role | Default |
 | --- | --- | --- |
 | `XDG_DATA_HOME` | Base directory for `dev-cli/` data (`worktrees/`, `archive/`, `names/`, `releases/`, `share/`, `locks/`, `dev-shell.bash`), bash completion, and OpenCode's DB | `~/.local/share` |
-| `XDG_CONFIG_HOME` | Base directory for `dev-cli/` config (`share.json`, `password`, `devices`, `pin.json`, `hooks/`) | `~/.config` |
+| `XDG_CONFIG_HOME` | Base directory for `dev-cli/` config (`share.json`, `password`, `devices`, `pin.json`, `github-token`, `hooks/`) | `~/.config` |
 | `XDG_STATE_HOME` | Base directory for `dev-cli/hc/` (`herdr-core` socket and runtime directory) | `~/.local/state` |
 | `DEV_MAIN` | Passed to executable worktree hooks (`hooks/<repo>`) with the main checkout's path | set by `dev` |
 | `DEV_PROMPT_TAG` | Set before each bash prompt by `dev-shell.bash` (`dev:` in a dev worktree, empty elsewhere) | set by `dev-shell.bash` |
 | `DEV_PROMPT_PWD` | Set before each bash prompt by `dev-shell.bash` (shortened working directory for `PS1`) | set by `dev-shell.bash` |
-| `DEV_RELEASES_URL` | Overrides the base release URL used by `dev-install` and `dev update` | `https://github.com/renzbagaporo-labs/dev-cli/releases` |
+| `DEV_RELEASES_URL` | Overrides the base release URL used by `dev-install` and `dev update`, which then look for no GitHub token | `https://github.com/renzbagaporo-labs/dev-cli/releases` |
+| `GH_TOKEN` | GitHub token for `dev-install` and `dev update`, when there is no `github-token` file ([a private repository](#a-private-repository)) | unset |
 | `NO_COLOR` | Disables ANSI colour in `dev ls` when set to any non-empty value | unset |
 | `TERM` | Disables ANSI colour in `dev ls` when set to `dumb` | environment |
 | `SSH_CONNECTION` | Third field provides the default `<address>` for share URLs (read from tmux session env inside tmux) | environment |
@@ -836,6 +879,7 @@ scripts/build_release.py v1.0.0 /tmp/dev-release
 | `$XDG_CONFIG_HOME/dev-cli/password` | Hash of the password `dev login` set |
 | `$XDG_CONFIG_HOME/dev-cli/devices` | [Devices](#approved-devices) that are not asked for it |
 | `$XDG_CONFIG_HOME/dev-cli/pin.json` | Pinned release tag written by `dev-install --tag` |
+| `$XDG_CONFIG_HOME/dev-cli/github-token` | A GitHub token you put there for `dev-install` and `dev update` ([a private repository](#a-private-repository)); keep it readable by you alone |
 | `$XDG_CONFIG_HOME/dev-cli/hooks/<repo>` | Optional executable hook run in each new worktree |
 | `$XDG_STATE_HOME/dev-cli/hc/core.sock` | Unix socket of `dev`'s `herdr-core` server |
 | `~/.agents/skills/dev-share/SKILL.md` | `dev-share` skill installed by `dev-install` |

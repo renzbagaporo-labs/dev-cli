@@ -72,6 +72,35 @@ curl -fsSL \
   | python3 -
 ```
 
+While the repository is private, GitHub gives its releases only for a token with read access to the contents of `renzbagaporo-labs/dev-cli`. With [`gh`](https://cli.github.com) signed in (`gh auth login`), install with:
+
+```bash
+gh release download \
+  --repo renzbagaporo-labs/dev-cli \
+  --pattern dev-install --output - \
+  | python3 -
+```
+
+Without `gh`, put a token in `~/.config/dev-cli/github-token`: run this, paste the token, and press Enter and Ctrl-D:
+
+```bash
+mkdir -p ~/.config/dev-cli
+(umask 077; cat > ~/.config/dev-cli/github-token)
+```
+
+Then this fetches `dev-install` from the repository's default branch and runs it. `curl` gets the token on its standard input, as others on the machine can see its arguments:
+
+```bash
+sed 's/^/Authorization: Bearer /' \
+  ~/.config/dev-cli/github-token \
+  | curl -fsS -H @- \
+  -H 'Accept: application/vnd.github.raw+json' \
+  https://api.github.com/repos/renzbagaporo-labs/dev-cli/contents/src/dev-install \
+  | python3 -
+```
+
+Only `dev-install`, and `dev update`, which runs it, look for the token; everything else `dev` does works without one. [docs/reference.md](docs/reference.md#a-private-repository) says where they look.
+
 `dev-install` installs the release under `~/.local/share/dev-cli/releases/<tag>/`, symlinks `~/.local/bin/dev`, downloads the pinned `herdr-core` binary (prebuilt for `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, and `macos-aarch64`; on other platforms `dev` works without it), and writes bash completion and the `dev-share` agent skill.
 
 Add `~/.local/bin` to `PATH` and then source `dev-shell.bash` in `~/.bashrc`:
@@ -148,7 +177,7 @@ For reverse-proxy HTTPS setup, `curl` uploads, and `share.json` options, see [do
 - `~/.local/share/dev-cli/archive/<repo>/<name>/<time>/`: what `dev rm` archived
 - `~/.local/share/dev-cli/agents.jsonl`: the names each agent had
 - `~/.local/share/dev-cli/releases/<tag>/`: the installed releases
-- `~/.config/dev-cli/`: your settings, and a script per repository in `hooks/` that runs in each new worktree
+- `~/.config/dev-cli/`: your settings, the GitHub token for `dev update` if you put one there, and a script per repository in `hooks/` that runs in each new worktree
 - `~/.local/state/dev-cli/`: the socket of the server the agents run in
 
 `.dev/` is for notes and scratch files. `dev` keeps it out of git through the repository's `info/exclude`.

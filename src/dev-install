@@ -14,13 +14,20 @@ link ~/.local/bin/dev is switched to it, so dev is always one release or the
 other, wherever this stops, and running it again finishes. Beside the link it
 has the release's own dev-install write dev's bash completion, the dev-share
 skill and dev-shell.bash, as copies, on every run. It needs nothing but Python,
-so it also runs by itself. DEV_RELEASES_URL names another place that serves the
-releases as GitHub does.
+so it also runs by itself.
+
+While the repository is private GitHub gives its releases only for a token with
+read access to its contents. The first of these that there is counts: the file
+$XDG_CONFIG_HOME/dev-cli/github-token, GH_TOKEN, and what gh auth token prints.
+It goes to https://api.github.com and nowhere else. Without one the public pages
+are asked. DEV_RELEASES_URL names another place that serves the releases as those
+pages do; it gets no token, and none is looked for.
 """
 
 import argparse
 import contextlib
 import fcntl
+import functools
 import hashlib
 import http.client
 import json
@@ -32,18 +39,25 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
 from pathlib import Path, PurePosixPath
 
-URL = os.environ.get("DEV_RELEASES_URL") or "https://github.com/renzbagaporo-labs/dev-cli/releases"
+REPO = "renzbagaporo-labs/dev-cli"
+GIVEN = os.environ.get("DEV_RELEASES_URL")
+URL = GIVEN or f"https://github.com/{REPO}/releases"
+API = "https://api.github.com"  # The only place the token goes to, so nothing in the environment changes it.
 ARCHIVE = "dev-cli.tar.gz"
 SUMS = "SHA256SUMS"
 SHARE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 DATA = SHARE / "dev-cli"
 RELEASES = DATA / "releases"
-PIN = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "dev-cli/pin.json"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "dev-cli"
+PIN = CONFIG / "pin.json"
+TOKEN = CONFIG / "github-token"
+GH_WAITS = 30  # Seconds gh has to print its token in.
 LINK = Path.home() / ".local/bin/dev"
 # What a release has to hold, and the file dev-install notes the state of all it holds in. One release's dev-install
 # installs the next, so only what they need of each other is asked for: these files, dev-install --copies, and dev's
@@ -67,7 +81,35 @@ def say(text):
     print(f"dev: {text}", flush=True)
 
 
-# Where releases come from: only these three functions know.
+# Where releases come from: only the functions down to download know, and only the first two and api of the token.
+
+@functools.cache
+def credentials():
+    """(GitHub's token, where it is from), the first there is; ("", "") without one. Fail for one that cannot be sent."""
+    if GIVEN:
+        return "", ""
+    token, source = b"", ""
+    with contextlib.suppress(FileNotFoundError):
+        token, source = TOKEN.read_bytes().strip(), str(TOKEN)
+    if not token:
+        token, source = os.environb.get(b"GH_TOKEN", b"").strip(), "GH_TOKEN"
+    if not token:
+        token, source = gh_token(), "gh auth token"
+    if not token:
+        return "", ""
+    if not re.fullmatch(rb"[!-~]+", token):  # Python's own error for such a header shows it.
+        raise Fail(f"the token from {source} has a space, a line break or another character in it that no token has")
+    return token.decode(), source
+
+
+def gh_token():
+    """What gh auth token prints, b"" when there is no gh or it has none."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        said = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=GH_WAITS)
+        return b"" if said.returncode else said.stdout.strip()
+    return b""
+
 
 def ask(url, missing):
     """The answer to a GET of url; missing is the error when there is no such page."""
@@ -80,7 +122,30 @@ def ask(url, missing):
         raise Fail(f"cannot download {url}: {error}")
 
 
-def save(url, path, missing):
+def api(url, missing, accept="application/vnd.github+json"):
+    """ask, of GitHub's API with the token; Fail with where the token is from when GitHub refuses it."""
+    if not url.startswith(f"{API}/"):
+        raise Fail(f"GitHub's answer leads to {url}, which is not on {API}, so it is not asked for")
+    token, source = credentials()
+    request = urllib.request.Request(url, headers={"User-Agent": "dev-install", "Accept": accept})
+    request.add_unredirected_header("Authorization", f"Bearer {token}")  # A file's address redirects to another host.
+    try:
+        return urllib.request.urlopen(request, timeout=60)
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        code = getattr(error, "code", None)
+        # Not the token's fault: what the host redirected to says, and GitHub's limit on requests, which is a 403 too.
+        if code not in (401, 403, 404) or not error.url.startswith(f"{API}/") or code == 403 and (
+                error.headers.get("X-RateLimit-Remaining") == "0" or error.headers.get("Retry-After")):
+            raise Fail(f"cannot download {url}: {error}")
+        # GitHub says 404 of what the token may not see too; the list of releases is there for one that may.
+        if code == 404 and url != (listed := f"{API}/repos/{REPO}/releases?per_page=1"):
+            api(listed, missing).close()
+            raise Fail(missing)
+        raise Fail(f"GitHub does not let the token from {source} read {REPO} (HTTP {code}). It has to be valid and have read "
+                   "access to the contents of that repository")
+
+
+def save(url, path, missing, ask=ask):
     try:
         with ask(url, missing) as response, open(path, "wb") as out:
             shutil.copyfileobj(response, out)
@@ -88,9 +153,30 @@ def save(url, path, missing):
         raise Fail(f"cannot download {url}: {error}")
 
 
+def published(which, missing):
+    """(the tag, {name: address} of the files) of a release, latest or tags/<tag>, as GitHub's API has it."""
+    url = f"{API}/repos/{REPO}/releases/{which}"
+    try:
+        with api(url, missing) as response:
+            said = json.loads(response.read())
+        return str(said["tag_name"]), {str(file["name"]): str(file["url"]) for file in said["assets"]}
+    except (ValueError, KeyError, TypeError):
+        raise Fail(f"{url} does not give tag_name and assets as this dev-install reads them")
+    except (OSError, http.client.HTTPException) as error:
+        raise Fail(f"cannot download {url}: {error}")
+
+
+def maybe_private():
+    """What to add where a public page is not there."""
+    return "" if GIVEN else (". The repository may be private, which takes a token with read access to its contents: put one in "
+                             f"{TOKEN}, or run gh auth login")
+
+
 def latest():
-    """The latest release's tag, which the address of the latest release leads to."""
-    with ask(f"{URL}/latest", f"{URL} is not there") as response:
+    """The latest release's tag; of the public pages, which the address of the latest release leads to."""
+    if credentials()[0]:
+        return published("latest", f"{REPO} has no release")[0]
+    with ask(f"{URL}/latest", f"{URL} is not there{maybe_private()}") as response:
         found = re.search(r"/releases/tag/([^/?#]+)$", response.geturl())
     if not found:
         raise Fail(f"{URL} has no release")
@@ -99,8 +185,16 @@ def latest():
 
 def download(tag, folder):
     """Put the archive of the release tag and its checksums in folder."""
+    if credentials()[0]:
+        _, files = published(f"tags/{urllib.parse.quote(tag)}", f"{REPO} has no release {tag}")
+        for name in (ARCHIVE, SUMS):
+            missing = f"release {tag} has no {name}"
+            if name not in files:
+                raise Fail(missing)
+            save(files[name], folder / name, missing, functools.partial(api, accept="application/octet-stream"))
+        return
     files = f"{URL}/download/{urllib.parse.quote(tag)}"
-    save(f"{files}/{ARCHIVE}", folder / ARCHIVE, f"{URL} has no release {tag} with a {ARCHIVE}")
+    save(f"{files}/{ARCHIVE}", folder / ARCHIVE, f"{URL} has no release {tag} with a {ARCHIVE}{maybe_private()}")
     save(f"{files}/{SUMS}", folder / SUMS, f"release {tag} has no {SUMS}")
 
 

@@ -591,6 +591,271 @@ class InstallTests(InstallCase):
         self.assertNotEqual(0, self.sh(sys.executable, str(REPO / "scripts/build_release.py"), "a/b", "x", check=False).returncode)
 
 
+class PrivateTests(InstallCase):
+    """The releases of a private repository, by GitHub's API. dev-install has no setting for where that is, so these run a copy
+    of it, and releases with one, that has the stand-ins' addresses in place of GitHub's."""
+    REPO, SECRET = "renzbagaporo-labs/dev-cli", "github_pat_S3cretT0ken"
+    NEEDS = "It has to be valid and have read access to the contents of that repository"
+
+    def setUp(self):
+        super().setUp()
+        del self.env["DEV_RELEASES_URL"]
+        self.token = self.home / ".config/dev-cli/github-token"
+        self.asked, self.stored = [], []  # The (path, headers) that the API and the host it redirects to got.
+        self.refuses, self.also, self.breaks, self.elsewhere = None, {}, None, ""
+        test = self
+
+        class Stored(http.server.BaseHTTPRequestHandler):
+            """Where the API sends who wants a file, at /<tag>/<name>, with a signature: another host, as its port is another."""
+            def do_GET(self):
+                test.stored.append((self.path, dict(self.headers)))
+                file = test.github / "releases" / self.path.partition("?")[0].strip("/")
+                self.say(test.breaks or 200, file.read_bytes())
+
+            say, log_message = PrivateTests.say, lambda self, *args: None
+
+        class Api(Stored):
+            """GitHub's API: 401 for a token it does not know, 404 for one that sees no such thing, or what refuses says."""
+            def do_GET(self):
+                test.asked.append((self.path, dict(self.headers)))
+                path, base = self.path, f"/repos/{test.REPO}"
+                if self.headers.get("Authorization") != f"Bearer {test.SECRET}":
+                    return self.say(401)
+                if test.refuses:
+                    return self.say(test.refuses, **test.also)
+                if path == f"{base}/releases?per_page=1":
+                    return self.say(200, b"[]")
+                if path == f"{base}/contents/src/dev-install":
+                    return self.say(200, test.program.read_bytes())
+                last = test.github / "latest"
+                if path == f"{base}/releases/latest" and last.exists():
+                    path = f"{base}/releases/tags/{last.read_text()}"
+                if path.startswith(f"{base}/releases/tags/") and (folder := test.github / "releases" / path.split("/")[-1]).is_dir():
+                    at = test.elsewhere or f"{test.api}{base}/releases/assets"
+                    return self.say(200, json.dumps({"tag_name": folder.name, "assets": [
+                        {"name": file.name, "url": f"{at}/{folder.name}/{file.name}"} for file in folder.iterdir()]}).encode())
+                if path.startswith(f"{base}/releases/assets/") and self.headers.get("Accept") == "application/octet-stream":
+                    return self.say(302, Location=f"{test.storage}/{path.split('/assets/')[1]}?sig=signed")
+                self.say(404)
+
+        self.api, self.storage = self.serve(Api), self.serve(Stored)
+        self.program = self.root / "dev-install"
+        self.program.write_text(self.pointed(INSTALL.read_text()))
+        self.gh()
+
+    def say(self, status, data=b"", **headers):
+        self.send_response(status)
+        for name, value in {"Content-Length": str(len(data)), **headers}.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def serve(self, handler):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def pointed(self, text):
+        for old, new in (('API = "https://api.github.com"', f'API = "{self.api}"'), ('f"https://github.com/{REPO}/releases"', f'"{self.host}/releases"'),
+                         ("GH_WAITS = 30", "GH_WAITS = 1")):
+            self.assertEqual(1, text.count(old), old)
+            text = text.replace(old, new)
+        return text
+
+    def release(self, tag, edit=None, **given):
+        def both(src):
+            (src / "dev-install").write_text(self.pointed((src / "dev-install").read_text()))
+            edit and edit(src)
+        super().release(tag, both, **given)
+
+    def gh(self, does="exit 1"):
+        """A gh that notes how it was called and what it could see, and does what does says."""
+        self.put("bin/gh", f'#!/bin/sh\necho "$*" >>"{self.root}/gh.txt"\nenv >>"{self.root}/seen.txt"\n{does}\n')
+
+    def install(self, *args, ok=True, env=None):
+        result = self.sh(sys.executable, str(self.program), *args, check=False, env=env)
+        self.assertEqual(0 if ok else 1, result.returncode, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn(self.SECRET, result.stdout + result.stderr)
+        self.assertNotIn("sig=signed", result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def private(self):
+        (self.github / "error").write_text("404")
+
+    def test_the_first_token_there_is_installs_and_updates_and_goes_to_the_api_alone(self):
+        self.private()
+        # Notes what each program that dev-install starts could see, the next release's dev-install too.
+        self.put("bin/ps", f'#!/bin/sh\nenv >>"{self.root}/seen.txt"\nPATH="{os.environ["PATH"]}" ps "$@" | tee -a "{self.root}/seen.txt"\n')
+        def notes(src):
+            text = (src / "dev-install").read_text()
+            (src / "dev-install").write_text(text.replace("    if args.copies:\n", "    if args.copies:\n        with open("
+                                             f"{str(self.root / 'seen.txt')!r}, 'a') as seen:\n            print(sys.argv, os.environ, file=seen)\n"))
+        file = lambda text: (self.token.write_text(text), self.token.chmod(0o600))
+        for n, (text, given, gh) in enumerate(((f"{self.SECRET}\n", "other", "echo other"), ("", self.SECRET, "echo other"),
+                                               (None, "", f"echo {self.SECRET}")), 1):
+            with self.subTest(file=text, given=given):
+                file(text) if text is not None else self.token.unlink()
+                self.gh(gh)
+                self.release(f"v{n}", notes)
+                self.env["GH_TOKEN"] = given
+                self.assertIn(f"v{n}\n", self.install() if n == 1 else self.update())
+                self.assert_installed(f"v{n}")
+                if n != 2:  # Where it is in the environment as it was before.
+                    self.assertNotIn(self.SECRET, (self.root / "seen.txt").read_text())
+                (self.root / "seen.txt").write_text("")
+        self.assertEqual("auth token --hostname github.com\n", (self.root / "gh.txt").read_text())
+        self.assertEqual({f"Bearer {self.SECRET}"}, {headers["Authorization"] for _, headers in self.asked})
+        self.assertEqual(6, len(self.stored))
+        self.assertFalse([headers for _, headers in self.stored if "Authorization" in headers or self.SECRET in str(headers)])
+        self.assertFalse((self.github / "calls").exists(), "the public pages were not asked")
+        self.assertEqual([], [path for path in self.home.rglob("*") if path.is_file() and self.SECRET.encode() in path.read_bytes()])
+
+    def test_herdr_cores_host_and_a_place_of_your_own_get_no_token(self):
+        self.token.write_text(self.SECRET)
+        self.release("v1")
+        got = []
+        class Host(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                got.append((self.path, dict(self.headers)))
+                PrivateTests.say(self, 302, Location=f"{test.host}{self.path}")
+            log_message = lambda self, *args: None
+        test, real = self, self.host
+        self.host = self.serve(Host)
+        self.release("v2")
+        self.host = real
+        self.install()
+        self.assertEqual([f"/1/herdr-core-{TARGET}.tar.gz"], [path for path, _ in got])
+        # The other place, with a token at hand that is no good as well, and a gh.
+        self.asked.clear()
+        self.private()
+        given = {"DEV_RELEASES_URL": f"{self.host}/releases", "GH_TOKEN": self.SECRET}
+        for text in (self.SECRET, "b\na\nd"):
+            self.token.write_text(text)
+            self.assertTrue(self.install("--tag", "v1", ok=False, env=given).endswith("has no release v1 with a dev-cli.tar.gz\n"))
+        (self.github / "error").unlink()
+        self.install("--tag", "v1", env={**given, "DEV_RELEASES_URL": f"{got and self.serve(Host)}/releases"})
+        self.assertGreater(len(got), 2)
+        self.assertFalse([headers for _, headers in got if "Authorization" in headers or self.SECRET in str(headers)])
+        self.assertEqual([], self.asked)
+        self.assertFalse((self.root / "gh.txt").exists())
+
+    def test_a_token_that_is_refused_is_said_with_where_it_is_from_and_no_other_is_tried(self):
+        self.release("v1")
+        places = {str(self.token): lambda token: self.token.write_text(token), "GH_TOKEN": lambda token: self.env.update(GH_TOKEN=token),
+                  "gh auth token": lambda token: self.gh(f"echo {token}")}
+        for source, put in places.items():
+            for name in places.values():
+                name("")
+            self.token.unlink()
+            put(self.SECRET)
+            if source != "gh auth token":
+                self.gh("echo another")
+            for code in (401, 403, 404):
+                with self.subTest(source=source, code=code):
+                    self.refuses = code
+                    for args in ((), ("--tag", "v1")):
+                        self.assertEqual(f"dev: GitHub does not let the token from {source} read {self.REPO} (HTTP {code}). {self.NEEDS}\n",
+                                         self.install(*args, ok=False).replace("dev: downloading v1\n", ""))
+            self.assertEqual({f"Bearer {self.SECRET}"}, {headers["Authorization"] for _, headers in self.asked})
+        self.assertFalse((self.github / "calls").exists())
+        self.assertEqual((False, []), (os.path.lexists(self.link), self.kept()))
+
+    def test_what_is_not_the_tokens_fault_is_said_as_it_is(self):
+        self.token.write_text(self.SECRET)
+        self.assertIn(f"{self.REPO} has no release\n", self.install(ok=False))
+        self.release("v1")
+        self.assertIn(f"{self.REPO} has no release v9\n", self.install("--tag", "v9", ok=False))
+        self.refuses = 403
+        for self.also in ({"X_RateLimit_Remaining": "0"}, {"Retry_After": "60"}):
+            self.assertIn("/releases/latest: HTTP Error 403", self.install(ok=False))
+        self.refuses = 500
+        self.assertIn("/releases/latest: HTTP Error 500", self.install(ok=False))
+        self.refuses = None
+        for self.breaks in (403, 404):  # Of the host the files are on.
+            self.assertIn(f"v1/dev-cli.tar.gz: HTTP Error {self.breaks}", self.install(ok=False))
+        self.breaks = None
+        for self.elsewhere in (f"{self.storage}/x", f"{self.api}.example.invalid", f"{self.api}@127.0.0.1", "file:///etc", "None"):
+            stored = len(self.stored)
+            self.assertIn(f"leads to {self.elsewhere}/v1/dev-cli.tar.gz, which is not on {self.api}", self.install(ok=False))
+            self.assertEqual(stored, len(self.stored))
+        self.elsewhere = ""
+        archive, sums = self.github / "releases/v1/dev-cli.tar.gz", self.github / "releases/v1/SHA256SUMS"
+        good, listed = archive.read_bytes(), sums.read_text()
+        archive.write_bytes(good + b"x")
+        self.assertIn("does not match its checksum", self.install(ok=False))
+        archive.write_bytes(good)
+        sums.unlink()
+        self.assertIn("release v1 has no SHA256SUMS", self.install(ok=False))
+        self.assertEqual((False, []), (os.path.lexists(self.link), self.kept()))
+        sums.write_text(listed)
+        self.install("--tag", "v1")
+        self.assertIn("pinned to v1", self.update(ok=False))
+
+    def test_a_token_no_header_can_have_is_refused_without_showing_it(self):
+        for token in ("one\ntwo", "one\r\nX-Two: three", "on\u00e9two", "one two", "one\x00two", "\ufeffonetwo"):
+            for source in (str(self.token), "GH_TOKEN", "gh auth token"):
+                if source == "GH_TOKEN" and "\0" in token:
+                    continue  # No environment can have it.
+                with self.subTest(token=token, source=source):
+                    self.token.write_bytes(token.encode() if source == str(self.token) else b" \n")
+                    (self.root / "token.txt").write_bytes(token.encode())
+                    self.gh(f'cat "{self.root}/token.txt"')
+                    out = self.install(ok=False, env={"GH_TOKEN": token if source == "GH_TOKEN" else ""})
+                    self.assertEqual(f"dev: the token from {source} has a space, a line break or another character in it that no token has\n", out)
+        self.assertEqual([], self.asked)
+
+    def test_without_a_token_the_public_pages_are_asked_and_a_private_repository_is_said(self):
+        self.release("v1")
+        self.token.write_text("\n")
+        for gh in ("exit 1", f"echo {self.SECRET}; exit 1", "exec sleep 20", ""):
+            with self.subTest(gh=gh):
+                self.gh(gh)
+                self.private()
+                start = time.monotonic()
+                for args in ((), ("--tag", "v1")):
+                    self.assertIn(f"The repository may be private, which takes a token with read access to its contents: put one in {self.token}, "
+                                  "or run gh auth login\n", self.install(*args, ok=False))
+                self.assertLess(time.monotonic() - start, 15)
+                (self.github / "error").unlink()
+                self.install()
+                self.assert_installed("v1")
+                self.link.unlink()
+                shutil.rmtree(self.releases)
+        self.assertEqual([], self.asked)
+
+    def test_a_token_that_cannot_be_read_stops_it(self):
+        self.token.mkdir()
+        self.assertIn(str(self.token), self.install(ok=False, env={"GH_TOKEN": self.SECRET}))
+        self.assertEqual([], self.asked)
+
+    def test_the_commands_the_docs_have_for_a_first_install(self):
+        self.private()
+        self.release("v1")
+        for file in ("README.md", "docs/reference.md"):
+            blocks = [block.split("```")[0] for block in (REPO / file).read_text().split("```bash\n")[1:]]
+            [by_gh] = [block for block in blocks if "gh release download" in block]
+            keep, by_curl = [block for block in blocks if "/github-token" in block]
+            self.gh(f'case "$1" in auth) echo {self.SECRET};; release) cat "{self.program}";; esac')
+            self.token.unlink(missing_ok=True)
+            self.sh("bash", "-euc", by_gh)
+            self.assert_installed("v1")
+            self.assertIn(f"release download --repo {self.REPO} --pattern dev-install --output -\n", (self.root / "gh.txt").read_text())
+            self.gh()
+            self.link.unlink()
+            shutil.rmtree(self.releases)
+            self.put("bin/curl", f'#!/bin/sh\necho "$*" >>"{self.root}/argv.txt"\nPATH="{os.environ["PATH"]}" exec curl "$@"\n')
+            self.sh("bash", "-euc", keep, given=f"{self.SECRET}\n")
+            self.sh("bash", "-euc", "set -o pipefail\n" + by_curl.replace("https://api.github.com", self.api))
+            self.assert_installed("v1")
+            self.assertEqual((f"{self.SECRET}\n", 0o600), (self.token.read_text(), self.token.stat().st_mode & 0o777))
+            self.assertNotIn(self.SECRET, (self.root / "argv.txt").read_text())
+            self.link.unlink()
+            shutil.rmtree(self.releases)
+
+
 class RunningTests(InstallCase):
     """What runs while dev is updated: the share server, herdr-core's server and the agents in it."""
 
