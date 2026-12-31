@@ -494,6 +494,25 @@ class RestoreTests(RestoreCase):
             self.assertIn(part, said)
         self.wait_for(lambda: "was at work when it ended" in self.screens(), "it in the pane")
 
+    def test_an_agent_in_which_nothing_was_said_did_nothing(self):
+        self.dev("one")
+        (self.wt("one") / ".dev/fresh").touch()
+        for name in ("a", "b"):
+            self.agent("claude", name)
+        self.wait_for(lambda: [one["session"] for one in self.conversations().values()] == ["", ""], "that nothing was said to be known")
+        self.wait_for(lambda: len(layouts.agents_in(self.windows())) == 2, "both to be saved")
+        self.go_down()
+        for one, state in zip(self.conversations().values(), ("working", "blocked")):  # As when it asks whether you trust the folder.
+            (self.home / f".local/share/dev-cli/conversations/{one['id']}.json").write_text(json.dumps({**one, "state": state}))
+        terminal = self.asked(size=(40, 200))
+        self.assertEqual(2, " ".join(terminal.text().split()).count("nothing was said in it yet: starts anew"))
+        terminal.type("\n")
+        self.wait_for(lambda: len(self.live()) == 2 and self.client_session() == "proj/one", "both to be back")
+        time.sleep(1)
+        for said in (terminal.text(), self.screens()):
+            for never in ("was at work", "waited for your answer", "waiting for your answer"):
+                self.assertNotIn(never, " ".join(said.split()))
+
     def test_dev_a_tells_that_something_waits_and_asks_once_it_is_chosen(self):
         self.dev("one")
         self.agent("claude", "a")

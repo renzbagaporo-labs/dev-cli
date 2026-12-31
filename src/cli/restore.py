@@ -343,7 +343,7 @@ def bring_back(full, path):
     waits = pending(path, True)
     if not waits:
         return []
-    active, waited, blocked = None, [], {own for own in agents_in(waits["windows"]) if conversation(own).get("state") == "blocked"}
+    active, waited, blocked = None, [], {own for own in agents_in(waits["windows"]) if state_at_end(own) == "blocked"}
     for number, window in enumerate(waits["windows"]):
         have, marks = there(full), [f"{waits['mark']}.{number}.{at}" for at in range(len(window["panes"]))]
         shown = next((have[mark] for mark in marks if mark in have), None)
