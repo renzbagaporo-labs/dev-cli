@@ -204,16 +204,17 @@ def label(entry):
 def foreign(main, path, common=None):
     """The folder of the repository the checkout at path is of, when that is another than main's, as for the original's
     worktrees when main is a copy of a main checkout; else None. common is main's common_dir, when known."""
-    theirs = Path(path) / ".git"
+    theirs, common = Path(path) / ".git", common or common_dir(main)
     try:
         if not theirs.is_dir():
             target = theirs.read_text(errors="replace").removeprefix("gitdir:").strip()
             if not target or not os.path.isdir(target := os.path.realpath(theirs.parent / target)):  # Can be relative to path.
                 return None
+            if common and Path(target).is_relative_to(os.path.realpath(common)):  # A worktree's, or a submodule's in modules/.
+                return None
             theirs = Path(target).parent.parent
     except OSError:
         return None
-    common = common or common_dir(main)
     return str(theirs) if common and not same(theirs, common) else None
 
 

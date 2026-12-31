@@ -14,7 +14,7 @@ from pathlib import Path
 from support import DEV, FAKE_AGENT, LOCK, DevCase, real_server
 
 sys.path.insert(0, str(DEV.parent))
-from common import agents, renames  # noqa: E402
+from common import agents, renames, repositories  # noqa: E402
 from common.runtime import Fail  # noqa: E402
 
 # What dev rename goes by of Claude Code and Codex, which each note in ~/starts.jsonl how they were started. Claude Code: a file
@@ -451,6 +451,22 @@ class RenameTests(RenameCase):
         self.dev("rm", "proj/new", cwd=self.root)
         self.assertTrue(self.wt("old").exists() and not self.wt("new").exists())
         self.assertEqual((1, 0), (len(self.archives("new")), len(self.archives("old"))))
+
+
+class ForeignTests(DevCase):
+    def test_a_submodule_is_of_the_checkout_it_is_in_and_of_no_copy(self):
+        self.add_submodule()
+        self.dev("feat")
+        copy = self.root / "copy"
+        self.sh("cp", "-r", str(self.main), str(copy))
+        for top in (self.main, self.wt("feat")):
+            self.sh("git", "-c", "protocol.file.allow=always", "-C", str(top), "submodule", "update", "-q", "--init")
+            sub = top / "libs/sub"
+            self.assertTrue((sub / ".git").is_file())
+            self.assertIsNone(repositories.foreign(self.main, sub))
+            self.assertIsNotNone(repositories.foreign(copy, sub))
+        self.assertIsNone(repositories.foreign(self.main, self.wt("feat")))
+        self.assertEqual(str(self.main / ".git"), repositories.foreign(copy, self.wt("feat")))
 
 
 class AgentTests(RenameCase):
