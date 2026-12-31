@@ -224,6 +224,34 @@ def hc_call(method, timeout=30, **params):
     raise HcDown()
 
 
+def hc_events(name, every):
+    """What herdr-core says of the terminal name as it happens, {type, data, more}, the first a snapshot whose data is the
+    terminal as it is, and {} each time nothing was said for so many seconds; until the terminal or herdr-core is gone."""
+    with contextlib.suppress(OSError), socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(5)
+        conn.connect(str(HC_SOCKET))
+        conn.sendall(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "events.subscribe", "params": {"terminal": name}}).encode() + b"\n")
+        rest = b""
+        while True:
+            *lines, rest = rest.split(b"\n")
+            for message in map(json.loads, lines):
+                if message.get("id") == 1:
+                    if not (terminals := (message.get("result") or {}).get("terminals")):
+                        return
+                    conn.settimeout(every)
+                    yield {"type": "snapshot", "data": terminals[0]}
+                elif message.get("method") == "event":
+                    yield message["params"]
+                    if message["params"].get("type") == "removed":
+                        return
+            try:
+                if not (more := conn.recv(1 << 16)):
+                    return
+                rest += more
+            except (TimeoutError, socket.timeout):  # One from Python 3.10 on.
+                yield {}
+
+
 def hc_running():
     try:
         hc_call("server.status", timeout=5)
