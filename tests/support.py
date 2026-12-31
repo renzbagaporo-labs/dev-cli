@@ -109,6 +109,7 @@ class Terminal:
         with contextlib.suppress(OSError):
             while more := os.read(self.fd, 4096):
                 self.said += more
+        os.close(self.fd)  # Only here: another file would get its number while this still reads.
 
     def text(self):
         return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", self.said.decode(errors="replace")).replace("\r", "")
@@ -117,12 +118,12 @@ class Terminal:
         os.write(self.fd, text.encode())
 
     def close(self):
-        with contextlib.suppress(OSError):
-            os.kill(self.pid, signal.SIGKILL)
-        with contextlib.suppress(OSError):
-            os.waitpid(self.pid, 0)
-        with contextlib.suppress(OSError):
-            os.close(self.fd)
+        if self.pid:
+            with contextlib.suppress(OSError):
+                os.kill(self.pid, signal.SIGKILL)
+            with contextlib.suppress(OSError):
+                os.waitpid(self.pid, 0)
+        self.pid = 0
 
 
 def fresh(name, **stands_in):
