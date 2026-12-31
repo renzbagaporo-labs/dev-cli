@@ -83,7 +83,10 @@ class Overview(DevCase):
 
     def start(self, *command, size=(160, 40), cwd=None):
         """Run command, by default dev -a, in the terminal."""
-        self.terminal("kill-server", check=False)
+        # One that is on its way out still takes the new one's connection, and drops it.
+        if pid := self.terminal("display-message", "-p", "#{pid}", check=False).strip():
+            self.terminal("kill-server", check=False)
+            self.wait_for(lambda: self.sh("ps", "-o", "stat=", "-p", pid, check=False).stdout.strip()[:1] in ("", "Z"), "the terminal to end")
         command = shlex.join(command or (sys.executable, str(DEV), "-a"))
         self.terminal("new-session", "-d", "-x", str(size[0]), "-y", str(size[1]), "-c", str(cwd or self.root),
                       f"unset TMUX TMUX_PANE; {command}; echo \"ended $?\"; exec sleep 1000", ";", "set", "status", "off")
