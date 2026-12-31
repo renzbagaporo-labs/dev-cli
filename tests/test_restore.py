@@ -387,6 +387,11 @@ class SettleTests(unittest.TestCase):
         self.file = types.SimpleNamespace(stat=lambda: types.SimpleNamespace(st_mtime=99))
         self.assertEqual(4, self.at(4, ["%1", "%2", "%3", "%4"]))  # The next look is.
 
+    def test_a_clock_that_was_set_back_does_not_keep_a_look_from_being_written(self):
+        self.at(0, ["%1", "%2", "%3"])
+        self.file = types.SimpleNamespace(stat=lambda: types.SimpleNamespace(st_mtime=time.time() + 3600))
+        self.assertEqual(4, self.at(2, ["%1", "%2", "%3", "%4"]))
+
     def test_what_another_dev_saved_meanwhile_stays(self):
         self.at(0, ["%1", "%2", "%3"])
         self.at(2, ["%1"])

@@ -901,6 +901,7 @@ An empty one counts as none. A fine-grained token needs read access to **Content
 | `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<time>/` | Archived `.dev/` folders and `sessions/` from `dev rm` |
 | `<git-common-dir>/worktrees/<id>/dev-rename` | What `dev rename` noted of a worktree: the conversations that are its own, the folders it had, and what is still to do. `dev rm` keeps it in the archive's `sessions/`, and `dev <branch>` restores it |
 | `<git-common-dir>/worktrees/<id>/dev-session`, `<git-common-dir>/dev-session` | What the session of the worktree, or of the main checkout, [had open](#bringing-a-session-back), readable by you alone |
+| `<git-common-dir>/dev-kept-<name>/` | Those two files of a worktree whose folder you deleted, from when `dev <branch>` starts to make it again until it has; readable by you alone |
 | `$XDG_DATA_HOME/dev-cli/names/<repo>` | Main checkout path that holds the repository name `<repo>` |
 | `$XDG_DATA_HOME/dev-cli/releases/<tag>/` | Installed release files (including `dev`, `dev-install`, and `herdr-core`) |
 | `$XDG_DATA_HOME/dev-cli/share/server.json` | Share server lock file holding its PID and port |

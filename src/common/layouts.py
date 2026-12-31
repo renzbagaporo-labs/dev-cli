@@ -451,9 +451,10 @@ class Saving:
         if was and rows(was["windows"]) == rows(state["windows"]) and (was["loose"], was["folder"]) == (state["loose"], state["folder"]):
             return
         with changed(one["folder"]) as saved:
-            # Another dev may have saved since this looked, as once it brought all back: then the next look tells.
+            # Another dev may have saved since this looked, as once it brought all back: then the next look tells. The clock of
+            # files is a little behind; a file from the future is of before the clock was set back.
             with contextlib.suppress(FileNotFoundError):
-                if file and file.stat().st_mtime > look.at - 0.01:  # The clock of files is a little behind.
+                if file and look.at - 0.01 < file.stat().st_mtime <= time.time() + 1:
                     self.last = None, None
                     return
             put_state(saved, one["socket"], own, state)
