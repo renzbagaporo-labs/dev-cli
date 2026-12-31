@@ -331,7 +331,7 @@ dev close -f feat/my-fix
 - `dev close <branch>` takes the worktree's folder name too, by the same rule as [`dev rm`](#removing-worktrees-dev-rm).
 - Without `<branch>`, `dev close` closes the dev session it runs in, or opens a picker on a terminal when run outside a dev session.
 - `dev close` refuses while anything runs in the session's panes or while an agent runs in it, with a pane or without, unless `-f` is passed.
-- Before ending a session, `dev close` moves every client attached to it to the main checkout's session (or, outside a repository, to another open dev session if one exists). Each then shows for ten seconds what was closed and which session it is on now.
+- Before ending a session, `dev close` moves every client attached to it to the main checkout's session (or, outside a repository, to another open dev session if one exists). Each then shows for ten seconds what was closed and which session it is on now; tmux 3.2 cannot show such a message on a terminal of your choice, and says nothing.
 - What was open in a session that ended, by a reboot, a crash, `tmux kill-server` or `dev close`, [comes back](#bringing-a-session-back) when you open it again.
 
 ## Bringing a session back

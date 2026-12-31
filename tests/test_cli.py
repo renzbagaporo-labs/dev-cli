@@ -647,6 +647,8 @@ class CliTests(DevCase):
         self.assertFalse((self.root / "pwn").exists())
 
     def test_a_terminal_that_is_moved_says_from_what_and_where_to(self):
+        if self.sh("tmux", "-V").stdout.startswith("tmux 3.2"):
+            self.skipTest("display-message takes no client in tmux 3.2")
         self.dev("feat")
         self.dev("other")
         for args, says in ((("close", "-f", "feat"), r"closed session d\d proj/feat"), (("rm", "other"), "removed proj/other")):
