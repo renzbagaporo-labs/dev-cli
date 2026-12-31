@@ -494,8 +494,9 @@ def kind_in(words):
         return ""
     if re.search(r"/claude-code/cli\.m?js$|/claude/versions/[^/]+$", words[at]):
         return "claude"
-    # codex-<platform> say, or codex.js. cursor itself is the editor, in whose terminal you may be.
-    match = re.fullmatch(AGENTS + (r"(\.js|-[^.]*)?" if at else r"(-.*)?"), Path(words[at]).name.lower())
+    # codex-<platform> say, or codex.js, and .opencode, which the script of OpenCode's from npm runs up to 1.15.0. cursor itself
+    # is the editor, in whose terminal you may be.
+    match = re.fullmatch(r"(?:\.(?=opencode$))?" + AGENTS + (r"(\.js|-[^.]*)?" if at else r"(-.*)?"), Path(words[at]).name.lower())
     return match[1] if match and match[0] != "cursor" else ""
 
 

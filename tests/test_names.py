@@ -332,7 +332,7 @@ class NameTests(DevCase):
                            ("node /home/x/.local/share/cursor-agent/versions/1/index.js", "cursor"), ("bash claude-ping.sh", ""),
                            ("nodejs --max-old-space-size=9 -r /x/y.js /usr/bin/claude -c", "claude"), ("node -r claude", ""), ("node", ""),
                            ("node /x/@anthropic-ai/claude-code/cli.js", "claude"), ("/home/x/.local/share/claude/versions/2.1.358 -c", "claude"),
-                           ("python3 claude-ping.py", ""), ("/usr/share/cursor/cursor --type=utility", ""), ("vim codex", ""), ("", "")):
+                           ("python3 claude-ping.py", ""), ("/x/opencode-ai/bin/.opencode -s x", "opencode"), ("ls .opencode", ""), ("/x/.claude", ""), ("/usr/share/cursor/cursor --type=utility", ""), ("vim codex", ""), ("", "")):
             self.assertEqual(kind, kind_in(line.split()), line)
         for line, server in (("codex app-server --listen unix://", True), ("node /x/codex -c a=b app-server", True), ("agy server", True),
                              ("codex --no-daemon the app-server crashed", False), ("codex", False), ("claude server", False),
