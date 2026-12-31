@@ -464,7 +464,7 @@ dev rename --yes feat/my-fix feat/login
 - With one name, `dev rename` renames the worktree of the session it runs in; with two, the one `<old>` says, by the same rule as [`dev rm`](#removing-worktrees-dev-rm). The session may be closed.
 - Terminals stay attached and the session keeps its key. New windows open in the new folder, and bash with `dev-shell.bash` corrects `$PWD` at its next prompt; another shell needs `cd -P .` once. Browser terminals on the session end, as the page has another address.
 - When the new name gives the same folder, as `feat-x` for `feat/x`, only the branch is renamed. Nothing moves then, and what runs goes on.
-- `branch.<branch>.devBase` and `dev.base` that name the old branch follow. The branch on the remote stays: `dev rename` prints the commands that rename it, when there is one.
+- `branch.<branch>.devBase` and `dev.base` that name the old branch follow. The branch on the remote stays: `dev rename` prints the commands that rename it, when git knows of one with the name before, or of one that this branch still tracks from an earlier rename.
 - What has the old folder's full path in it, such as a virtualenv, has to be made again. What was started with that virtualenv active, an agent or a shell, keeps the old folder in `PATH` and `VIRTUAL_ENV`, also an agent that `dev rename` started again.
 - An archive the new name has already stays, and the old name's join it.
 

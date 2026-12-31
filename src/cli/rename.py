@@ -383,13 +383,22 @@ def advise(main, doing, file):
 
 
 def remote(main, doing):
-    """Say how to rename the branch git push sends this one to, where there is one of the old name."""
+    """Say how to rename the branch git push sends this one to, where there is one of the name before, or of one it had once and
+    tracks still."""
     old, new = doing["from"], doing["to"]
+    if old == new:
+        return
     said = git(main, "for-each-ref", "--format=%(push:remotename)\t%(upstream:remotename)\t%(upstream:remoteref)", f"refs/heads/{new}")
     push, upstream, tracked = (said.stdout.rstrip("\n").split("\t") + ["", ""])[:3]
-    push = push or "origin"
-    if old == new or git(main, "show-ref", "--verify", "--quiet", f"refs/remotes/{push}/{old}", check=False).returncode:
+    push, tracked = push or "origin", tracked.removeprefix("refs/heads/")
+    tracks = tracked if upstream == push else ""
+    # Any other it tracks, such as the one it was begun from, is not its own.
+    had = {ident(old), *(Path(folder).name for folder in (doing["new"], *read_notes(notes_of(doing["new"])).get("folders", [])))}
+    names = [name for name in dict.fromkeys([tracks if ident(tracks) in had else "", old]) if name and name != new
+             and not git(main, "show-ref", "--verify", "--quiet", f"refs/remotes/{push}/{name}", check=False).returncode]
+    if not names:
         return
-    up = "-u " if (upstream, tracked) == (push, f"refs/heads/{old}") else ""
-    print(f"dev: the branch {old} on {push} stays. To rename it too, which closes a pull request from it:\n\n"
-          f"  git push {up}{shlex.quote(push)} {shlex.quote(new)}\n  git push {shlex.quote(push)} --delete {shlex.quote(old)}\n")
+    several, up = len(names) > 1, "-u " if tracks in names else ""
+    print(f"dev: {'the branches' if several else 'the branch'} {' and '.join(names)} on {push} {'stay' if several else 'stays'}. To "
+          f"have {new} there instead, which closes a pull request from {'them' if several else 'it'}:\n\n"
+          f"  git push {up}{shlex.quote(push)} {shlex.quote(new)}\n" + "".join(f"  git push {shlex.quote(push)} --delete {shlex.quote(name)}\n" for name in names))

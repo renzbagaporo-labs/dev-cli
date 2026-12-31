@@ -335,6 +335,27 @@ class RenameTests(RenameCase):
         self.git("config", "branch.from.pushRemote", "origin")
         self.assertIn("  git push origin to\n  git push origin --delete from\n", self.dev("rename", "from", "to"))
 
+    def test_a_remote_branch_of_an_earlier_name_is_told_of_at_each_rename_until_it_has_the_name(self):
+        self.dev("spike/x")
+        self.git("push", "-q", "-u", "origin", "spike/x", where=self.wt("spike_x"))
+        self.dev("rename", "spike/x", "feat/bill")
+        out = self.dev("rename", "feat/bill", "feat/billing")
+        self.assertIn("  git push -u origin feat/billing\n  git push origin --delete spike/x\n", out)
+        self.assertNotIn("git push", self.dev("rename", "feat/billing", "spike/x"))  # The one it tracks.
+        self.dev("rename", "spike/x", "feat/billing")
+        self.git("push", "-q", "-u", "origin", "feat/billing", where=self.wt("feat_billing"))
+        out = self.dev("rename", "feat/billing", "spike/x")
+        self.assertIn("  git push -u origin spike/x\n  git push origin --delete feat/billing\n", out)
+        for line in out.splitlines():
+            if line.startswith("  git push"):
+                self.git(*line.split()[1:], where=self.wt("spike_x"))
+        self.git("push", "-q", where=self.wt("spike_x"))
+        # The one it was begun from is not its own.
+        self.git("branch", "-q", "-u", "origin/main", "spike/x")
+        out = self.dev("rename", "spike/x", "last")
+        self.assertIn("  git push origin last\n  git push origin --delete spike/x\n", out)
+        self.assertNotIn("main", out.partition("git push")[2])
+
     def test_archives_of_the_new_name_stay_and_those_of_the_old_join_them(self):
         self.dev("old")
         archive = self.home / ".local/share/dev-cli/archive/proj"
