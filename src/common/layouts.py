@@ -107,6 +107,7 @@ class Look:
     tmux server. raw has all of it but when something was last written in a window, which active has."""
 
     def __init__(self):
+        self.at = time.time()
         out = tmux("list-panes", "-a", "-F", "\t".join(f"#{{{field}}}" for field in FIELDS), check=False)
         self.sessions, self.raw, self.active, self.commands = None if out.returncode else {}, [], [], None
         for line in out.stdout.splitlines() if out.returncode == 0 else ():
@@ -446,9 +447,15 @@ class Saving:
             if fewer or now - since < SETTLE:
                 return
         self.waiting.pop(own, None)
+        file = file_of(one["folder"])
         if was and rows(was["windows"]) == rows(state["windows"]) and (was["loose"], was["folder"]) == (state["loose"], state["folder"]):
             return
         with changed(one["folder"]) as saved:
+            # Another dev may have saved since this looked, as once it brought all back: then the next look tells.
+            with contextlib.suppress(FileNotFoundError):
+                if file and file.stat().st_mtime > look.at - 0.01:  # The clock of files is a little behind.
+                    self.last = None, None
+                    return
             put_state(saved, one["socket"], own, state)
 
 

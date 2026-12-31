@@ -322,13 +322,13 @@ class SettleTests(unittest.TestCase):
 
     def setUp(self):
         self.now, self.files, self.pane_ids, self.raw = 0.0, {}, ["%1", "%2", "%3"], []
-        self.loose = []
+        self.loose, self.file = [], None
         case = self
 
         class Looks:
             def __init__(self):
                 self.sessions = None if case.pane_ids is None else {"$1": {"full": "d0 proj/one", "folder": "/", "server": "s", "socket": "a"}} if case.pane_ids else {}
-                self.raw, self.active, self.commands = [*(case.pane_ids or [])], [], {}
+                self.raw, self.active, self.commands, self.at = [*(case.pane_ids or [])], [], {}, 100
 
             def scan(self):
                 pass
@@ -337,7 +337,7 @@ class SettleTests(unittest.TestCase):
         def changed(path):
             yield self.files
 
-        self.module = fresh("common.layouts", Look=Looks, changed=changed, conversation=lambda own: {"id": own}, read=lambda path: json.loads(json.dumps(self.files)),
+        self.module = fresh("common.layouts", Look=Looks, changed=changed, file_of=lambda path: self.file, conversation=lambda own: {"id": own}, read=lambda path: json.loads(json.dumps(self.files)),
                             time=but(time, monotonic=lambda: self.now))
         self.saving = self.module.Saving()
         self.saving.keeper = types.SimpleNamespace(seen=set(), saved_as=lambda look, one, saved: {
@@ -379,6 +379,13 @@ class SettleTests(unittest.TestCase):
         for now in (2, 4, 8):
             self.at(now, ["%1"])
         self.assertEqual([], loose())  # The session went on without it.
+
+    def test_a_look_that_is_older_than_the_file_is_not_written(self):
+        self.at(0, ["%1", "%2", "%3"])
+        self.file = types.SimpleNamespace(stat=lambda: types.SimpleNamespace(st_mtime=101))  # As dev saved what it brought back.
+        self.assertEqual(3, self.at(2, ["%1", "%2", "%3", "%4"]))
+        self.file = types.SimpleNamespace(stat=lambda: types.SimpleNamespace(st_mtime=99))
+        self.assertEqual(4, self.at(4, ["%1", "%2", "%3", "%4"]))  # The next look is.
 
     def test_what_another_dev_saved_meanwhile_stays(self):
         self.at(0, ["%1", "%2", "%3"])
