@@ -17,7 +17,7 @@ from common.renames import all_notes, notes_of, read_notes, refuse_unfinished, t
 from common.repositories import (
     called, common_dir, find, foreign, label, named, repo, repo_lock, require_repo, within, worktree_locks, worktrees,
 )
-from common.runtime import ARCHIVE, LOCK, Fail, git, held, ident, processes, refuse, same
+from common.runtime import ARCHIVE, LOCK, Fail, git, held, ident, processes, refuse, same, sane
 from common.sessions import busy_lines, client_session, is_dev_session, keyed, rename_session, session
 
 # What git has in its folder for a worktree while it is in the middle of something, whose end needs the branch as it was.
@@ -35,10 +35,13 @@ def cmd_rename(names, yes):
     file, doing = which(main, names[0] if len(names) == 2 else "", names[-1])
     stopped, moves, asked, ended = "commit" in doing, doing["old"] != doing["new"], [], []
     if moves and not stopped:
-        refusals(main, file, doing)
-        asked = returning(main, doing)
-        if asked and not (yes or agreed(main, doing, asked)):  # Without a lock, as you may take your time.
-            raise Fail("nothing is renamed")
+        try:
+            refusals(main, file, doing)
+            asked = returning(main, doing)
+            if asked and not (yes or agreed(main, doing, asked)):  # Without a lock, as you may take your time.
+                raise Fail("nothing is renamed")
+        except KeyboardInterrupt:
+            raise Fail("nothing is renamed: you stopped it")
     with contextlib.ExitStack() as locks:
         for lock in worktree_locks(main, {Path(doing["old"]).name, Path(doing["new"]).name}):
             locks.enter_context(lock)
@@ -49,7 +52,10 @@ def cmd_rename(names, yes):
         locks.enter_context(held("agents", "an agent to start"))
         at_work(file, doing["new"] if stopped else doing["old"])
         if not stopped:
-            refusals(main, file, doing)
+            try:
+                refusals(main, file, doing)
+            except KeyboardInterrupt:
+                raise Fail("nothing is renamed: you stopped it")
             if moves:
                 ended = end(main, doing, file, asked)
         try:
@@ -66,7 +72,9 @@ def cmd_rename(names, yes):
     print(f"dev: {session(main, doing['old'])} is now {session(main, doing['new'])}, in {doing['new']}, on branch {doing['to']}"
           if moves else f"dev: the branch of {doing['new']} is now {doing['to']}")
     if ended:
-        print(f"dev: {', '.join(ended)} should start again in their panes")
+        late = any(words[0] == "opencode" and own for _, own, words in asked)
+        print(f"dev: {', '.join(ended)} should start again in their panes" + (
+            "; OpenCode takes its session along first, which can take half a minute, and its pane says how far it is" if late else ""))
     if moves:
         advise(main, doing, file)
     remote(main, doing)
@@ -155,13 +163,13 @@ def returning(main, doing, waiting=()):
     name, found, stay = session(main, doing["old"]), [], []
     agents, running, full = live_agents(Titles()).get(name, []), processes(), keyed(name, main)
     refuse("\n".join(busy_lines(full, {*shown_by(agents), *waiting}) if full else []),
-           f"tmux session {full} is still running, window.pane and command; finish or quit these first:")
+           f"these programs run still in {full}, each after its window.pane; finish or quit them first:")
     for agent in agents:
         try:
             found.append((agent, *comes_back(agent, running, doing)))
         except Fail as error:
             stay.append(f"{agent['name'] or agent['kind']}, {agent['pane'] or 'no pane'}: {error}")
-    refuse("\n".join(stay), "these agents cannot be ended and started again; quit them, or see to what is said:")
+    refuse("\n".join(stay), "dev rename cannot end these agents and start them again. Do what is said of each, or quit it, and then rename:")
     return found
 
 
@@ -169,7 +177,10 @@ def comes_back(agent, running, doing):
     """(the session of the agent, the words it is started again with); Fail with why it cannot be, and how to go on."""
     kind = agent["kind"]
     if kind == "agy":
-        raise Fail("Antigravity would go on with its conversation in the new folder, but have its commands run in the old one")
+        own = now_in(agent)[0]
+        raise Fail("Antigravity would go on with its conversation in the new folder, but have its commands run in the old one. Quit it, "
+                   "and start agy anew there after dev rename" + (
+                       f"; agy --conversation {own} shows this conversation still, to read" if own else ""))
     if kind not in RESUMED:
         raise Fail("dev rename starts only Claude Code, Codex and OpenCode again")
     own, why, likely = now_in(agent)
@@ -231,6 +242,7 @@ def agreed(main, doing, agents):
     print("\nWhat is typed there and not sent is lost, and so are commands they run in the background. Claude Code also loses what "
           "arrow up offers, and /rewind for the edits up to now. A model or mode chosen in an agent goes back to what it was "
           "started with." + virtualenv(doing["old"]))
+    sane()
     with contextlib.suppress(EOFError):
         return input(f"Rename {session(main, doing['old'])} to {session(main, doing['new'])}? [y/N] ").strip().lower() in ("y", "yes")
     return False

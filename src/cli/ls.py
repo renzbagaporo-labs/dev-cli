@@ -4,15 +4,16 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from cli.branches import base_of, born, default_ref
-from cli.restore import described, size, when
+from cli.restore import described, elsewhere, size, when
 from common.conversations import jobs_in, uncovered
 from common.layouts import pending
 from common.names import Titles, live_agents, shown_by, what_runs
 from common.repositories import dev_worktrees, label, main_checkout, registered_mains, repo, worktrees
-from common.runtime import Fail, git, same, slug
+from common.runtime import Fail, git, patience, same, slug
 from common.sessions import busy, dev_sessions, keyed, session
 from common.sharing import page_url
 
@@ -128,31 +129,40 @@ def busy_state(full, agents, long, details):
     return [(f"busy: {', '.join(names[:2])}{more}", "cyan")] + words
 
 
+def facts(main, path, entry, long):
+    """What git and the disk say of the worktree: (its state as [(word, style)], its age, its sizes)."""
+    state = []
+    status = os.path.isdir(path) and git(path, "status", "--porcelain", "--untracked-files=normal",
+                                                  "--ignore-submodules=dirty", check=False)
+    if not status:
+        state.append(("missing", "red"))
+    elif status.returncode:
+        state.append(("broken", "red"))
+    else:
+        if status.stdout.strip():
+            state.append(("changed", "yellow"))
+        state.append((ahead_behind(main, entry), None))
+        if not same(path, main):
+            if merged(main, entry):
+                state.append(("merged", "green"))
+            if unfetched_submodules(path):
+                state.append(("no submodules", "dim"))
+    return state, age(main, entry), disk_usage(path) if long and status else ("", "") if long else ()
+
+
 def ls_rows(main, opened, agents, long, details):
     """A row per worktree of main, then a row per open session, of opened, of the repo left without one."""
     rows, listed, probed = [], set(), {}
     ours, live = [e["worktree"] for e in dev_worktrees(main)], {name: full for full, name, _ in opened}
-    for entry in worktrees(main):
+    entries = worktrees(main)
+    with ThreadPoolExecutor(8) as pool:  # git takes a while for each of a big repository's.
+        known = dict(zip([entry["worktree"] for entry in entries], pool.map(lambda entry: facts(main, entry["worktree"], entry, long), entries)))
+    for entry in entries:
         path = entry["worktree"]
         name = session(main, path)
         listed.add(name)
         full = keyed(name, main, opened)
-        state = []  # (word, style)
-        status = os.path.isdir(path) and git(path, "status", "--porcelain", "--untracked-files=normal",
-                                                      "--ignore-submodules=dirty", check=False)
-        if not status:
-            state.append(("missing", "red"))
-        elif status.returncode:
-            state.append(("broken", "red"))
-        else:
-            if status.stdout.strip():
-                state.append(("changed", "yellow"))
-            state.append((ahead_behind(main, entry), None))
-            if not same(path, main):
-                if merged(main, entry):
-                    state.append(("merged", "green"))
-                if unfetched_submodules(path):
-                    state.append(("no submodules", "dim"))
+        state, old, sizes = known[path]
         if path in ours and (waits := pending(path, bool(full), probed)):
             state.append((f"to restore: {size(waits['windows'])}, {when(waits)}", "cyan" if waits.get("closed") else "yellow"))
             if long:
@@ -165,9 +175,8 @@ def ls_rows(main, opened, agents, long, details):
         state += busy_state(full, agents.get(name, []) if full or name not in live else [], long, details)
         if path not in ours:
             state.append(("not managed by dev", "dim"))
-        sizes = [(size, None) for size in disk_usage(path)] if long and status else [("", None)] * long * 2
         rows.append([(full[:2] if full else "", "bold"), (name, None), (label(entry), None),
-                     (age(main, entry), "dim"), *sizes, [(word, style) for word, style in state if word]])
+                     (old, "dim"), *((size, None) for size in sizes), [(word, style) for word, style in state if word]])
     # Sessions and agents of this repo left without a worktree, which went outside dev.
     for name in sorted({*live, *agents}):
         if name.startswith(f"{slug(repo(main))}/") and name not in listed and (name not in live or keyed(name, main, opened)):
@@ -195,7 +204,21 @@ def session_rows(listed, opened, agents, long, details):
     return rows
 
 
+def hint(main=None):
+    if more := elsewhere(main):
+        print(f"dev: {more}", file=sys.stderr)
+
+
 def cmd_ls(long=False, everything=False):
+    with patience("asking git about each worktree"):
+        header, rows, details, main = listing(long, everything)
+    table(header, rows, details)
+    if not everything:
+        hint(main)
+
+
+def listing(long, everything):
+    """(the header, the rows, the details, the main checkout) of the table."""
     details = []  # (session, [share link, "window.pane  command line"...]) of the open ones, for -l
     opened = dev_sessions()
     main = main_checkout()
@@ -218,7 +241,6 @@ def cmd_ls(long=False, everything=False):
         for full, name, path in every_session(opened, agents):
             state = [("missing", "red")] if not os.path.isdir(path) else []
             rows.append([(full[:2], "bold"), (name, None), (path, "dim"), state + busy_state(full, agents.get(name, []), long, details)])
-        table(["KEY", "SESSION", "PATH", "STATE"], rows, details)
-        return
+        return ["KEY", "SESSION", "PATH", "STATE"], rows, details, None
     rows.sort(key=lambda row: not any(word.startswith("to restore") and word.endswith("cut off") for word, _ in row[-1]))
-    table(["KEY", "WORKTREE", "BRANCH", "AGE"] + ["SIZE", ".DEV"] * long + ["STATE"], rows, details)
+    return ["KEY", "WORKTREE", "BRANCH", "AGE"] + ["SIZE", ".DEV"] * long + ["STATE"], rows, details, main

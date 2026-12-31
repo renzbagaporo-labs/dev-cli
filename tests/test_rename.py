@@ -718,8 +718,9 @@ def meet(method, given):
         name = self.start("old", "opencode")
         pane, slow = self.live()[name]["labels"]["dev.pane"], self.home / "slow"
         slow.touch()
-        self.dev("rename", "old", "new", "--yes")
-        self.wait_for(lambda: "takes its session along" in self.sh("tmux", "capture-pane", "-pJ", "-t", pane).stdout, "it to begin")
+        self.assertIn("OpenCode takes its session along first, which can take half a minute", self.dev("rename", "old", "new", "--yes"))
+        self.wait_for(lambda: "reading 1 of 1 session" in self.sh("tmux", "capture-pane", "-pJ", "-t", pane).stdout, "it to begin")
+        self.assertRegex(self.dev("ls", "-l"), r"\n  1\.0  dev, which starts opencode\n")
         self.start("other", "claude")
         self.assertNotIn(name, self.live())
         slow.unlink()
@@ -778,6 +779,8 @@ def meet(method, given):
     def test_an_opencode_whose_dev_was_killed_on_the_way_is_offered_by_dev_branch(self):
         name, _ = self.stopped_taking_along(lambda pane, dev: os.kill(dev, signal.SIGKILL))
         [first] = self.starts()
+        self.assertIn("dev new has it go on", self.dev("old", ok=False))
+        self.assertFalse(self.wt("old").exists())
         self.assertIn("to restore: 1 window, 1 agent", self.ls()["proj/new"]["state"])
         self.assertIn("goes on with its conversation", self.dev("ls", "-l"))
         (self.home / ".profile").write_text(f"export PATH={self.root / 'bin'}:$PATH\n")
@@ -816,7 +819,9 @@ main.start()
             name = self.start("old", "claude")
         finally:
             self.program = real
-        [file] = (self.home / ".local/share/dev-cli/conversations").glob("*.json")
+        notes = lambda: [*(self.home / ".local/share/dev-cli/conversations").glob("*.json")]
+        self.wait_for(notes, "the note of it")
+        [file] = notes()
         self.wait_for(lambda: json.loads(file.read_text())["session"], "its conversation")
         old = self.live()[name]["pid"]
         said = self.meeting(f"""def meet(method, given): pass
@@ -864,6 +869,12 @@ def meet(method, given):
         self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"), "n", "Enter")
         self.wait_for(lambda: "nothing is renamed" in screen(), "the answer")
         self.assertEqual(before, self.state())
+        self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"), "clear", "Enter")
+        self.wait_for(lambda: "[y/N]" not in screen(), "a clear screen")
+        run()
+        self.wait_for(lambda: "[y/N]" in screen(), "the question")
+        self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"), "C-c")
+        self.wait_for(lambda: "nothing is renamed: you stopped it" in screen(), "it to say so")
         self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"), "clear", "Enter")
         self.wait_for(lambda: "[y/N]" not in screen(), "a clear screen")
         run()

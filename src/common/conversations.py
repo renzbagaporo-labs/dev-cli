@@ -375,16 +375,20 @@ def take_along(kind, session, path):
     # Those of its agents first, so that one stopped on the way is still seen not to be done.
     to = {own: there(new, path) for own, one in reversed(list(before.items())) if (new := since(one["folder"], worktrees, path)) != one["folder"]}
     print(f"dev: OpenCode takes its session along to {to[session]}, which can take some seconds", flush=True)
-    done = []
+    done, count = [], f"{len(to)} session{'s, with those of its agents' * (len(to) > 1)}"
+    # On one line, as there can be many; and it stands until OpenCode draws its screen, which takes some seconds more.
+    now = lambda what: print(f"\r\033[K  {what}", end="", flush=True) if sys.stdout.isatty() else None
     try:
-        for own in to:  # All of them, before anything changes.
+        for at, own in enumerate(to, 1):  # All of them, before anything changes.
+            now(f"reading {at} of {count}")
             with (kept / f"{own}.json").open("w") as out:
                 said = subprocess.run(["opencode", "export", "--pure", own], stdout=out, stderr=subprocess.PIPE, cwd=path, timeout=120,
                                       text=True, errors="replace")
             if said.returncode or len(json.loads((kept / f"{own}.json").read_text())["messages"]) != before[own]["messages"]:
                 raise Fail(f"opencode export did not give all of {own}: {said.stderr.strip()[-300:]}")
             done.append(own)
-        for own, at in to.items():
+        for number, (own, at) in enumerate(to.items(), 1):
+            now(f"writing {number} of {count}")
             said = subprocess.run(["opencode", "import", "--pure", str(kept / f"{own}.json")], capture_output=True, cwd=at, timeout=120,
                                   text=True, errors="replace")
             if said.returncode:
@@ -392,7 +396,9 @@ def take_along(kind, session, path):
         after = opencode_state(session)
         if after != {own: {**one, "folder": to.get(own, one["folder"])} for own, one in before.items()}:
             raise Fail("the session is not as it was")
+        now("OpenCode starts\n")
     except (Fail, OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.TimeoutExpired) as error:
+        now("")
         if len(done) < len(to):
             shutil.rmtree(kept, ignore_errors=True)
             raise Fail(f"OpenCode has its session in {was} still, where the worktree was: {error}")

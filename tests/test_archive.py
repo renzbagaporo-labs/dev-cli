@@ -221,8 +221,13 @@ class ArchiveTests(DevCase):
         index = (sessions / "index.txt").read_text()
         for command in ("claude --resume c1", "codex resume x1", "grok --resume g1", f"cd {wt / 'sub'} && grok --resume g2",
                         "agy --conversation a1", "opencode -s ses_o1"):
-            self.assertIn(command, out)
             self.assertIn(command, index)
+        listed = [line for line in index.splitlines() if not line.startswith("#")]
+        for line in listed[-5:]:
+            self.assertIn(f"  {line}\n", out)
+        self.assertNotIn(listed[0], out)
+        self.assertIn(f"  and 1 more: {sessions / 'index.txt'}\n", out)
+        self.assertEqual(f"dev: archived .dev/ to {archived}", out.splitlines()[-2])  # Before what went to stderr.
         for other in ("x2", "x3", "x4", "g3", "g4", "g9", "a2", "a3", "ses_o2", "ses_o3", "ses_o4"):
             # As a whole id: the test's temporary folder name may hold the letters.
             self.assertNotRegex(index, rf"\b{other}\b")
@@ -467,7 +472,7 @@ class ArchiveTests(DevCase):
         # dev feat, run elsewhere while opencode exports, opens the session with a command in it.
         (self.root / "bin/opencode").write_text(
             f'#!/bin/sh\ntmux new-session -d -s "d0 proj/feat" -c "{wt}" "sleep 60"\necho "{{}}"\n')
-        self.assertIn("still running", self.dev("rm", "feat", ok=False))
+        self.assertIn("this runs there", self.dev("rm", "feat", ok=False))
         self.assertTrue(wt.is_dir())
 
     def test_rm_keep_tmp(self):

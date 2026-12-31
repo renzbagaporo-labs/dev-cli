@@ -17,10 +17,10 @@ from common.renames import settled
 from common.repositories import (
     called, common_dir, dev_worktrees, find, foreign, label, main_checkout, named, owner, reachable, repo, repo_lock, within, worktrees,
 )
-from common.runtime import ARCHIVE, LOCK, NAMES, Fail, git, refuse, slug, tmux
+from common.runtime import ARCHIVE, LOCK, NAMES, Fail, git, patience, refuse, slug, tmux
 from common.sessions import (
     client_session, clients_of, dev_sessions, is_dev_session, keyed, kill_session,
-    managed_sessions, pick, plain, session, session_for,
+    managed_sessions, message, pick, session, session_for,
 )
 
 def rm_outside(name):
@@ -65,8 +65,8 @@ def cmd_rm(name, delete_branch, keep_tmp):
                     raise Fail(f"{had['worktree']} was removed meanwhile, by another dev")
                 gone = session_for(main, None, name)
                 stale = keyed(gone, main)
-                refuse_running(gone, name, stale, f"tmux session {stale} is still running, window.pane and command; dev close -f "
-                                                  f"{name} ends it anyway:")
+                refuse_running(gone, name, stale, f"{gone} is open still, and this runs there, each after its window.pane. "
+                                                  f"Quit it first, or dev close -f {name} ends it all:")
                 if not stale:
                     raise Fail(f"no worktree for {name}")
                 return end_session([], stale, main, f"ended session {stale}, whose worktree is gone")
@@ -97,7 +97,7 @@ def refusals(path, present, name, full):
         refuse(lost,
                "these commits are on no branch and no tag, and would be lost; "
                "git checkout -b <name> in the worktree keeps them:")
-    refuse_running(name, name.partition("/")[2], full, f"tmux session {full} is still running, window.pane and command:")
+    refuse_running(name, name.partition("/")[2], full, f"{name} is open still, and this runs there, each after its window.pane; finish or quit it first:")
 
 
 def remove(main, entry, delete_branch, keep_tmp):
@@ -107,7 +107,8 @@ def remove(main, entry, delete_branch, keep_tmp):
         current = find(worktrees(main), path)
         if not current or label(current) != label(entry):
             raise Fail(f"{path} was removed meanwhile, or has another branch now")
-        locked_remove(main, current, delete_branch, keep_tmp)
+        with patience(f"archiving what {path.name} has, and removing it"):
+            locked_remove(main, current, delete_branch, keep_tmp)
 
 
 def locked_remove(main, entry, delete_branch, keep_tmp):
@@ -164,8 +165,8 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
     linked = has_dev and dev.is_symlink()
     refusals(path, present, name, full)
 
-    switched = move_clients(full, main) if full else []
-    messages = []
+    tell = move_clients(full, main) if full else lambda what: None
+    messages, kept = [], []  # kept: what the archive has, which is said last, with where it is.
     if linked:
         target.parent.mkdir(parents=True, exist_ok=True)
         if dev.is_dir():
@@ -177,7 +178,7 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
             shutil.copy2(dev, target, follow_symlinks=False)
         where = os.readlink(dev)
         dev.unlink()
-        messages.append(f"archived .dev/, a link to {where}, which is left as it is, to {target}")
+        kept.append(f"archived .dev/, a link to {where}, which is left as it is, to {target}")
     elif has_dev:
         if not keep_tmp:
             shutil.rmtree(dev / "tmp", ignore_errors=True)
@@ -185,11 +186,14 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
         shutil.move(str(dev), target)
         if real_dev:
             into = target
-        messages.append(f"archived .dev/ to {target}")
+        kept.append(f"archived .dev/ to {target}")
     if top:
-        messages.append(f"archived {top} agent session(s), with their subagents', to {into / 'sessions'}; "
-                        f"in {path} again, resume one with what index.txt there lists:\n"
-                        + "\n".join(f"  {line}" for line in resumes))
+        index = into / "sessions/index.txt"
+        lines = [f"  {line}" for line in resumes[-5:]] + [f"  and {len(resumes) - 5} more: {index}"] * (len(resumes) > 5)
+        kept.insert(0, f"archived {top} agent session(s), with their subagents', to {into / 'sessions'}; "
+                       f"in {path} again, resume one with what index.txt there lists:\n" + "\n".join(lines))
+        if len(kept) == 1:
+            kept.append(f"the archive is {into}")
     try:
         with repo_lock(main):
             git(main, "worktree", "remove", "-f", "-f", str(path))
@@ -199,7 +203,7 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
         failed = None
     except (Fail, OSError) as error:
         if os.path.lexists(path):
-            for message in messages:  # Where .dev/ went, all the same.
+            for message in messages + kept:  # Where .dev/ went, all the same.
                 print(f"dev: {message}")
             raise
         failed = f"{path} is gone, but git failed on the way, so what else it has of the worktree, and its branch, may be left: {error}"
@@ -212,10 +216,9 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
         except (Fail, OSError) as error:  # The worktree is gone, so the rest is done.
             failed = f"the branch {label(entry)} is left, as git failed: {error}"
             messages.append(failed)
-    for message in messages:
+    for message in messages + kept:
         print(f"dev: {message}", file=sys.stderr if message is failed else sys.stdout, flush=True)
-    for client in switched:
-        tmux("display-message", "-c", client, plain(f"dev: {messages[-1]}"), check=False)
+    tell(failed or f"removed {name}")
     # Last: dev rm may be running in this very session.
     if full:
         kill_session(full)
@@ -225,20 +228,25 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
 
 def move_clients(full, main):
     """Move every client on the session full, as killing it would end them, to the main checkout's session, or outside a
-    repository to another open one; the clients."""
+    repository to another open one. A function that tells each of them what became of full, and where it is now."""
     clients = clients_of(full)
     other = clients and (opened(session(main, main), main) if main else
                          next((f for f, _, _ in dev_sessions() if f != full), None))
     for client in clients if other else []:
         tmux("switch-client", "-c", client, "-t", f"={other}", check=False)
-    return clients
+
+    def tell(what):
+        command, *rest = message(f"dev: {what}; this terminal is on {other} now") if clients and other else [""]
+        for client in clients if command else []:
+            tmux(command, "-c", client, *rest, check=False)
+    return tell
 
 
-def end_session(agents, full, main, message):
-    """End agents, then the session full, whose clients are moved first."""
+def end_session(agents, full, main, said):
+    """End agents, then the session full, whose clients are moved first, and say so, them only the part before a ;."""
     kill_agents(agents)
-    move_clients(full, main)
-    print(f"dev: {message}")
+    move_clients(full, main)(said.partition(";")[0])
+    print(f"dev: {said}")
     kill_session(full)
 
 
@@ -281,8 +289,8 @@ def cmd_close(name, force):
 def close(main, name, open_name, full, force):
     """End the session open_name, that is full or None, which you called name, with force also what runs in it."""
     if not force:
-        refuse_running(open_name, name, full, f"tmux session {full} is still running, window.pane and command; dev close -f "
-                                              "ends it anyway:", uncovered)
+        refuse_running(open_name, name, full, f"{open_name} stays open, as this runs there, each after its window.pane. Quit it first, or "
+                                              f"dev close -f {name} ends it all, after which dev {name} offers to bring it back:", uncovered)
     # An agent outlives its pane in hc: ended with the session, not left running in the background.
     agents = still_running(open_name, full)[0] if force else []
     if full:

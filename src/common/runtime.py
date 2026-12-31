@@ -9,6 +9,8 @@ import re
 import signal
 import subprocess
 import sys
+import termios
+import threading
 from pathlib import Path
 
 # The folder of the release or checkout this dev is in, and dev itself there, which whatever runs dev again runs.
@@ -206,3 +208,26 @@ def version():
         return (HERE / "version").read_text().strip()
     except FileNotFoundError:
         return "no release: run from a checkout"
+
+
+def sane():
+    """Have the terminal take what you type line by line and show it so, before you are asked: a tmux that was killed leaves it raw."""
+    with contextlib.suppress(OSError, ValueError, termios.error):
+        mode = termios.tcgetattr(sys.stdin.fileno())
+        mode[0] |= termios.ICRNL | termios.IXON
+        mode[1] |= termios.OPOST | termios.ONLCR
+        mode[3] |= termios.ICANON | termios.ISIG | termios.ECHO | termios.ECHOE | termios.ECHOK | termios.IEXTEN
+        termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, mode)
+
+
+@contextlib.contextmanager
+def patience(what):
+    """Say on a terminal what goes on during the with block once that has taken a second."""
+    timer = threading.Timer(1, lambda: print(f"dev: {what}; this takes a while here", file=sys.stderr, flush=True))
+    timer.daemon = True
+    if sys.stderr.isatty():
+        timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()

@@ -16,6 +16,7 @@ import sys
 import time
 from pathlib import Path
 
+from common.blocked import agent_word, socket_path
 from common.renames import notes_of, read_notes, take_agent
 from common.runtime import DATA, HERE, Fail, git, held, read_lines, run, same, signals_as_found, unmarked
 from common.sessions import client_session, dev_sessions, is_dev_session
@@ -93,8 +94,8 @@ RESUMED = {"claude": lambda session, folder: ["--resume", session],
            "opencode": lambda session, folder: ["-s", session]}
 # What tells dev, in an OpenCode it starts, which session is on the screen and what it does.
 OPENCODE_PLUGIN = HERE / "opencode/tui.json"
-HC_HOME = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "dev-cli/hc"
-HC_SOCKET = HC_HOME / "core.sock"
+HC_SOCKET = Path(socket_path())
+HC_HOME = HC_SOCKET.parent
 # What dev's hc server starts with: enough to run, nothing of the shell that started it, whose
 # variables would reach every agent. Each agent gets its own pane's environment on top.
 HC_KEEP = ("HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LC_ALL", "TERM")
@@ -328,15 +329,6 @@ def hc_agents(timeout=5):
         return []
 
 
-def cmd_blocked():
-    """dev __blocked: "2 blocked" when two agents are, for tmux's status line, which runs it again and again: it starts
-    nothing, prints nothing when it cannot tell, and ends in any case."""
-    signal.alarm(3)
-    with contextlib.suppress(Exception):
-        if blocked := sum(agent_word(terminal) == "blocked" for terminal in hc_agents(timeout=1)):
-            print(f"{blocked} blocked", flush=True)
-
-
 def move_agents(new_session):
     """Have each agent, by its terminal, belong to the session new_session(terminal) names, where it names one. Those that
     live and could not be moved, by their names; one that ended meanwhile is none."""
@@ -348,15 +340,6 @@ def move_agents(new_session):
             except (Fail, HcDown):
                 left.append(terminal["name"])
     return [terminal["name"] for terminal in hc_agents() if terminal["name"] in left] if left else []
-
-
-def agent_word(terminal):
-    """An agent's state as dev has it everywhere: idle, working, blocked, or unknown when hc tells none of them, or for an
-    agent outside hc, {}. done counts as idle, as hc reports it after every turn, and so does error, for a turn that ended in
-    one, as at a usage limit: the agent waits at its prompt."""
-    status = terminal.get("status")
-    word = status.get("state") if isinstance(status, dict) else status
-    return {"idle": "idle", "done": "idle", "error": "idle", "working": "working", "blocked": "blocked"}.get(word, "unknown")
 
 
 def kill_agents(agents):

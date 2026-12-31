@@ -289,6 +289,13 @@ class Overview(DevCase):
         self.press("other", "Enter")
         self.wait_for(lambda: self.client_window() == "proj/other:0", "the worktree")
 
+    def test_what_the_status_line_runs_imports_next_to_nothing(self):
+        said = self.sh(sys.executable, "-X", "importtime", str(DEV), "__blocked").stderr
+        ours = {name for name in re.findall(r"\| +([\w.]+)$", said, re.M) if name.partition(".")[0] in ("cli", "common", "web")}
+        self.assertEqual({"common", "common.blocked"}, ours | {"common"})
+        for name in ("argparse", "subprocess", "pathlib", "sqlite3"):
+            self.assertNotRegex(said, rf"\| +{name}\n")
+
     def test_a_repository_that_cannot_be_listed_is_not_shown_as_one_without_worktrees(self):
         self.sh("git", "clone", "-q", "origin.git", "another")
         self.dev("x", cwd=self.root / "another")

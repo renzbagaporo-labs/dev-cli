@@ -524,6 +524,102 @@ class RestoreTests(RestoreCase):
         self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:web", "C-c")
         self.wait_for(lambda: ran() == [None, None, None], "nothing to be kept")
 
+    def test_the_question_has_the_name_of_the_conversation_that_is_resumed(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.agent("claude -n 'Mind the gap'", "b")
+        self.certain(2)
+        self.dev("ls", "-l")  # Which notes the name it has by then.
+        first, second = (start["own"] for start in self.starts())
+        for own, title in ((first, "Fix the gauge"), (second, "What it made up")):
+            [log] = (self.home / ".claude/projects").glob(f"*/{own}.jsonl")
+            with log.open("a") as file:
+                file.write(json.dumps({"type": "ai-title", "aiTitle": title}) + "\n")
+        self.go_down()
+        said = self.reopen(size=(40, 200))
+        self.assertIn("1 a: proj-claude-fix-the-gauge: goes on", said)
+        self.assertIn("2 b: proj-claude-mind-the-gap: goes on", said)
+        self.wait_for(lambda: "dev: proj-claude-fix-the-gauge: goes on" in self.screens(), "it in the pane too")
+
+    def test_a_terminal_that_a_killed_tmux_left_raw_takes_the_answer(self):
+        self.dev("one")
+        self.window("mine")
+        self.wait_for(lambda: len(self.windows()) == 2, "the window")
+        self.go_down()
+        terminal = Terminal(self, "/bin/sh", "-c", f"stty -icrnl -isig -icanon -echo -opost; exec {sys.executable} {DEV} one")
+        self.wait_for(lambda: "[Y/n]" in terminal.text(), "the question")
+        self.assertIn(b"\r\n", terminal.said)
+        terminal.type("\r")
+        self.wait_for(lambda: self.has_session("proj/one") and len(self.panes()) == 2, "it to be back")
+
+    def test_a_window_is_named_by_the_agent_that_runs_there_and_keeps_a_name_you_gave(self):
+        self.dev("one")
+        names = lambda: self.sh("tmux", "list-windows", "-t", f"={self.full('proj/one')}", "-F", "#{window_name}").stdout.split()
+        self.agent("claude")
+        self.agent("codex", "mine")
+        self.wait_for(lambda: names()[1:] == ["claude", "mine"], f"the names, not {names()}")
+        self.certain(2)
+        self.assertEqual(["", "", "mine"], [window["name"] for window in self.windows()])
+        self.go_down()
+        self.reopen()
+        self.wait_for(lambda: self.has_session("proj/one") and names()[1:] == ["claude", "mine"], "the names after it came back")
+        self.wait_for(lambda: self.saved().get("restore") is None and len(self.live()) == 2, "it to be back")
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:claude", "C-d")
+        self.wait_for(lambda: "claude" not in names() and "python" not in " ".join(names()), "the name of the shell")
+        # A dev that is killed leaves no name either.
+        name = self.agent("claude")
+        self.wait_for(lambda: "claude" in names(), "the name")
+        os.kill(agents.returns(self.live()[name])["pid"], signal.SIGKILL)
+        self.wait_for(lambda: "claude" not in names(), "the name of what is there then")
+
+    def test_windows_have_the_numbers_they_had_and_the_one_in_front_is_in_front(self):
+        self.dev("one")
+        full = self.full("proj/one")
+        self.agent("claude", "a")
+        for number in (6, 9):
+            self.sh("tmux", "new-window", "-d", "-t", f"={full}:{number}", "-n", f"n{number}", "-c", str(self.wt("one")))
+        self.sh("tmux", "kill-window", "-t", f"={full}:0")
+        self.sh("tmux", "select-window", "-t", f"={full}:6")
+        self.sh("herdr-core", "send", next(iter(self.live())), "block", env=self.hc_env())
+        self.certain(1)
+        self.wait_for(lambda: [window["index"] for window in self.windows()] == ["1", "6", "9"] and self.windows()[1]["active"], "the numbers")
+        self.wait_for(lambda: [one["state"] for one in self.conversations().values()] == ["blocked"], "its state")
+        numbers = lambda: self.sh("tmux", "list-windows", "-t", f"={self.full('proj/one')}", "-F", "#{window_index} #{window_active}").stdout.split("\n")[:-1]
+        for _ in range(2):
+            self.go_down()
+            terminal = self.asked()
+            terminal.type("\n")
+            self.wait_for(lambda: self.has_session("proj/one") and numbers() == ["1 0", "6 1", "9 0"], "the windows")
+            self.wait_for(lambda: "restore" not in self.saved() and len(self.live()) == 1, "it to be back")
+            self.wait_for(lambda: "proj-claude-one-1, in window 1, waited for your answer when this was cut off" in terminal.text(), "it to say so")
+            self.sh("herdr-core", "send", next(iter(self.live())), "block", env=self.hc_env())
+            self.wait_for(lambda: [one["state"] for one in self.conversations().values()] == ["blocked"], "its state")
+
+    def test_the_second_of_two_that_say_yes_hears_that_it_is_back(self):
+        self.dev("one")
+        self.window("mine")
+        self.wait_for(lambda: len(self.windows()) == 2, "the window")
+        self.go_down()
+        first, second = self.asked(), self.asked()
+        first.type("\n")
+        self.wait_for(lambda: self.has_session("proj/one") and "restore" not in self.saved() and len(self.panes()) == 2, "it to be back")
+        second.type("\n")
+        self.wait_for(lambda: "another dev has brought back what proj/one had open meanwhile" in second.text(), "it to say so")
+        self.assertEqual(2, len(self.panes()))
+
+    def test_dev_and_dev_ls_say_that_something_waits_elsewhere(self):
+        self.dev("one")
+        self.window("mine")
+        self.wait_for(lambda: len(self.windows()) == 2, "the window")
+        other = self.root / "other"
+        self.sh("git", "init", "-q", str(other))
+        self.assertNotIn("to restore", self.dev("ls", cwd=self.root))
+        self.go_down()
+        self.assertIn("1 session in your repositories has something to restore; dev -a and dev ls -a show which", self.dev("ls", cwd=self.root))
+        self.assertIn("no session is open, but 1 session in your repositories", self.dev(cwd=self.root, ok=False))
+        self.assertIn("1 session in other repositories has something to restore", self.dev("ls", cwd=other))
+        self.assertNotIn("in other repositories", self.dev("ls"))
+
     def test_what_you_closed_is_told_from_what_was_cut_off(self):
         self.dev("other")
         for name in ("a1", "b2", "c3", "d4"):
@@ -795,6 +891,9 @@ exec '{real}' "$@"
             (self.wt("one") / ".dev/fresh").touch()  # So OpenCode shows none either.
             self.assertEqual(2, self.reopen(size=(40, 200)).count("not certain which conversation it was in"))
             self.wait_for(lambda: self.screens().count("Enter opens") == 2, "the questions")
+            said = self.dev("ls")
+            self.assertIn(" asks", said)
+            self.assertNotIn("python", said)
             for kind in own:
                 self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:{kind}", "Enter")
             self.wait_for(lambda: len(self.starts()) == 2 + 2 * number, "both lists")

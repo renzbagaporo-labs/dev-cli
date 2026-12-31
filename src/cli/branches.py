@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from common.repositories import label, main_checkout, repo_lock, worktrees
-from common.runtime import LOCK, Fail, git, run
+from common.runtime import LOCK, Fail, git, patience, run
 
 def known(main, name):
     """A local branch, tag or remote-tracking branch of exactly this name exists."""
@@ -275,7 +275,7 @@ def add(main, branch, path, base):
             fetch_name(main, branch)
         if known(main, branch):
             local = born(main, f"refs/heads/{branch}")
-            with repo_lock(main):
+            with repo_lock(main), patience(f"making {path}"):
                 # With the branch on several remotes, git refuses to guess; take origin's.
                 git(main, "-c", "checkout.defaultRemote=origin", *add, str(path), branch)
                 tracked = git(main, "config", "--local", "--get", f"branch.{branch}.remote",
@@ -307,7 +307,7 @@ def add(main, branch, path, base):
     recorded = full(main, base)
     # Always a new branch, so an existing one fails here instead of --from being ignored. --no-track:
     # from a remote-tracking ref, git would make it the upstream, where git push would then go.
-    with repo_lock(main):
+    with repo_lock(main), patience(f"making {path}"):
         git(main, *add, "-b", branch, "--no-track", str(path), base)
         # In full, so a tag or a branch made later with the same short name cannot change what it means.
         git(main, "config", "--local", f"branch.{branch}.devBase", recorded)

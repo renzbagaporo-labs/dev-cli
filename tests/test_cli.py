@@ -5,6 +5,7 @@ import hashlib
 import os
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -641,9 +642,41 @@ class CliTests(DevCase):
         self.dev("rm", branch, env=inside)
         messages = [line for line in log.read_text().splitlines() if line.startswith("display-message -c")]
         self.assertTrue(messages, log.read_text())
-        self.assertTrue(all("x##(id>" in line for line in messages if "deleted branch" in line), messages)
+        self.assertTrue(all("this terminal is on d0 proj now" in line for line in messages if "removed proj" in line), messages)
         time.sleep(1)
         self.assertFalse((self.root / "pwn").exists())
+
+    def test_a_terminal_that_is_moved_says_from_what_and_where_to(self):
+        self.dev("feat")
+        self.dev("other")
+        for args, says in ((("close", "-f", "feat"), r"closed session d\d proj/feat"), (("rm", "other"), "removed proj/other")):
+            if args[0] == "close":
+                self.attach("proj/feat")
+            else:
+                self.sh("tmux", "switch-client", "-c", self.sh("tmux", "list-clients", "-F", "#{client_name}").stdout.strip(), "-t", f"={self.full('proj/other')}")
+            self.dev(*args)
+            self.wait_for(lambda: self.client_session() == "proj", "the switch")
+            self.assertRegex(self.sh("tmux", "show-messages").stdout, f"dev: {says}; this terminal is on d. proj now")
+
+    def test_what_takes_over_a_second_is_said_on_a_terminal(self):
+        self.dev("feat")
+        real = shutil.which("git")
+        shim = self.root / "slow/git"
+        shim.parent.mkdir()
+        shim.write_text(f"""#!/bin/sh
+case "$*" in *status*|*"worktree add"*) sleep 1.3;; esac
+exec {real} "$@"
+""")
+        shim.chmod(0o755)
+        slow = {"PATH": f"{shim.parent}:{os.environ['PATH']}"}
+        path = f"env PATH={shlex.quote(slow['PATH'])}"
+        for start, args, says in ((path, "ls", "dev: asking git about each worktree; this takes a while here"),
+                                  (path, "more --from main", "dev: making "),
+                                  (path, "rm more", "dev: archiving what more has, and removing it; this takes a while"), ("", "ls", "")):
+            terminal = Terminal(self, "/bin/sh", "-c", f"cd {self.main}; {start} {sys.executable} {DEV} {args} </dev/null; echo ended; sleep 60")
+            self.wait_for(lambda: "ended" in terminal.text() or "[d" in terminal.text(), "it to end")
+            (self.assertIn if says else self.assertNotIn)(says or "takes a while", terminal.text())
+        self.assertNotIn("takes a while", self.dev("ls", env=slow))
 
     def test_close_without_a_branch_closes_the_session_dev_runs_in(self):
         self.dev("feat1")
@@ -983,7 +1016,7 @@ class CliTests(DevCase):
         build.write_text("#!/bin/bash\nwhile [ ! -e done ]; do sleep 0.1; done\n")
         build.chmod(0o755)
         shell = self.type_in_new_window("proj/feat", "./build.sh", cwd=self.root)
-        self.assertIn("is still running", self.dev("rm", "feat", ok=False))
+        self.assertIn("is open still, and this runs there", self.dev("rm", "feat", ok=False))
         self.assertTrue(self.wt("feat").is_dir())
         (self.root / "done").touch()
         self.wait_for(lambda: self.sh("pgrep", "-P", shell, check=False).returncode, "build.sh to end")
@@ -1194,7 +1227,7 @@ class CliTests(DevCase):
         self.sh("tmux", "new-session", "-d", "-s", "d4 proj/feat", "-c", str(self.root))
         shell = self.type_in_new_window("proj/feat", "sleep 300")
         refused = self.dev("feat", ok=False)
-        self.assertIn("tmux session d4 proj/feat, whose worktree is gone, is still running", refused)
+        self.assertIn("d4 proj/feat, whose worktree is gone, is open still, and this runs there", refused)
         self.assertIn("dev close -f feat", refused)
         self.assertRegex(refused, r"\d+\.\d+  sleep 300")
         self.assertFalse(self.wt("feat").exists())
@@ -1253,7 +1286,7 @@ class CliTests(DevCase):
         # Without -l, no section; dev rm names the same panes.
         self.assertNotIn("\n\n", self.dev("ls"))
         refused = self.dev("rm", "feat", ok=False)
-        self.assertIn("window.pane and command:", refused)
+        self.assertIn("each after its window.pane", refused)
         self.assertRegex(refused, r"\d+\.\d+  sleep 301")
         self.assertTrue(self.wt("feat").is_dir())
 

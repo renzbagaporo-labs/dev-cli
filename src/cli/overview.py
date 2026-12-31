@@ -168,6 +168,7 @@ class List:
     def __init__(self, curses, window, feed, here, ours):
         self.curses, self.window, self.feed, self.here, self.ours = curses, window, feed, here, ours
         self.typed, self.chosen, self.at, self.top, self.rows = "", None, 0, 0, []
+        self.fits = None  # (the choice, whether it has the words): False once it had, "told" once that kept Enter from going there.
         self.worktrees, self.drawn = None, None  # Those the rows are of, and the choice shown, as [key], once they are.
         self.styles = {"": 0, "bold": curses.A_BOLD, "dim": curses.A_DIM, "chosen": curses.A_REVERSE}
         colours = {"yellow": curses.COLOR_YELLOW, "cyan": curses.COLOR_CYAN, "red": curses.COLOR_RED}
@@ -204,7 +205,9 @@ class List:
             moved = self.drawn and self.drawn != [self.chosen]
             for key in waiting:
                 if key in ("\r", "\n", self.curses.KEY_ENTER):
-                    if not moved and self.rows and self.rows[self.at]["key"]:
+                    if self.fits == (self.chosen, False):  # As when an agent among the blocked has gone on by itself.
+                        self.fits = self.chosen, "told"
+                    elif not moved and self.rows and self.rows[self.at]["key"]:
                         return self.rows[self.at]["worktree"], self.rows[self.at]["agent"]
                 else:
                     self.press(key)
@@ -251,6 +254,10 @@ class List:
         height = self.height()
         line = max(0, min(at if fresh else self.at - self.top, height - 1))
         self.at, self.chosen = at, self.rows[at]["key"]
+        if self.rows[at]["hit"]:
+            self.fits = self.chosen, True
+        elif self.fits == (self.chosen, True):
+            self.fits = self.chosen, False
         # The headings of the choice are in view with it, where they fit, and no more is empty than need be.
         above = at
         while above and self.rows[above]["agent"]:
@@ -358,6 +365,9 @@ class List:
         if not self.rows or not self.rows[self.at]["key"]:
             return ""
         one, agent = self.rows[self.at]["worktree"], self.rows[self.at]["agent"]
+        if self.fits and self.fits[0] == self.chosen and self.fits[1] in (False, "told"):
+            again = "Enter goes there all the same" if self.fits[1] else "Enter twice goes there all the same"
+            return f"{agent['name'] or agent['kind'] if agent else one['name']} has no longer what you typed{', it is ' + agent['state'] if agent else ''}. {again}."
         if not agent:
             waits = f": {one['waits']} to restore, which Enter asks about" if one["waits"] else ""
             return one["name"] + (", the session you are in" if one["name"] == self.here else "") + waits

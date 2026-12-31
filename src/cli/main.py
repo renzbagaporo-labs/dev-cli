@@ -237,9 +237,6 @@ def main(argv):
     if argv[:1] == ["__back"] and len(argv) == 3:
         from cli.restore import cmd_back
         return cmd_back(*argv[1:])
-    if argv == ["__blocked"]:
-        from common.agents import cmd_blocked
-        return cmd_blocked()
     if argv[:1] == ["__attach"] and len(argv) == 2:
         from common.names import cmd_attach
         return cmd_attach(argv[1])

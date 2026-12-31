@@ -22,7 +22,8 @@ from common.sessions import ancestors, busy_lines, dev_sessions, is_dev_session,
 # An agent's names, and what else its terminal title says besides the task, when a part of the title is only that.
 KINDS = {"claude": "claude|claude code", "codex": "codex|openai codex", "agy": "agy|antigravity", "grok": "grok|grok build",
          "opencode": "opencode|oc", "cursor": "cursor|cursor agent|agent"}
-NO_TASK = "|".join(KINDS.values()) + "|ready|idle|working|thinking|running|waiting|starting|action required"
+NO_TASK = "|".join(KINDS.values()) + "|ready|idle|working|thinking|running|waiting|starting|resume|action required" \
+    r"|(\d+ awaiting input\W*)?claude agents|\d+ awaiting input"
 TITLE_MAX = 120
 # The first part of a session's id, or all of it, as Codex's terminal title has it.
 CODEX_ID = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{5})(?:\.\.\.|[0-9a-f]{7})")
@@ -361,6 +362,10 @@ class Titles:
             return clean(self.read(opencode_db(), opencode_sessions, {}).get(session, ("",))[0])
         return ""
 
+    def given(self, session):
+        """Whether the Claude Code session has a title that you gave it."""
+        return bool(self.of_session("claude", session) and self.logs[self.claude_log(session)][2].get("custom-title"))
+
     def transcript(self, log):
         """The title of a Claude Code transcript: the one given to the session, else the one Claude Code made. Of one
         read before, only what was added since."""
@@ -443,7 +448,7 @@ class Titles:
         when that leaves a doubt which session is on its screen. since is as begun_with has it."""
         if kind == "claude" and (own := self.claude_own(pid, since)):
             if own.get("parkedJobId"):  # Moved to the background, with the left arrow: what is on the screen is another process's.
-                return "", ""
+                return "", next(filter(None, (self.of_session(kind, one) for one in claude_moved(own["parkedJobId"]) if one)), "")
             # One it made itself stays there after /clear, when it is the last session's.
             name = clean(own.get("name") or "") if own.get("nameSource") == "user" else ""
             return own["sessionId"], name or self.of_session(kind, own["sessionId"])
