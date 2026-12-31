@@ -97,6 +97,8 @@ class UnitTests(unittest.TestCase):
 
     def test_without_a_manager_that_lasts_nothing_is_asked(self):
         self.assertEqual(([*self.COMMAND], []), self.ran(lasts=False)[::2])
+        self.assertIn("enable-linger", fresh("common.units", lasts=lambda: False, shutil=but(shutil, which=lambda name: name),
+                                             os=but(os, environ={"XDG_RUNTIME_DIR": str(self.folder)})).without())
         (self.folder / "bus").unlink()
         self.assertEqual(([*self.COMMAND], []), self.ran()[::2])
 
@@ -112,6 +114,9 @@ class LimitTests(DevCase):
         self.dev("feat")
         self.git("config", "dev.agentMemory", "1g")
         self.assertEqual("dev-claude-1", self.start_agent(self.pane_of("proj/feat")))
+        self.sh("tmux", "send-keys", "-t", self.pane_of("proj/feat"), "C-d")
+        said = "claude runs without the limit of git config dev.agentMemory: no user manager of systemd answers here"
+        self.wait_for(lambda: said in " ".join(self.sh("tmux", "capture-pane", "-p", "-J", "-S", "-", "-t", self.pane_of("proj/feat")).stdout.split()), "it to be said")
 
     @unittest.skipUnless(os.path.exists("/proc/self/cgroup"), "needs /proc, as systemd does")
     def test_an_agent_that_cannot_be_limited_does_not_start_and_dev_says_why(self):

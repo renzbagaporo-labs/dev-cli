@@ -14,9 +14,9 @@ def in_unit(name, command, memory=0, refused=None):
     it the kernel kills one process alone when memory runs out, or when they have more than memory bytes, if given. Where no
     user manager answers, or takes the scope, command runs as it is; but where there is one, not without the limit: then what
     systemd said is written to the file refused, and the process ends."""
-    bus, busctl = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "bus", shutil.which("busctl")
-    if not (busctl and os.path.exists(bus) and lasts()):
+    if without():
         return command
+    bus, busctl = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "bus", shutil.which("busctl")
     unit = f"dev-cli-{name}.scope"
     limit = ["MemoryMax", "t", str(memory), "MemorySwapMax", "t", "0"] if memory else []
 
@@ -38,6 +38,13 @@ def in_unit(name, command, memory=0, refused=None):
         script = (f"dev_cli_said=$( {{ a=$({first} 2>&1 >/dev/null) || b=$({second} 2>&1 >/dev/null) || printf '%s\\n' \"$a\" \"$b\"; "
                   f'{moved}; }} </dev/null ) && exec "$@"; echo "$dev_cli_said" > {shlex.quote(str(refused))}; exit 1')
     return ["/bin/sh", "-c", script, "dev", *command]
+
+
+def without():
+    """Why in_unit runs a command as it is, "" where it does not."""
+    if not shutil.which("busctl") or not os.path.exists(Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "bus"):
+        return "no user manager of systemd answers here"
+    return "" if lasts() else "systemd's user manager would end this at your last logout; loginctl enable-linger has it run on"
 
 
 def lasts():

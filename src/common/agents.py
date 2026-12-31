@@ -19,7 +19,7 @@ from pathlib import Path
 from common.renames import notes_of, read_notes, take_agent
 from common.runtime import DATA, HERE, Fail, git, held, read_lines, run, same, signals_as_found, unmarked
 from common.sessions import client_session, dev_sessions, is_dev_session
-from common.units import in_unit
+from common.units import in_unit, without
 
 AGENTS = r"(claude|codex|agy|cursor|opencode|grok)"
 LASTING = rf"dev-{AGENTS}-([0-9]{{1,9}})"  # An agent's name in herdr-core.
@@ -467,7 +467,8 @@ def cmd_agent(kind, args, back=None):
             raise Fail("dev starts it again only in herdr-core, and in a session of its own, on a terminal")
         signals_as_found()
         os.execv(real, [kind, *args])
-    memory = memory_limit()
+    if (memory := memory_limit()) and (why := without()):
+        print(f"dev: {kind} runs without the limit of git config dev.agentMemory: {why}", file=sys.stderr)
     hc_start()
     env = {k: v for k, v in unmarked().items() if not k.startswith("HC_")}
     # The id tells it from any other for good, also should NAMED get lost and its number be given again.
