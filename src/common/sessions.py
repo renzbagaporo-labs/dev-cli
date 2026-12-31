@@ -26,6 +26,9 @@ def is_dev_session(full):
     return full[:1] == "d" and full[1:2].isalnum() and full[2:3] == " "
 
 
+looked = []  # Whether this dev has looked for dev __keep.
+
+
 def dev_sessions():
     """[(full, name, path)] for the open sessions dev made, "<key> <name>", with the folder each started in."""
     out = tmux("list-sessions", "-F", "#{session_name}\t#{session_path}", check=False).stdout
@@ -34,6 +37,10 @@ def dev_sessions():
         full, _, path = line.partition("\t")
         if is_dev_session(full):
             found.append((full, full[3:], path))
+    if found and not looked:  # Should the one that saves what they have open have been killed.
+        from common.layouts import start_keeping  # Which imports this.
+        looked.append(True)
+        start_keeping()
     return found
 
 

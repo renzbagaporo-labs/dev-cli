@@ -335,7 +335,7 @@ dev close -f feat/my-fix
 
 ## Bringing a session back
 
-When you open a worktree or the main checkout whose session ended with more in it than one shell in its folder, `dev` shows what that was and asks once:
+When you open a worktree or the main checkout whose session ended with more in it than shells in its folder (an agent, a program, another folder, a window you named, or one with several panes), `dev` shows what that was and asks once:
 
 ```text
 proj/feat had this open, by its last change of 2026-12-31 14:02:
@@ -351,7 +351,7 @@ Bring it back? [Y/n]
 ```
 
 - Enter brings it back: the windows in their order, with the names you gave them, their layout, folders, active panes and zoom. A folder that is gone becomes the worktree's.
-- `n` opens a plain session and lets the rest go, after `dev` printed the commands that go on with the agents by hand. Ctrl-C opens nothing and loses nothing.
+- `n` opens a plain session and lets the rest go. The commands that go on with the agents by hand are printed, and stand in the first pane of the new session. Ctrl-C opens nothing and loses nothing.
 - Without a terminal to ask on, as from a script, `dev` opens a plain session and says that the rest waits. The next `dev <branch>` on a terminal asks, and then adds it to the open session. `dev ls` (`to restore`, with `-l` what it is) and `dev -a` show where something waits.
 - A restore that was stopped on the way asks again and brings back what is missing.
 
@@ -362,11 +362,13 @@ What becomes of each agent:
 | Runs still, as after `tmux kill-session` | Shows it in its pane again |
 | Claude Code, Codex, Antigravity or OpenCode that ended, by `dev close -f`, a crash or a reboot | Starts it again with its conversation, name and options, as [`dev rename`](#renaming-worktrees-dev-rename) does. The model or mode you chose in it goes back to the one it was started with |
 | One in which nothing was said yet | Starts it anew with its options |
-| One whose conversation is not certain: a Claude Code moved to the background with the left arrow, a copy (`--fork-session`) without a prompt, one that still showed its list of conversations, an Antigravity on a conversation another one had open, an OpenCode without `dev`'s plugin | Opens its own list once you press Enter in the pane, or the likely conversation, which `dev` names, with `y`. OpenCode has its list only inside, as `/sessions` |
+| One whose conversation is not certain: a Claude Code moved to the background with the left arrow, a copy (`--fork-session`) without a prompt, one that still showed its list of conversations, one whose list you opened and picked nothing in, a Codex or Antigravity on a conversation another one had open, one that worked while `dev` saw no conversation of it, an OpenCode without `dev`'s plugin | Opens its own list once you press Enter in the pane, or the likely conversation, which `dev` names, with `y`. OpenCode has its list only inside, as `/sessions` |
 | One whose conversation is open in another agent, also one you started outside `dev` | Does not start it, and says where the conversation is open. An OpenCode outside `dev` is found only by the id on its command line |
 | An Antigravity whose conversation began before `dev rename` moved the worktree | Does not start it, and shows the command: it would tell its model that commands run in the old folder |
 | Any other kind, or one started with an option `dev` does not know | Opens a shell with a line that says what ran, and how to resume it where `dev` knows |
-| One you quit yourself (`/exit`, Ctrl-C, Ctrl-D) | Nothing: it is a shell |
+| One you quit yourself (`/exit`, Ctrl-C, Ctrl-D) | Nothing: it is a shell. An agent that ends without an error counts as quit when `herdr-core` goes on for five seconds more, as Antigravity and OpenCode end that way too when the machine goes down; so does one of those two that you end with `kill` |
+| One that crashed or was killed while the session went on | As one that ended, until you run something else in its pane |
+| One `dev` has no record of, as one that has run since before `dev` kept their conversations | Nothing: it is a shell. Quit it and start it again, and it is covered |
 
 - An agent is started with the variables a new login shell of yours has. What you set by hand in the old shell, or a virtualenv that was active there, is not among them. When you quit it, you are in a shell.
 - Other programs are never started. Their command line is shown above the prompt of a shell in their folder.
@@ -375,7 +377,7 @@ What becomes of each agent:
 
 How it is kept:
 
-- One background process per tmux server, `dev __keep`, looks at tmux every two seconds while a `dev` session is open, and writes only what changed. `dev` starts it when it opens a session, and it ends with the last one. It sets no tmux hooks or options, and leaves other sessions alone.
+- One background process per tmux server, `dev __keep`, looks at tmux every two seconds while a `dev` session is open, and writes only what changed. `dev` starts it when it opens a session, and it ends with the last one; when it was killed, the next `dev` command that lists sessions, such as `dev ls`, starts it again. It sets no tmux hooks or options, and leaves other sessions alone.
 - A window or pane you close is forgotten once the rest of the session has been there for five seconds more. What goes within the last seconds before the session ends comes back, as `dev` cannot tell that from a machine that shuts down.
 - It is in the file `dev-session` in git's folder for the worktree (`.git/worktrees/<id>/`, or `.git/` for the main checkout), so it goes along with `dev rename` and `dev name` and goes with `dev rm`. Only you can read it. It has the command lines of the programs that ran, which can hold secrets, but not the prompt you gave an agent there. They are shown only in your terminal: neither on the page nor in a log.
 - It needs tmux 3.2 or later. An older tmux does not tell the folder of a session, so nothing is saved.
@@ -466,7 +468,7 @@ Agents:
 
 - Idle Claude Code, Codex and OpenCode agents end, and the `dev` in their panes starts them again, in the new folder or the same folder in it, with the environment and the options they were first started with, without the prompt, and with their conversation. A model or mode you chose later in the agent is not among those options. The agent keeps the name `dev` shows, so [`dev tell`](#messages-to-agents-dev-tell) finds it as before.
 - `dev rename` first shows each agent, what it will be started with, and the end of its screen, and asks once. `--yes` skips the question; without a terminal and without `--yes`, it refuses. What is typed in an agent and not sent is lost, and so are the commands it runs in the background; in Claude Code also what arrow up offers and `/rewind` for the edits up to then. While it asks, other `dev` commands go on; everything is checked again after the answer.
-- `dev` writes nothing to the agents' own stores, but for OpenCode, which works in the folder it has for a session: `dev` has `opencode export` and `opencode import` give that session the new one. `claude --continue` and the list of `claude --resume` leave out conversations from before the rename in the new folder; `claude --resume <id>` goes on with one. `dev rename` prints that command for the latest.
+- `dev` writes nothing to the agents' own stores, but for OpenCode, which works in the folder it has for a session: `dev` has `opencode export` and `opencode import` give that session, and those of its subagents, the new one. It checks that all else is as before, but for the time of the last change, and keeps the export where it is not. `claude --continue` and the list of `claude --resume` leave out conversations from before the rename in the new folder; `claude --resume <id>` goes on with one. `dev rename` prints that command for the latest.
 - When an agent does not start again, its pane has the command to run by hand. When one does not end within 20 seconds or `herdr-core` gives no answer, nothing is renamed, and the agent should start again in its pane once it has ended. Ctrl-C in a pane that waits for `dev rename` leaves the agent ended, with the command, its options included.
 - The conversations up to the rename stay the worktree's: `dev rm` archives them with it, with commands that work in the new folder, and leaves them out of the archive of a new worktree with the old name. Three kinds do not go on fully there: Grok and Antigravity answer but have their commands run in the old folder, and OpenCode needs the `opencode import` in the command. A conversation that Claude Code branches off one from before the rename counts as run in the old folder.
 

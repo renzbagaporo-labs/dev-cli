@@ -31,17 +31,20 @@ import sys
 import time
 from pathlib import Path
 
-from common.agents import HEADLESS, TIME, hc_agents, parts_of, without_prompts
+from common.agents import HEADLESS, TIME, HcDown, hc_agents, hc_call, parts_of, without_prompts
 from common.conversations import OPEN, read as conversation
 from common.names import kind_in, program_at
 from common.renames import notes_of
-from common.runtime import ENTRY, SHELLS, Fail, commandline, held, lock_file, other_release, processes, put, same, tmux, unmarked
+from common.runtime import (
+    ENTRY, SHELLS, Fail, commandline, held, lock_file, other_release, processes, put, run, same, tmux, unmarked,
+)
 from common.sessions import is_dev_session
 from common.units import in_unit
 
 FILE = "dev-session"
 EVERY = 2
 SETTLE = 5
+SWEEP = 60  # Seconds between two looks for conversations that nothing needs any more.
 SCAN = 10  # Seconds between two looks at the processes of panes in which something is written.
 MARK = r"[0-9a-f]{8}\.\d+\.\d+"  # Of a pane dev brings back, on its command line: that of the restore, its window, its place.
 # What only runs the command it is given.
@@ -177,12 +180,12 @@ class Keeper:
                 return {**pane, **{key: what[key] for key in ("agent", "ran", "folder") if key in what}}
         if own := agents.get(look.shown(pid)):
             return {**pane, "agent": own}
-        if (own := before.get("agent")) and conversation(own):
-            return {**pane, "agent": own}  # It was ended, but not by you, who would have quit it.
         programs = look.programs(pid)
         ran = [shlex.join(without_prompt(words)) for one in programs if (at_once or one in self.seen)
                and (words := list(filter(None, commandline(one))))]
         self.seen.update(programs)
+        if not ran and (own := before.get("agent")) and conversation(own):
+            return {**pane, "agent": own}  # It was ended, but not by you, who would have quit it; and you went on with nothing else.
         return {**pane, **({"ran": ran} if ran else {})}
 
     def saved_as(self, look, one, saved, at_once=False):
@@ -193,12 +196,18 @@ class Keeper:
         shown = {agents.get(look.shown(row["pane_pid"])) for row in look.raw}
         loose = [own for own in kept["running"] if own not in shown | {*agents_in(windows)}]
         if loose:
-            try:
-                live = {terminal["labels"].get("dev.id") for terminal in hc_agents()}
-                loose = [own for own in loose if own in live]
-            except Fail:
-                loose = [own for own in loose if own in saved.get("loose", [])]
+            live = running()
+            loose = [own for own in loose if own in (saved.get("loose", []) if live is None else live)]
         return {"server": one["server"], "folder": one["folder"], "windows": windows, "loose": loose}
+
+
+def running():
+    """The ids of the agents that run; None when herdr-core does not say, as when it is down and they ended with it."""
+    try:
+        hc_call("server.status", timeout=5)
+        return {terminal["labels"].get("dev.id") for terminal in hc_agents()}
+    except (Fail, HcDown):
+        return None
 
 
 def conversations_of(name):
@@ -214,9 +223,14 @@ def agents_in(windows):
 
 
 def says(windows, folder):
-    """Whether windows are more than one shell in the folder."""
+    """Whether windows are more than shells in the folder, each in a window you gave no name."""
     panes = [pane for window in windows for pane in window["panes"]]
-    return len(panes) > 1 or any(pane.get("agent") or pane.get("ran") or not same(pane["folder"] or folder, folder) for pane in panes)
+    return any(window.get("name") or len(window["panes"]) > 1 for window in windows) or any(pane.get("agent") or pane.get("ran") or not same(pane["folder"] or folder, folder) for pane in panes)
+
+
+def within(folder, root, path):
+    """The folder, or where it is by now when it was in root, which is at path since."""
+    return str(path) + folder[len(root):] if root and f"{folder}/".startswith(f"{root}/") else folder
 
 
 def pending(path, opened):
@@ -240,11 +254,6 @@ def pending(path, opened):
             windows = [{**one, **{key: window[key] for key in ("layout", "active", "zoomed")}} if any(map(of_it, one["panes"])) else one
                        for one in windows]
     seen, found = set(), []
-
-    def moved(folder, root):
-        inside = root and f"{folder}/".startswith(f"{root}/")
-        return str(path) + folder[len(root):] if inside else folder
-
     for window in windows:
         root, panes = (left if left and any(window is one for one in left["windows"]) else last).get("folder"), []
         for pane in window["panes"]:
@@ -252,7 +261,7 @@ def pending(path, opened):
             if (own := pane.get("agent")) and (own in seen or not conversation(own)):
                 del pane["agent"]
             seen.add(own)
-            panes.append({**pane, "folder": moved(pane["folder"], root)})
+            panes.append({**pane, "folder": within(pane["folder"], root, path)})
         found.append({**window, "panes": panes})
     if left and not last:  # Its marks hold, by which what is there already is known.
         return {**left, "folder": str(path), "windows": found}
@@ -290,7 +299,7 @@ def forget(name, path):
     of agents that run or are in what is saved for the checkout at path."""
     kept = {terminal["labels"].get("dev.id") for terminal in hc_agents()}
     saved = read(path) if path else {}
-    kept |= {*agents_in(saved.get("windows", [])), *agents_in((saved.get("restore") or {}).get("windows", []))}
+    kept |= {*agents_in(saved.get("windows", [])), *saved.get("loose", []), *agents_in((saved.get("restore") or {}).get("windows", []))}
     for entry in conversations_of(name)["all"]:
         if entry.get("worktree") == name and entry["id"] not in kept:
             for file in OPEN.glob(f"{entry['id']}.json*"):
@@ -315,6 +324,7 @@ class Saving:
 
     def __init__(self):
         self.keeper, self.last, self.scanned, self.waiting = Keeper(), (None, None), 0, {}
+        self.swept = time.monotonic()
         self.once_more = False  # After a change, for a program to be seen twice.
 
     def step(self):
@@ -340,6 +350,11 @@ class Saving:
                         if saved == before:  # Else dev close has saved it, or it waits to be brought back.
                             saved.update(state)
             self.keeper.seen &= look.commands.keys()
+        if now - self.swept >= SWEEP and not self.waiting:
+            self.swept = now
+            for one in look.sessions.values():  # As of an agent that ended without a pane, or in one where you went on.
+                with contextlib.suppress(OSError, Fail):  # When herdr-core does not say which run, the next time.
+                    forget(one["full"][3:], one["folder"])
         return bool(look.sessions)
 
     def session(self, look, own, one, now):
@@ -384,12 +399,17 @@ def start_keeping():
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def cmd_keep():
-    """dev __keep: save what dev's sessions have open for as long as there is one."""
-    if not (lock := lock_for_keeping()) or os.fork():
+def cmd_keep(check=False):
+    """dev __keep: save what dev's sessions have open for as long as there is one. check has it only look once, by which the one
+    of another release tells whether this one can take over."""
+    if check:
+        Look().scan()
+        return
+    version = re.search(r"(\d+)\.(\d+)", run("tmux", "-V", check=False).stdout)  # A build of the next one, tmux next-3.8, has one too.
+    if version and tuple(map(int, version.groups())) < (3, 2) or not (lock := lock_for_keeping()) or os.fork():
         return
     with open(lock, "a") as file:
-        saving, open_ = Saving(), True
+        saving, open_, tried = Saving(), True, None
         while open_:
             deadline = time.monotonic() + 1  # One that looks whether it is held holds it for an instant.
             while True:
@@ -407,8 +427,11 @@ def cmd_keep():
                 except (OSError, Fail, ValueError, subprocess.SubprocessError):
                     pass  # As with a full disk; the next look may do.
                 time.sleep(EVERY)
-                if dev := other_release():
-                    os.execv(sys.executable, [sys.executable, str(dev), "__keep"])
+                if (dev := other_release()) and dev != tried:
+                    tried = dev
+                    with contextlib.suppress(OSError, subprocess.SubprocessError):  # One that cannot run is not taken.
+                        if not subprocess.run([sys.executable, str(dev), "__keep", "--check"], capture_output=True, timeout=30).returncode:
+                            os.execv(sys.executable, [sys.executable, str(dev), "__keep"])
             # Free first, then a last look: whoever made a session meanwhile found this one running.
             fcntl.flock(file, fcntl.LOCK_UN)
             open_ = bool(Look().sessions)

@@ -242,6 +242,47 @@ class SaveTests(RestoreCase):
         self.window("b")
         self.wait_for(lambda: len(self.windows()) == 3, "the next window")
 
+    def test_an_agent_that_crashed_is_offered_until_you_go_on_with_something_else_there(self):
+        self.dev("one")
+        name = self.agent("claude", "a")
+        self.certain(1)
+        os.kill(self.live()[name]["pid"], signal.SIGKILL)
+        self.wait_for(lambda: [one["ended"] for one in self.conversations().values() if one["ended"]], "its end")
+        time.sleep(3)
+        self.assertEqual(1, len(layouts.agents_in(self.windows())))
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "sleep 1234", "Enter")
+        self.wait_for(lambda: self.windows()[1]["panes"][0].get("ran") == ["sleep 1234"], "the program")
+        self.assertEqual([], layouts.agents_in(self.windows()))
+
+    def test_an_agent_without_a_pane_is_not_forgotten_while_herdr_core_is_down(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.certain(1)
+        [own] = self.ids().values()
+        self.sh("tmux", "kill-window", "-t", f"={self.full('proj/one')}:a")
+        self.wait_for(lambda: self.saved().get("loose") == [own], "it to be saved without a pane")
+        status = self.hc_said("server.status")
+        for pid in (*(t["pid"] for t in self.hc_live()), *(one["pid"] for one in (status, *status["holders"]))):
+            os.kill(pid, signal.SIGKILL)
+        self.sh("tmux", "new-window", "-d", "-t", f"={self.full('proj/one')}:")
+        self.wait_for(lambda: len(self.windows()) == 2, "the next look")
+        time.sleep(6)
+        self.assertEqual([own], self.saved()["loose"])
+
+    def test_plain_shells_are_not_asked_about_and_any_dev_brings_dev_keep_back(self):
+        self.dev("one")
+        for _ in range(2):
+            self.sh("tmux", "new-window", "-t", f"={self.full('proj/one')}:", "-c", str(self.wt("one")))
+        self.wait_for(lambda: len(self.windows()) == 3, "the windows")
+        for pid in self.running("__keep"):
+            os.kill(int(pid), signal.SIGKILL)
+        self.wait_for(lambda: not self.running("__keep"), "it to be gone")
+        self.dev("ls")
+        self.wait_for(lambda: self.running("__keep"), "it to be back")
+        self.go_down()
+        self.assertNotIn("to restore", self.dev("ls"))
+        self.assertNotIn("open before", self.dev("one"))
+
     def test_one_dev_keep_looks_and_it_ends_with_the_last_session(self):
         self.dev("one")
         self.dev("two")
@@ -377,6 +418,7 @@ class RestoreTests(RestoreCase):
         self.reopen()
         self.back(ids)
         self.assertEqual(self.starts()[0]["own"], self.starts()[1]["own"])
+        self.wait_for(lambda: not self.sh("pgrep", "-f", f"{self.root}/bin/herdr-core attach {name}$", check=False).returncode, "its pane")
         pid = self.live()[name]["pid"]
         self.sh("tmux", "kill-session", "-t", f"={self.full('proj/one')}")
         self.assertIn("proj-claude-one-1: runs still", self.reopen())
@@ -404,12 +446,16 @@ class RestoreTests(RestoreCase):
         self.wait_for(lambda: len(self.windows()) == 1, "the plain session to be saved")
         terminal = self.asked()
         terminal.type("n\n")
-        self.wait_for(lambda: "Enter opens the session" in terminal.text(), "the commands")
-        self.assertIn(f"cd {self.wt('one')} && claude --resume {self.starts()[0]['own']} --verbose", terminal.text())
-        terminal.type("\n")
         self.wait_for(lambda: self.client_session() == "proj/one", "the session")
+        self.assertIn(f"cd {self.wt('one')} && claude --resume {self.starts()[0]['own']} --verbose", terminal.text())
         self.assertEqual((1, {}, False), (len(self.panes()), self.conversations(), "restore" in self.saved()))
         self.assertEqual(1, len(self.starts()))
+        # In a session that is made then, the first pane has it too, where it does not scroll away.
+        self.agent("claude --verbose")
+        self.certain(1)
+        self.go_down()
+        self.reopen("n\n")
+        self.wait_for(lambda: self.full("proj/one") and f"claude --resume {self.starts()[1]['own']} --verbose" in self.screens().replace("\n", ""), "it there")
 
     def test_dev_a_tells_that_something_waits_and_asks_once_it_is_chosen(self):
         self.dev("one")
@@ -530,6 +576,107 @@ class RestoreTests(RestoreCase):
         self.wait_for(lambda: "Enter opens Antigravity's own list, y this one" in self.screens(), "the question")
         self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "Enter")
         self.wait_for(lambda: [start["args"] for start in self.starts()[1:]] == [["--no-server", "--sandbox", "agentview"]], "the list")
+
+    def test_what_runs_still_keeps_its_options_for_the_times_after(self):
+        self.dev("one")
+        (self.wt("one") / "sub/.dev").mkdir(parents=True)
+        for line in ("codex -s read-only", "claude --model opus"):
+            self.agent(line)
+        self.certain(2)
+        ids, options = self.ids(), {"codex": ["-s", "read-only"], "claude": ["--model", "opus"]}
+        for _ in range(2):
+            self.sh("tmux", "kill-server")
+            self.reopen()
+            self.back(ids)
+            self.certain(2)
+            time.sleep(1.5)
+            self.assertEqual(options, {one["kind"]: one["args"] for one in self.conversations().values()})
+        self.assertEqual(2, len(self.starts()))
+        self.go_down()
+        self.reopen()
+        self.back(ids)
+        for start in self.starts()[2:]:
+            self.assertEqual(options[start["kind"]], start["args"][-2:])
+        self.certain(2)
+        self.sh("tmux", "kill-server")
+        self.reopen()
+        self.back(ids)
+        self.wait_for(lambda: len(self.sh("pgrep", "-f", f"{self.root}/bin/herdr-core attach", check=False).stdout.split()) == 2, "their panes")
+        self.dev("rename", "one", "two", "--yes")
+        self.wait_for(lambda: len(self.starts()) == 6 and self.ids() == ids, "both to start again")
+        for start in self.starts()[4:]:
+            self.assertEqual(options[start["kind"]], start["args"][-2:])
+
+    def test_a_list_in_which_you_picked_nothing_is_not_taken_for_a_new_conversation(self):
+        self.dev("one")
+        for line in ("agy --sandbox", "opencode --agent build"):
+            self.agent(line, line.partition(" ")[0])
+        self.certain(2)
+        own = {start["kind"]: start["own"] for start in self.starts()}
+        self.go_down()
+        for file in (self.home / ".local/share/dev-cli/conversations").glob("*.json"):
+            entry = json.loads(file.read_text())
+            file.write_text(json.dumps({**entry, "session": None, "why": "lost", "last": {"session": entry["session"], "time": ""}}))
+        for number in (1, 2):
+            (self.wt("one") / ".dev/fresh").touch()  # So OpenCode shows none either.
+            self.assertEqual(2, self.reopen(size=(40, 200)).count("not certain which conversation it was in"))
+            self.wait_for(lambda: self.screens().count("Enter opens") == 2, "the questions")
+            for kind in own:
+                self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:{kind}", "Enter")
+            self.wait_for(lambda: len(self.starts()) == 2 + 2 * number, "both lists")
+            time.sleep(2.5)
+            self.assertEqual({kind: (None, "list", one) for kind, one in own.items()},
+                             {one["kind"]: (one["session"], one["why"], (one["last"] or {}).get("session")) for one in self.conversations().values()})
+            self.go_down()
+
+    def test_an_agent_that_ends_as_if_quit_while_all_goes_down_comes_back(self):
+        self.dev("one")
+        for kind in ("agy", "opencode"):
+            self.agent(kind, kind)
+        self.certain(2)
+        ids, status = self.ids(), self.hc_said("server.status")
+        for terminal in self.hc_live():
+            os.kill(terminal["pid"], signal.SIGTERM)
+        self.wait_for(lambda: all(one["ended"] for one in self.conversations().values()), "both to have ended")
+        self.assertEqual({0}, {one["ended"]["exit_code"] for one in self.conversations().values()})
+        for one in (status, *status["holders"]):
+            os.kill(one["pid"], signal.SIGTERM)
+        self.go_down()
+        time.sleep(6)
+        self.assertEqual(2, self.reopen(size=(40, 200)).count("goes on with its conversation"))
+        self.back(ids)
+
+    def test_the_first_window_can_have_any_folder_and_the_session_stays_the_worktrees(self):
+        self.dev("one")
+        (self.wt("one") / "sub").mkdir()
+        self.window("later")
+        for folder in (self.wt("one") / "sub", self.main, self.wt("one") / "gone"):
+            folder.mkdir(exist_ok=True)
+            first = self.sh("tmux", "list-panes", "-s", "-t", f"={self.full('proj/one')}", "-F", "#{pane_id}").stdout.split()[0]
+            self.sh("tmux", "send-keys", "-t", first, f"cd {folder}", "Enter")
+            self.wait_for(lambda: self.windows() and self.windows()[0]["panes"][0]["folder"] == str(folder) and len(self.windows()) == 2, "it to be saved")
+            for _ in range(2):
+                self.go_down()
+                if folder.name == "gone" and folder.exists():
+                    folder.rmdir()
+                at = str(folder if folder.exists() else self.wt("one"))
+                self.reopen()
+                self.wait_for(lambda: self.full("proj/one") and "restore" not in self.saved() and self.windows() and self.panes()[0][4] == [(at, "1")],
+                              f"it in {at}")
+                self.assertEqual(str(self.wt("one")), self.sh("tmux", "display-message", "-p", "-t", f"={self.full('proj/one')}:", "#{session_path}").stdout.strip())
+                self.assertFalse((self.main / ".git/dev-session").exists())
+
+    def test_a_shell_brought_back_ends_what_writes_to_a_closed_pipe(self):
+        self.dev("one")
+        self.window("mine", line="python3 -c 'import time; time.sleep(99)' $(printf '\\033[31m')")
+        self.wait_for(lambda: len(self.windows()) == 2 and self.windows()[1]["panes"][0].get("ran"), "the window")
+        self.go_down()
+        self.reopen()
+        self.wait_for(lambda: self.full("proj/one") and len(self.panes()) == 2 and "restore" not in self.saved(), "it")
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:mine", "sh -c 'trap - PIPE; kill -PIPE $$; echo ignored' ; echo ended $?", "Enter")
+        self.wait_for(lambda: re.search(r"ended \d+", self.screens()), "the answer")
+        self.assertNotRegex(self.screens(), "(?m)^ignored")
+        self.assertIn("\\x1b[31m", self.screens())
 
     def test_what_came_back_is_renamed_and_comes_back_again_as_any_other(self):
         self.dev("one")
