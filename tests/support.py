@@ -298,7 +298,7 @@ class DevCase(unittest.TestCase):
         self.git("pull", "-q")
 
     def attach(self, name):
-        """A tmux client on a pseudo-terminal, attached to the session name."""
+        """A tmux client on a pseudo-terminal, attached to the session name; the function that types text in it."""
         pid, fd = pty.fork()
         if pid == 0:
             try:
@@ -324,6 +324,7 @@ class DevCase(unittest.TestCase):
 
         self.addCleanup(close)
         self.wait_for(lambda: self.client_session() == name, f"a client on {name}")
+        return lambda text: os.write(fd, text.encode())
 
     def client_session(self):
         """The client's session, without the key dev puts in front."""
