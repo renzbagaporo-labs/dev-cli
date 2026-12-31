@@ -62,7 +62,7 @@ def cmd_rename(names, yes):
     print(f"dev: {session(main, doing['old'])} is now {session(main, doing['new'])}, in {doing['new']}, on branch {doing['to']}"
           if moves else f"dev: the branch of {doing['new']} is now {doing['to']}")
     if ended:
-        print(f"dev: {', '.join(ended)} start again in their panes")
+        print(f"dev: {', '.join(ended)} should start again in their panes")
     if moves:
         advise(main, doing, file)
     remote(main, doing)

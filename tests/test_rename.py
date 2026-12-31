@@ -299,6 +299,14 @@ class RenameTests(RenameCase):
         for cwd in (self.wt("old"), self.wt("old") / "sub"):
             self.assertIn("not in a git repository", self.dev("rename", "new", cwd=cwd, ok=False))
 
+    def test_a_worktree_whose_main_checkout_moved_is_told_so_where_git_names_it_by_a_relative_path(self):
+        self.dev("old")
+        self.relative("old")
+        (self.wt("old") / "sub").mkdir()
+        self.main.rename(self.root / "moved")
+        for cwd in (self.wt("old"), self.wt("old") / "sub"):
+            self.assertIn("cannot find its repository, whose main checkout moved", self.dev("rename", "new", cwd=cwd, ok=False))
+
     def test_an_empty_name_refuses(self):
         self.dev("old")
         for names in (("",), ("old", ""), ("", "new")):
@@ -512,7 +520,7 @@ class AgentTests(RenameCase):
         out = self.dev("rename", "old", "new", "--yes")
         self.back([claude, other], "proj/new")
         self.assert_named("new")
-        self.assertRegex(out, rf"dev: proj-claude-old-1, proj-{'claude-old-2' if OTHER == 'claude' else 'codex-job-'}\w* start again in their panes")
+        self.assertRegex(out, rf"dev: proj-claude-old-1, proj-{'claude-old-2' if OTHER == 'claude' else 'codex-job-'}\w* should start again in their panes")
         self.assertNotIn("VIRTUAL_ENV", out)
         latest = [one["own"] for one in first if one["kind"] == "claude"][-1]
         self.assertIn(f"  claude --resume {latest}\n", out)
