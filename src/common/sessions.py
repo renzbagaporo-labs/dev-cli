@@ -254,18 +254,9 @@ def running(pid, command, commands, besides, own):
     if not children and command.lstrip("-") in SHELLS:
         return []
     if not commands:
-        if not children and "ython" in command and of_dev(args := run("ps", "-o", "args=", "-p", pid, check=False).stdout.strip()) != args:
-            command = run("ps", "-o", "comm=", "-p", pid, check=False).stdout.strip()  # What it calls itself, where the system lets it.
-            command = "dev" if "ython" in command else command
         return [line.partition(" ")[2] for line in children] or [command]
     pids = ",".join(line.partition(" ")[0] for line in children) or pid
-    return [of_dev(line) for line in run("ps", "-o", "args=", "-p", pids, check=False).stdout.strip().splitlines()] or [command]
-
-
-def of_dev(line):
-    """A command line as it is to be shown: in words for a dev that starts an agent, as it does while no agent runs there yet."""
-    starts = re.match(r"\S*[Pp]ython\S* \S*/dev __(?:agent (\w+)|back )", line)
-    return line if not starts else f"dev, which starts {starts[1]}" if starts[1] else "dev, which brings back what was here, or asks you about it"
+    return run("ps", "-o", "args=", "-p", pids, check=False).stdout.strip().splitlines() or [command]
 
 
 def managed_sessions():
