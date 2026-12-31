@@ -52,7 +52,7 @@ from common.names import (
     opencode_db, opencode_sessions, opencode_shown,
 )
 from common.renames import notes_of, read_notes
-from common.runtime import DATA, ENTRY, Fail, commandline, processes, put, same
+from common.runtime import DATA, ENTRY, Fail, commandline, processes, put, refuse, same
 
 OPEN = DATA / "conversations"
 EVERY = 1  # Seconds between two looks at what no event of herdr-core tells.
@@ -188,6 +188,12 @@ def jobs_in(path):
     """[(job, name)] of the sessions Claude Code runs in its background in the worktree at path."""
     return [(job, clean(own.get("name") or "no name")) for job, own in claude_jobs().items()
             if f"{own.get('cwd')}/".startswith(f"{os.path.realpath(path)}/")]
+
+
+def refuse_jobs(path):
+    """Fail while Claude Code runs sessions in its background in the worktree at path, which is to go from there."""
+    refuse("\n".join(f"claude attach {job}   # {name}: this shows it\nclaude stop {job}     # and this ends it; its conversation stays" for job, name in jobs_in(path)),
+           f"Claude Code runs on in the background in {path}, and would go on in a folder that is not there; end it first:")
 
 
 def left_running(path):

@@ -376,7 +376,7 @@ What becomes of each agent:
 | Runs still, as after `tmux kill-session` | Shows it in its pane again |
 | Claude Code, Codex, Antigravity or OpenCode that ended, by `dev close -f`, a crash or a reboot | Starts it again with its conversation, name and options, as [`dev rename`](#renaming-worktrees-dev-rename) does. The model or mode you chose in it goes back to the one it was started with |
 | One in which nothing was said yet | Starts it anew with its options |
-| A Claude Code moved to the background with the left arrow that runs on there | Does not start it, and shows the `claude attach <id>` that gets it back. Claude Code keeps such a session running by itself, also when `dev close -f` or `dev rm` ends the agent; both say so, and so does `dev ls` |
+| A Claude Code moved to the background with the left arrow that runs on there | Does not start it, and shows the `claude attach <id>` that gets it back. Claude Code keeps such a session running by itself, also when `dev close -f` ends the agent, which says so, and so does `dev ls`. `dev rename` and `dev rm` refuse while one runs in the worktree |
 | One whose conversation is not certain: a Claude Code moved to the background that runs there no more, for which `dev` offers the conversation it went on with there, a copy (`--fork-session`) without a prompt, one that still showed its list of conversations, one whose list you opened and picked nothing in, a Codex or Antigravity on a conversation another one had open, one that worked while `dev` saw no conversation of it, an OpenCode without `dev`'s plugin | Opens its own list once you press Enter in the pane, or the likely conversation, which `dev` names, with `y`. OpenCode has its list only inside, as `/sessions` |
 | One whose conversation is open in another agent, also one you started outside `dev` | Does not start it, and says where the conversation is open. An OpenCode outside `dev` is found only by the id on its command line |
 | An Antigravity whose conversation began before `dev rename` moved the worktree | Does not start it, and shows the command: it would tell its model that commands run in the old folder |
@@ -504,6 +504,7 @@ Reasons `dev rename` refuses, all before anything changes:
 | Something inside it | Submodules fetched there, which git cannot move, or another git worktree in the folder |
 | The name | None git takes for a branch, in the way of another branch (`feat` and `feat/x`), or taken by a branch, folder, worktree, or session, or by an agent that runs on; where the file system does not tell case apart, also in another case |
 | A program in a pane | Anything but an idle shell and the agents |
+| A Claude Code that runs on in its background | It would go on in the old folder. `claude attach <id>` shows it, and `claude stop <id>` ends it and keeps its conversation |
 | An agent that cannot come back | Any other than Claude Code, Codex and OpenCode. Antigravity would go on with its conversation, and tell its model that commands run in the old folder; one that is not idle, or whose conversation is not certain, as of a Claude Code that was moved to the background with the left arrow, or, on macOS, of a Codex whose terminal title you set yourself; one whose pane was closed or shows it by `dev __attach`; one from before the main checkout was moved; one started with an option `dev` does not know, or that names the old folder, also as `../<old>`. Each is listed with the way on |
 | Run by an agent | `dev rename` is for you to run in a shell |
 
@@ -539,6 +540,7 @@ Reasons `dev rm` refuses:
 | Unpushed submodule commits | Recursive submodule commits not reachable from any remote branch or tag |
 | Unreachable `HEAD` commits | Commits on `HEAD` not reachable from any branch, remote branch, or tag |
 | Busy session | Any pane running more than an idle shell (commands, scripts, background jobs; in `dev rm`'s own pane, anything besides `dev` and its ancestors) or any [agent](#which-agents-there-are), also while the session is closed; each is listed by `window.pane` and command line, or name and state |
+| A Claude Code that runs on in its background | Any in the worktree, listed with `claude attach <id>`, which shows it, and `claude stop <id>`, which ends it and keeps its conversation. No option of `dev rm` skips this |
 | Not managed by `dev` | Main checkout or a worktree not locked with `dev`'s lock reason |
 | Foreign worktree | In a copy of a main checkout, a worktree whose `.git` points to the original repository |
 | Branch mismatch | Worktree matched by folder name has a different branch checked out (unless addressed by folder name that is not a local branch) |

@@ -719,7 +719,9 @@ class RestoreTests(RestoreCase):
         [first], [terminal] = [start["own"] for start in self.starts()], self.live().values()
         now, job = "11111111-2222-3333-4444-555555555555", "4de0a4b6"
         record = self.home / f".claude/sessions/{terminal['pid']}.json"
-        with subprocess.Popen(["sleep", "99"]) as runs:
+        with subprocess.Popen(["claude", "99"], executable=shutil.which("sleep")) as runs, subprocess.Popen(["sleep", "99"]) as other:
+            self.addCleanup(other.kill)  # One that has the number of a Claude Code that is gone, where nothing else tells.
+            self.write(f".claude/sessions/{other.pid}.json", {"pid": other.pid, "sessionId": "gone", "kind": "bg", "jobId": "0ld", "cwd": str(self.wt("one"))})
             self.addCleanup(runs.kill)
             self.write(f".claude/sessions/{runs.pid}.json", {"pid": runs.pid, "sessionId": now, "kind": "bg", "jobId": job, "name": "the login", "cwd": str(self.wt("one"))})
             self.write(f".claude/jobs/{job}/state.json", {"sessionId": now, "movedFromSessionId": first})
@@ -736,7 +738,15 @@ class RestoreTests(RestoreCase):
                 self.wait_for(lambda: f"cd {self.wt('one')} && claude attach {job}" in self.screens(), "the command")
                 self.write(f".claude/projects/-one/{now}.jsonl", {"type": "user", "message": {"content": "hi"}})
                 self.go_down()
+            # It would go on in a folder that is not there.
+            before = self.git("worktree", "list", "--porcelain").stdout
+            for args in (("rename", "one", "two", "--yes"), ("rm", "one"), ("rm", "-D", "one")):
+                said = self.dev(*args, ok=False)
+                self.assertIn(f"claude attach {job}   # the login: this shows it\nclaude stop {job}  ", said)
+                self.assertNotIn("0ld", said)
+            self.assertEqual((before, True), (self.git("worktree", "list", "--porcelain").stdout, (self.wt("one") / ".dev").is_dir()))
             runs.kill()
+            other.kill()
         self.reopen(size=(40, 200))
         self.wait_for(lambda: "y this one" in self.screens(), "the question")
         self.assertEqual(1, len(self.starts()))

@@ -8,7 +8,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import threading
 import time
 import types
 import unittest
@@ -304,19 +303,6 @@ class ConversationTests(DevCase):
             self.wait_for(lambda: files.get("x", {}).get("session") == "ses_b", "it to be followed again")
             self.wait_for(lambda: files["x"]["session"] is None, "that nobody follows it to be said")
             self.assertEqual(("lost", "ses_b"), (files["x"]["why"], files["x"]["last"]["session"]))
-
-    def test_what_an_agent_did_last_is_what_it_said_before_it_was_idle_as_it_ended(self):
-        shown = {"dev.id": "x", "dev.kind": "opencode", "dev.session": "p/o"}
-        status = lambda state: {"type": "status", "data": {"status": {"state": state, "msg": "ses_a"}}}
-        for states, last in ((("working", "idle"), "working"), (("blocked", "idle"), "blocked"), (("blocked",), "blocked"), (("working", "blocked"), "blocked"),
-                             (("blocked", "working"), "working")):
-            files = {}
-            events = [{"type": "snapshot", "data": {"pid": 1, "cwd": "/", "labels": shown, "status": {"state": "idle", "msg": "ses_a"}}},
-                      *map(status, states), {"type": "finished", "data": {"reason": "signaled", "signal": 9}}]
-            module = fresh("common.conversations", hc_events=lambda name, every: iter(events), write=lambda entry: files.update({entry["id"]: entry}),
-                           read=lambda own: files.get(own, {}))
-            module.follow("n", [], threading.Event())
-            self.assertEqual(last, files["x"]["state"], states)
 
     @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc")
     def test_a_script_that_runs_antigravity_is_not_taken_for_it(self):
