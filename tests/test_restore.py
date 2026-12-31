@@ -517,7 +517,7 @@ class RestoreTests(RestoreCase):
             self.go_down()
             self.assertIn("with what ran there, which is not started: sleep 4321", self.reopen())
             self.wait_for(lambda: "not started again:\n\n  sleep 4321" in self.screens() and "restore" not in self.saved(), "it to be back")
-            time.sleep(layouts.EVERY + 1)
+            time.sleep(layouts.SETTLE + 2 * layouts.EVERY)
             self.assertEqual([None, ["sleep 4321"], None], ran())
         self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:web", "sleep 1234", "Enter")
         self.wait_for(lambda: ran()[1] == ["sleep 1234"], "the other program")
