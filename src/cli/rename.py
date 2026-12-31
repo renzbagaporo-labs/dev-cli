@@ -28,6 +28,8 @@ ENDS = 20  # Seconds an agent has to end in.
 def cmd_rename(names, yes):
     if caller():
         raise Fail("dev rename is for the developer to run in a shell, as it ends the worktree's agents and starts them again")
+    if not all(names):
+        raise Fail("a name for dev rename is empty")
     main = require_repo("dev rename")
     file, doing = which(main, names[0] if len(names) == 2 else "", names[-1])
     stopped, moves, asked, ended = "commit" in doing, doing["old"] != doing["new"], [], []

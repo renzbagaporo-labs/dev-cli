@@ -274,6 +274,18 @@ class RenameTests(RenameCase):
         self.assert_named("new")
         self.assertEqual("", self.git("status", "--porcelain", where=self.wt("new")).stdout)
 
+    def test_an_empty_name_refuses(self):
+        self.dev("old")
+        for names in (("",), ("old", ""), ("", "new")):
+            with self.subTest(names=names):
+                self.refused(*names, says="dev: a name for dev rename is empty")
+        # Also where one name is enough.
+        self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"),
+                f"{sys.executable} {DEV} rename '' new > {self.root}/said 2>&1; echo done >> {self.root}/said", "Enter")
+        self.wait_for(lambda: (self.root / "said").exists() and "done" in (self.root / "said").read_text(), "dev rename")
+        self.assertIn("is empty", (self.root / "said").read_text())
+        self.assert_named("old")
+
     def test_what_is_in_the_way_of_the_name_refuses(self):
         self.dev("old")
         for name, says in (("a..b", "no name git takes"), ("HEAD", "no name git takes"), ("main", "a branch main already"), ("main/x", "beside main"),
