@@ -773,7 +773,7 @@ def meet(method, given):
         [first] = self.starts()
         self.wait_for(lambda: "you stopped it" in self.screen(pane), "it to say so")
         [line] = re.findall(r"^  cd \S+ && opencode (.*?) *$", self.screen(pane), re.M)
-        self.assertIn("to restore: 1 window, 1 agent", self.dev("ls", "-l"))
+        self.assertIn("to restore: 1 window, 1 agent", self.ls()["proj/new"]["state"])
         self.start_agent(pane, kind=f"opencode {line}")
         self.assertEqual((first["own"], str(self.wt("new"))), tuple(self.starts()[-1][key] for key in ("own", "works")))
         self.assertNotIn("to restore", self.ls()["proj/new"]["state"])
@@ -784,7 +784,7 @@ def meet(method, given):
         [first] = self.starts()
         self.assertIn("dev new has it go on", self.dev("old", ok=False))
         self.assertFalse(self.wt("old").exists())
-        self.assertIn("to restore: 1 window, 1 agent", self.dev("ls", "-l"))
+        self.assertIn("to restore: 1 window, 1 agent", self.ls()["proj/new"]["state"])
         self.assertIn("goes on with its conversation", self.dev("ls", "-l"))
         (self.home / ".profile").write_text(f"export PATH={self.root / 'bin'}:$PATH\n")
         terminal = Terminal(self, sys.executable, str(DEV), "new")
@@ -801,7 +801,7 @@ def meet(method, given):
         self.start_agent(pane, kind="opencode")
         with contextlib.closing(sqlite3.connect(self.home / ".local/share/opencode/opencode.db")) as db:
             self.assertEqual([(str(self.wt("new")),)], db.execute("SELECT directory FROM session WHERE id = ?", [first["own"]]).fetchall())
-        self.assertIn("to restore: 1 window, 1 agent", self.dev("ls", "-l"))
+        self.assertIn("to restore: 1 window, 1 agent", self.ls()["proj/new"]["state"])
 
     def test_an_agent_that_starts_again_has_not_ended_by_the_time_another_can_start(self):
         self.dev("old")

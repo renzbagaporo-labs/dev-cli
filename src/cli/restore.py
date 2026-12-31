@@ -1,6 +1,8 @@
 """Bringing back what a session had open when it ended, once you say so as you open it again."""
 
+import base64
 import contextlib
+import itertools
 import json
 import os
 import re
@@ -9,7 +11,6 @@ import select
 import shlex
 import subprocess
 import sys
-import tempfile
 import textwrap
 import time
 from pathlib import Path
@@ -34,15 +35,11 @@ PICKS = {"claude": lambda given: ["--resume", *given], "codex": lambda given: ["
 
 def left_at(own, does):
     """What the agent did last, to be said after what is done for it, does, as how has that; "" where nothing tells."""
-    ended = {"working": "was at work when it ended", "blocked": "was waiting for your answer when it ended"}
-    more = ended.get(state_at_end(own)) if does != "shown" else ""
+    cut = {"working": "was at work when it was cut off", "blocked": "was waiting for your answer when it was cut off"}
+    if conversation(own).get("session"):
+        cut["idle"] = "had finished"
+    more = cut.get(conversation(own).get("state")) if does != "shown" else ""
     return f"; {more}" if more else ""
-
-
-def state_at_end(own):
-    """What the agent did last, None for one in which nothing was said, which did nothing."""
-    entry = conversation(own)
-    return entry.get("state") if entry.get("session") != "" else None
 
 
 def how(own, path, taken=()):
@@ -122,6 +119,20 @@ def called(own):
     return name if name.startswith(by_it) else by_it  # With its number, where two are called the same.
 
 
+def splits(layout):
+    """How a window is split, by its layout as tmux has it, in words with the numbers of its panes: "1 beside (2 above 3)"."""
+    numbers, words, at = itertools.count(1), [""], 0
+    for part in re.findall(r"\d+x\d+,\d+,\d+(?:,\d+)?|[{}\[\]]", layout.partition(",")[2]):
+        if part in "{[":
+            words.append("")
+        elif part in "}]":
+            inner = f" {'beside' if part == '}' else 'above'} ".join(words.pop().split("\0")[1:])
+            words[-1] += f"({inner})" if words[1:] else inner
+        else:
+            words[-1] += "\0" + (str(next(numbers)) if part.count(",") == 3 else "")
+    return words[0].lstrip("\0")
+
+
 def described(waits, path, by_hand=False):
     """The lines that say what would be brought back; by_hand has the commands that go on with the agents, and those of the
     programs whole."""
@@ -134,7 +145,8 @@ def described(waits, path, by_hand=False):
         name, several = clean(window["name"]), len(window["panes"]) > 1
         first = f"{window.get('index', '-' if any('index' in one for one in waits['windows']) else number):>3}  "
         if several:
-            wrapped(f"{name + ': ' if name else ''}{len(window['panes'])} panes:", first)
+            how_split = splits(window["layout"])
+            wrapped(f"{name + ': ' if name else ''}{len(window['panes'])} panes{how_split and f', {how_split}'}:", first)
         for at, pane in enumerate(window["panes"], 1):
             head = f"{name}: " if name and not several else ""
             first, indent = (f"     {at}  ", " " * 10) if several else (first, " " * 7)
@@ -159,7 +171,7 @@ def described(waits, path, by_hand=False):
                 wrapped(f"{head}a shell{where}: {said}; its own list has the conversation", first, indent)
                 if by_hand:
                     lines.append(f"{indent}cd {shlex.quote(folder_of(pane, path))} && {command}")
-                lines += [f"{indent}{shown(line)}" for line in pane.get("ran", ()) if not (by_hand and agent_on(line))]
+                lines += [f"{indent}{shown(line)}" for line in pane.get("ran", ())]
             elif pane.get("ran"):
                 wrapped(f"{head}a shell{where}, with what ran there{'' if by_hand else ', which is not started'}:", first, indent)
                 lines += [f"{indent}{line if by_hand or len(line) < columns - 11 else line[:columns - 14] + '...'}" for line in map(shown, pane["ran"])]
@@ -178,10 +190,10 @@ def minute(time_):
 
 
 def did(windows):
-    """Which of the agents in windows had not finished, where that is known: 1 was at work, 2 waited for your answer."""
-    found = [state_at_end(own) for own in agents_in(windows)]
+    """What the agents in windows last did, for those of which it is known: 1 was at work, 2 had finished."""
+    found = [conversation(own).get("state") for own in agents_in(windows)]
     return ", ".join(f"{found.count(state)} {words}" for state, words in (
-        ("working", "was at work"), ("blocked", "waited for your answer")) if state in found)
+        ("working", "was at work"), ("blocked", "waited for your answer"), ("idle", "had finished")) if state in found)
 
 
 def folder_of(pane, path):
@@ -241,29 +253,13 @@ def opened(name, path, said=""):
             waited = bring_back(full, path)
             forget(name, path)
             if waited:
-                told[full] = f"dev: {' and '.join(waited)} waited for your answer when this ended"
+                told[full] = f"dev: {' and '.join(waited)} waited for your answer when this was cut off"
             return full
         lines = by_hand(waits, path) if said == "no" and (waits := pending(path, bool(keyed(name)))) else ""
         if lines:
             print(lines)
-        files = []
-
-        def tells(waits):
-            """Has the first pane say it too, from a file, as tmux takes no long command line."""
-            if not lines:
-                return ()
-            number, file = tempfile.mkstemp(prefix="told-", dir=DATA)
-            files.append(file)
-            with open(number, "w", encoding="utf-8", errors="surrogateescape") as out:
-                out.write(lines)
-            return ["--", sys.executable, str(ENTRY), "__told", file]
-
-        try:
-            full = made_session(name, path, tells)
-        except BaseException:
-            for file in files:
-                Path(file).unlink(missing_ok=True)
-            raise
+        full = made_session(name, path, lambda waits: [
+            "--", sys.executable, str(ENTRY), "__told", base64.urlsafe_b64encode(lines.encode()).decode()] if lines else ())
         waits = pending(path, True)
         if waits and said == "no":
             with changed(path) as saved:
@@ -305,14 +301,10 @@ def by_hand(waits, path):
         "\n".join(described(waits, path, by_hand=True)) + "\n"
 
 
-def cmd_told(file):
-    """dev __told <file>: in a session's first pane, what dev said before it opened that, which the file has and which goes with
-    this, and then a shell as tmux has it."""
+def cmd_told(said):
+    """dev __told <base64>: in a session's first pane, what dev said before it opened that, and then a shell as tmux has it."""
     name_process("dev")
-    with contextlib.suppress(OSError):
-        said = Path(file).read_text(encoding="utf-8", errors="surrogateescape")
-        Path(file).unlink()
-        print(said.encode(errors="replace").decode(), flush=True)
+    print(base64.urlsafe_b64decode(said).decode(), flush=True)
     shell()
 
 
@@ -409,8 +401,8 @@ def cmd_back(path, mark):
     if kind := lost_in(pane):
         said, command = lost(pane, kind)
         print(f"dev: {said}. Its own list has the conversation:\n\n  {command}\n")
-    if ran := [line for line in pane.get("ran", ()) if not agent_on(line)]:
-        print("dev: this ran here, and is not started again:\n\n" + "\n".join(f"  {shown(line)}" for line in ran) + "\n")
+    if pane.get("ran"):
+        print("dev: this ran here, and is not started again:\n\n" + "\n".join(f"  {shown(line)}" for line in pane["ran"]) + "\n")
     if pane.get("agent"):
         try:
             with window_named(conversation(pane["agent"]).get("kind") or "dev"):

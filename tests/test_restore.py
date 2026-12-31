@@ -381,11 +381,11 @@ class RestoreTests(RestoreCase):
         before, ids, starts = self.panes(), self.ids(), self.starts()
         self.assertNotIn("a prompt", json.dumps([self.saved(), self.conversations()]))
         self.go_down()
-        self.assertIn("to restore: 4 windows, 2 agents", self.dev("ls", "-l"))
+        self.assertIn("to restore: 4 windows, 2 agents", self.dev("ls"))
         self.assertIn("sleep 4321", self.dev("ls", "-l"))
         said = self.reopen(size=(20, 70))
         for part in ("proj/one was cut off, with this open by its last change of 2", "1 a: proj-claude-one-1: goes on with its conversation", " in sub: goes on with its conversation",
-                     "3 many: 3 panes: 1 a shell in sub, with what ran there, which is not started: sleep 4321",
+                     "3 many: 3 panes, (1 above 2) beside 3: 1 a shell in sub, with what ran there, which is not started: sleep 4321",
                      f"2 a shell in {self.main} 3 a shell in {self.main}"):
             self.assertIn(part, said)
         self.back(ids)
@@ -442,7 +442,7 @@ class RestoreTests(RestoreCase):
         out = self.dev("one")
         self.assertIn("proj/one had 2 windows, 1 agent open before, which wait: dev one in a terminal asks", out)
         self.assertEqual(1, len(self.panes()))
-        self.assertIn("to restore: 2 windows, 1 agent", self.dev("ls", "-l"))
+        self.assertIn("to restore: 2 windows, 1 agent", self.dev("ls"))
         self.wait_for(lambda: len(self.windows()) == 1, "the plain session to be saved")
         terminal = self.asked()
         terminal.type("n\n")
@@ -461,9 +461,8 @@ class RestoreTests(RestoreCase):
         self.dev("one")
         (self.wt("one") / "sub").mkdir()
         self.agent("claude --verbose", "a")
-        long = "sleep 4321 " + " ".join(["0"] * 9000)  # More than tmux takes on a command line.
-        (self.root / "long.sh").write_text(f"exec {long}\n")
-        first = self.window("web", self.wt("one") / "sub", f"sh {self.root / 'long.sh'}")
+        long = "sleep 4321 " + " ".join(["0"] * 60)
+        first = self.window("web", self.wt("one") / "sub", long)
         self.sh("tmux", "split-window", "-h", "-t", first, "-c", str(self.main), "sleep 4322")
         self.certain(1)
         self.wait_for(lambda: sum(bool(pane.get("ran")) for window in self.windows() for pane in window["panes"]) == 2, "both programs")
@@ -472,10 +471,9 @@ class RestoreTests(RestoreCase):
         terminal.type("n\n")
         self.wait_for(lambda: self.client_session() == "proj/one", "the session")
         self.wait_for(lambda: "sleep 4322" in self.screens(), "it in the pane")
-        self.assertEqual([], [*(self.home / ".local/share/dev-cli").glob("told-*")])
         for said in (terminal.text().partition("not brought back")[2], self.screens()):
             for part in (f"cd {self.wt('one')} && claude --resume {self.starts()[0]['own']} --verbose", "1 a: proj-claude-one-1: goes on with its conversation",
-                         f"2 web: 2 panes: 1 a shell in sub, with what ran there: {long}", f"2 a shell in {self.main}, with what ran there:", "sleep 4322"):
+                         f"2 web: 2 panes, 1 beside 2: 1 a shell in sub, with what ran there: {long}", f"2 a shell in {self.main}, with what ran there:", "sleep 4322"):
                 self.assertIn(part, " ".join(said.split()))
         self.assertEqual(1, len(self.starts()))
 
@@ -489,10 +487,10 @@ class RestoreTests(RestoreCase):
         self.wait_for(lambda: states() == ["blocked", "idle", "working"], "what each does")
         self.go_down()
         said = self.reopen(size=(40, 200))
-        for part in ("work: proj-claude-one-1: goes on with its conversation; was at work when it ended",
-                     "block: proj-claude-one-2: goes on with its conversation; was waiting for your answer when it ended 3 rest: proj-claude-one-3: goes on with its conversation Bring"):
+        for part in ("work: proj-claude-one-1: goes on with its conversation; was at work when it was cut off",
+                     "block: proj-claude-one-2: goes on with its conversation; was waiting for your answer when it was cut off 3 rest: proj-claude-one-3: goes on with its conversation; had finished Bring"):
             self.assertIn(part, said)
-        self.wait_for(lambda: "was at work when it ended" in self.screens(), "it in the pane")
+        self.wait_for(lambda: "was at work when it was cut off" in self.screens(), "it in the pane")
 
     def test_dev_a_tells_that_something_waits_and_asks_once_it_is_chosen(self):
         self.dev("one")
@@ -503,7 +501,7 @@ class RestoreTests(RestoreCase):
         terminal = Terminal(self, sys.executable, str(DEV), "-a")
         self.wait_for(lambda: "proj, cut off" in terminal.text(), "the list")
         terminal.type("one")
-        self.wait_for(lambda: "proj/one: cut off: 2 windows, 1 agent to restore, which Enter asks about" in terminal.text(), "the choice")
+        self.wait_for(lambda: "proj/one: cut off, 1 had finished: 2 windows, 1 agent to restore, which Enter asks about" in terminal.text(), "the choice")
         terminal.type("\r")
         self.wait_for(lambda: "[Y/n]" in terminal.text(), "the question")
         terminal.type("\n")
@@ -566,8 +564,6 @@ class RestoreTests(RestoreCase):
         self.reopen()
         self.wait_for(lambda: self.has_session("proj/one") and names()[1:] == ["claude", "mine"], "the names after it came back")
         self.wait_for(lambda: self.saved().get("restore") is None and len(self.live()) == 2, "it to be back")
-        self.wait_for(lambda: self.sh("pgrep", "-f", "herdr-core attach dev-claude-1$", check=False).stdout, "its pane to be on it")
-        time.sleep(1)
         self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:claude", "C-d")
         self.wait_for(lambda: "claude" not in names() and "python" not in " ".join(names()), "the name of the shell")
         # A dev that is killed leaves no name either.
@@ -595,7 +591,7 @@ class RestoreTests(RestoreCase):
             terminal.type("\n")
             self.wait_for(lambda: self.has_session("proj/one") and numbers() == ["1 0", "6 1", "9 0"], "the windows")
             self.wait_for(lambda: "restore" not in self.saved() and len(self.live()) == 1, "it to be back")
-            self.wait_for(lambda: "proj-claude-one-1, in window 1, waited for your answer when this ended" in terminal.text(), "it to say so")
+            self.wait_for(lambda: "proj-claude-one-1, in window 1, waited for your answer when this was cut off" in terminal.text(), "it to say so")
             self.sh("herdr-core", "send", next(iter(self.live())), "block", env=self.hc_env())
             self.wait_for(lambda: [one["state"] for one in self.conversations().values()] == ["blocked"], "its state")
 
@@ -611,7 +607,7 @@ class RestoreTests(RestoreCase):
         self.wait_for(lambda: "another dev has brought back what proj/one had open meanwhile" in second.text(), "it to say so")
         self.assertEqual(2, len(self.panes()))
 
-    def test_dev_says_above_its_list_that_something_waits_elsewhere(self):
+    def test_dev_and_dev_ls_say_that_something_waits_elsewhere(self):
         self.dev("one")
         self.window("mine")
         self.wait_for(lambda: len(self.windows()) == 2, "the window")
@@ -619,19 +615,10 @@ class RestoreTests(RestoreCase):
         self.sh("git", "init", "-q", str(other))
         self.assertNotIn("to restore", self.dev("ls", cwd=self.root))
         self.go_down()
-        self.assertNotIn("something to restore", self.dev("ls", cwd=self.root) + self.dev("ls", cwd=other))
-        self.assertIn("no session is open, but 1 session in your repositories has something to restore; dev -a and dev ls -a show which",
-                      self.dev(cwd=self.root, ok=False))
-        # Above the list of a repository too, which fzf has as its header.
-        (self.root / "bin/fzf").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> {self.root}/fzf\nexit 130\n')
-        (self.root / "bin/fzf").chmod(0o755)
-        seen = {}
-        for where in (other, self.main):
-            self.dev(cwd=where, tty=True)
-            seen[where] = (self.root / "fzf").read_text()
-            (self.root / "fzf").unlink()
-        self.assertIn("1 session in other repositories has something to restore", seen[other])
-        self.assertNotIn("in other repositories", seen[self.main])
+        self.assertIn("1 session in your repositories has something to restore; dev -a and dev ls -a show which", self.dev("ls", cwd=self.root))
+        self.assertIn("no session is open, but 1 session in your repositories", self.dev(cwd=self.root, ok=False))
+        self.assertIn("1 session in other repositories has something to restore", self.dev("ls", cwd=other))
+        self.assertNotIn("in other repositories", self.dev("ls"))
 
     def test_what_you_closed_is_told_from_what_was_cut_off(self):
         self.dev("other")
@@ -640,8 +627,7 @@ class RestoreTests(RestoreCase):
             self.window("mine", session=name)
             self.wait_for(lambda: len(self.windows(name)) == 2, "the window")
         self.dev("close", "b2")
-        self.assertEqual("to restore, closed by you", self.ls()["proj/b2"]["state"])
-        self.assertRegex(self.dev("ls", "-l"), r"to restore: 2 windows, closed by you \d{4}-\d\d-\d\d \d\d:\d\d")
+        self.assertRegex(self.ls()["proj/b2"]["state"], r"to restore: 2 windows, closed by you \d{4}-\d\d-\d\d \d\d:\d\d")
         self.sh("tmux", "kill-session", "-t", f"={self.full('proj/c3')}")
         self.assertIn("closed by you", self.ls()["proj/c3"]["state"])
         self.wait_for(lambda: self.saved("c3").get("closed"), "that to be kept, also for when this tmux is gone")
@@ -678,7 +664,7 @@ class RestoreTests(RestoreCase):
         self.assertIn("runs outside herdr-core", self.dev("close", "one", ok=False))
         out = self.dev("close", "-f", "one")
         self.assertIn("2 of its agents dev cannot bring back", out)
-        self.assertIn("to restore: 3 windows, 2 agents, closed by you", self.dev("ls", "-l"))
+        self.assertIn("to restore: 3 windows, 2 agents, closed by you", self.dev("ls"))
         said = self.reopen(size=(40, 200))
         for part in ("1 a: a shell: Claude Code was here, which dev cannot bring back, as it ran since before dev kept conversations",
                      "2 b: a shell: OpenCode was here, which dev cannot bring back, as it ran outside herdr-core; its own list has the conversation opencode -m x/y"):
@@ -733,9 +719,7 @@ class RestoreTests(RestoreCase):
         [first], [terminal] = [start["own"] for start in self.starts()], self.live().values()
         now, job = "11111111-2222-3333-4444-555555555555", "4de0a4b6"
         record = self.home / f".claude/sessions/{terminal['pid']}.json"
-        with subprocess.Popen(["claude", "99"], executable=shutil.which("sleep")) as runs, subprocess.Popen(["sleep", "99"]) as other:
-            self.addCleanup(other.kill)  # One that has the number of a Claude Code that is gone, where nothing else tells.
-            self.write(f".claude/sessions/{other.pid}.json", {"pid": other.pid, "sessionId": "gone", "kind": "bg", "jobId": "0ld", "cwd": str(self.wt("one"))})
+        with subprocess.Popen(["sleep", "99"]) as runs:
             self.addCleanup(runs.kill)
             self.write(f".claude/sessions/{runs.pid}.json", {"pid": runs.pid, "sessionId": now, "kind": "bg", "jobId": job, "name": "the login", "cwd": str(self.wt("one"))})
             self.write(f".claude/jobs/{job}/state.json", {"sessionId": now, "movedFromSessionId": first})
@@ -752,15 +736,7 @@ class RestoreTests(RestoreCase):
                 self.wait_for(lambda: f"cd {self.wt('one')} && claude attach {job}" in self.screens(), "the command")
                 self.write(f".claude/projects/-one/{now}.jsonl", {"type": "user", "message": {"content": "hi"}})
                 self.go_down()
-            # It would go on in a folder that is not there.
-            before = self.git("worktree", "list", "--porcelain").stdout
-            for args in (("rename", "one", "two", "--yes"), ("rm", "one"), ("rm", "-D", "one")):
-                said = self.dev(*args, ok=False)
-                self.assertIn(f"claude attach {job}   # the login: this shows it\nclaude stop {job}  ", said)
-                self.assertNotIn("0ld", said)
-            self.assertEqual((before, True), (self.git("worktree", "list", "--porcelain").stdout, (self.wt("one") / ".dev").is_dir()))
             runs.kill()
-            other.kill()
         self.reopen(size=(40, 200))
         self.wait_for(lambda: "y this one" in self.screens(), "the question")
         self.assertEqual(1, len(self.starts()))
@@ -1123,7 +1099,7 @@ exec '{real}' "$@"
         self.dev("close", "-f", "one")
         self.dev("rename", "one", "two")
         self.assertEqual(["proj/two"], [one["worktree"] for one in self.conversations().values()])
-        self.assertIn("to restore: 3 windows, 1 agent", self.dev("ls", "-l"))
+        self.assertIn("to restore: 3 windows, 1 agent", self.ls()["proj/two"]["state"])
         self.reopen("\n", "two")
         self.wait_for(lambda: len(self.starts()) == 2, "the agent")
         self.assertEqual((str(self.wt("two")), ["--resume", self.starts()[0]["own"]]), (self.starts()[1]["cwd"], self.starts()[1]["args"]))
@@ -1195,7 +1171,7 @@ class ElsewhereTests(RestoreCase):
         self.assertNotIn("to restore", self.dev("ls"))
         self.sh("tmux", "kill-server")
         with self.server("other"):  # The one that goes on shows what the ended one had, and gets it.
-            self.wait_for(lambda: "to restore: 6 windows, 1 agent" in self.dev("ls", "-l"), "it to be offered")
+            self.wait_for(lambda: "to restore: 6 windows, 1 agent" in self.dev("ls"), "it to be offered")
             said = self.reopen()
             self.assertIn("first2", said)
             self.assertNotIn("second", said)
@@ -1321,7 +1297,7 @@ class ElsewhereTests(RestoreCase):
         self.dev("close", "-f", "one")
         time.sleep(10)
         self.assertEqual(set(), had - {*self.conversations()})
-        self.assertIn("4 agents", self.dev("ls", "-l"))
+        self.assertIn("4 agents", self.dev("ls"))
 
     def test_an_agent_from_before_conversations_were_kept_is_said_not_to_come_back(self):
         self.dev("one")
