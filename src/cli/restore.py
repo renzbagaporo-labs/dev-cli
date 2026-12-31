@@ -13,7 +13,7 @@ from pathlib import Path
 
 from cli.tell import KINDS
 from common.agents import RESUMED, HcDown, again, cmd_agent, hc_agents, hc_start, name_process, named
-from common.conversations import left_behind, on_disk, open_in, read as conversation
+from common.conversations import last_of, left_behind, on_disk, open_in, read as conversation
 from common.layouts import MARK, agents_in, changed, forget, pending, read, save, take, within
 from common.names import Titles, branch_at, clean
 from common.runtime import ENTRY, SHELLS, Fail, held, signals_as_found, tmux
@@ -56,12 +56,8 @@ def how(own, path, taken=()):
     if not os.path.isdir(folder):  # Codex's own, by its -C.
         folder = str(path)
         given = again(kind, args, session or "", folder)[0] if session else given
-    try:
-        behind = session and kind == "agy" and left_behind(kind, session, path)
-    except Fail as error:
-        return "shell", str(error), [kind, *given], folder, ""
-    if behind:
-        return "shell", f"Antigravity would have its commands run in {behind[0]}, where the worktree was", [kind, *given], folder, ""
+    if session and (behind := of_before(kind, session, path)):
+        return "shell", behind, [kind, *given], folder, ""
     if session:
         where = "another one of these" if session in taken else open_in(kind, session, own)
         if where:
@@ -70,6 +66,15 @@ def how(own, path, taken=()):
     if session is None:
         return "list", why, PICKS[kind](given), folder, offer
     return "new", "nothing was said in it yet: starts anew", given, folder, ""
+
+
+def of_before(kind, session, path):
+    """Why an agent is not to go on with the session in the worktree at path, as it was before a dev rename; "" when it can."""
+    try:
+        behind = kind == "agy" and left_behind(kind, session, path)
+    except Fail as error:
+        return str(error)
+    return f"Antigravity would have its commands run in {behind[0]}, where the worktree was" if behind else ""
 
 
 def title_of(kind, session):
@@ -308,6 +313,9 @@ def agent_back(own, path):
         likely = ""
         if offer and (where := open_in(kind, offer, own)):
             print(f"Likely it was {title_of(kind, offer)}, which is open in {where}.")
+        elif offer and (behind := of_before(kind, offer, path)):
+            print(f"Likely it was {title_of(kind, offer)}. It is not started, as {behind}:\n\n  cd {shlex.quote(folder)} && "
+                  f"{shlex.join([kind, *again(kind, entry['args'], offer, folder)[0]])}\n")
         elif offer:
             print(f"Likely it was {title_of(kind, offer)}.")
             likely = ", y this one"
@@ -322,11 +330,13 @@ def agent_back(own, path):
         if likely and answer in ("y", "yes"):
             words, folder = again(kind, entry["args"], offer, entry.get("folder") or str(path))
             entry["session"], entry["why"] = offer, ""
+        else:
+            entry["session"], entry["last"] = None, last_of(entry)
     if os.path.isdir(folder):
         os.chdir(folder)
     os.environ.update(environment())
     try:
-        cmd_agent(kind, words, {**entry, "session": entry["session"] if does != "list" or entry["session"] else None})
+        cmd_agent(kind, words, entry)
     except (Fail, HcDown, OSError) as error:
         raise Fail(f"{kind} was not started: {error}. By hand:\n\n{typed}")
 
