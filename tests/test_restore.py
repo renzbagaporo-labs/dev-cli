@@ -705,7 +705,9 @@ class RestoreTests(RestoreCase):
         self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:mine", "sh -c 'trap - PIPE; kill -PIPE $$; echo ignored' ; echo ended $?", "Enter")
         self.wait_for(lambda: re.search(r"ended \d+", self.screens()), "the answer")
         self.assertNotRegex(self.screens(), "(?m)^ignored")
-        self.assertIn("\\x1b[31m", self.screens())
+        # The escape is spelled out, by dev or, on macOS, by ps before it, and is none for the terminal, which would turn red.
+        self.assertRegex(self.screens(), r"(\\x1b|\^\[)\[31m")
+        self.assertNotIn("\033[31m", self.sh("tmux", "capture-pane", "-p", "-e", "-t", f"={self.full('proj/one')}:mine").stdout)
 
     def test_what_came_back_is_renamed_and_comes_back_again_as_any_other(self):
         self.dev("one")
