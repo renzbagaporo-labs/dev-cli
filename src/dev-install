@@ -39,7 +39,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
@@ -144,16 +143,17 @@ def api(url, missing, accept="application/vnd.github+json"):
         return urllib.request.build_opener(Redirects).open(request, timeout=60)
     except (OSError, ValueError, http.client.HTTPException) as error:
         code = getattr(error, "code", None)
-        # Not the token's fault: what the host redirected to says, and GitHub's limit on requests, which is a 403 too.
-        if code not in (401, 403, 404) or not error.url.startswith(f"{API}/") or code == 403 and (
-                error.headers.get("X-RateLimit-Remaining") == "0" or error.headers.get("Retry-After")):
+        ours = code and error.url.startswith(f"{API}/")  # Not what the host it redirected to says.
+        if ours and (code == 429 or code == 403 and (error.headers.get("X-RateLimit-Remaining") == "0" or error.headers.get("Retry-After"))):
+            raise Fail(f"cannot download {url}: {error}. That is GitHub's limit on requests; try again later")
+        if not ours or code not in (401, 403, 404):
             raise Fail(f"cannot download {url}: {error}")
         # GitHub says 404 of what the token may not see too; the list of releases is there for one that may.
         if code == 404 and url != (listed := f"{API}/repos/{REPO}/releases?per_page=1"):
             api(listed, missing).close()
             raise Fail(missing)
         raise Fail(f"GitHub does not let the token from {source} read {REPO} (HTTP {code}). It has to be valid and have read "
-                   "access to the contents of that repository")
+                   f"access to the contents of that repository. Another one put in {TOKEN} goes before those of other places")
 
 
 def save(url, path, missing, ask=ask):

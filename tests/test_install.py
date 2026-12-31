@@ -597,7 +597,7 @@ class PrivateTests(InstallCase):
     """The releases of a private repository, by GitHub's API. dev-install has no setting for where that is, so these run a copy
     of it, and releases with one, that has the stand-ins' addresses in place of GitHub's."""
     REPO, SECRET = "renzbagaporo-labs/dev-cli", "github_pat_S3cretT0ken"
-    NEEDS = "It has to be valid and have read access to the contents of that repository"
+    NEEDS = "It has to be valid and have read access to the contents of that repository. Another one put in {} goes before those of other places"
 
     def setUp(self):
         super().setUp()
@@ -806,7 +806,7 @@ class PrivateTests(InstallCase):
                 with self.subTest(source=source, code=code):
                     self.refuses = code
                     for args in ((), ("--tag", "v1")):
-                        self.assertEqual(f"dev: GitHub does not let the token from {source} read {self.REPO} (HTTP {code}). {self.NEEDS}\n",
+                        self.assertEqual(f"dev: GitHub does not let the token from {source} read {self.REPO} (HTTP {code}). {self.NEEDS.format(self.token)}\n",
                                          self.install(*args, ok=False).replace("dev: downloading v1\n", ""))
             self.assertEqual({f"Bearer {self.SECRET}"}, {headers["Authorization"] for _, headers in self.asked})
         self.assertFalse((self.github / "calls").exists())
@@ -819,7 +819,9 @@ class PrivateTests(InstallCase):
         self.assertIn(f"{self.REPO} has no release v9\n", self.install("--tag", "v9", ok=False))
         self.refuses = 403
         for self.also in ({"X_RateLimit_Remaining": "0"}, {"Retry_After": "60"}):
-            self.assertIn("/releases/latest: HTTP Error 403", self.install(ok=False))
+            self.assertRegex(self.install(ok=False), "/releases/latest: HTTP Error 403: .*limit on requests; try again later\n")
+        self.refuses, self.also = 429, {}
+        self.assertIn("limit on requests; try again later\n", self.install(ok=False))
         self.refuses = 500
         self.assertIn("/releases/latest: HTTP Error 500", self.install(ok=False))
         self.refuses = None
