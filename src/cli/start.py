@@ -190,11 +190,11 @@ def start(wants):
         raise Fail(f"{error}. {what_is_there(wants, own)}")
     said = [f"started {who} in {name}, at {path}."]
     if does == "asks":
-        said.append(f"It waits for {'the developer' if me else 'you'} before the task, as to sign in, or with a question about the repository's own "
-                    f"MCP servers or hooks, and begins the task after that.")
+        said.append(f"It waits for {'the developer' if me else 'you'} before the task, as to sign in, or with a question whether to trust "
+                    f"the folder or about the repository's own MCP servers or hooks, and begins the task after that.")
     elif does == "quiet":
-        said.append(f"It has not begun a conversation yet: it may be asking {'the developer' if me else 'you'} something first, as about the "
-                    f"repository's own MCP servers or hooks, or to sign in, and begins the task after that.")
+        said.append(f"It has not begun a conversation yet: it may be asking {'the developer' if me else 'you'} something first, as whether to "
+                    f"trust the folder, or about the repository's own MCP servers or hooks, or to sign in, and begins the task after that.")
     if me:
         said.append(f"The developer can watch it by dev {wants['branch']}.")
     if me and me["kind"] in TAKES:

@@ -17,14 +17,15 @@ KEY = "hasTrustDialogAccepted"
 
 def trusting(kind, real, path, main):
     """What the agent of this kind, the program real, is to be started with besides to trust the worktree at path, one of the
-    checkout main's. Claude Code has no option for that, so its own file gets an entry."""
+    checkout main's. Claude Code has no option for that, so its own file gets an entry; but none for the main checkout, which it
+    takes for the whole repository: there it asks."""
     path = os.path.realpath(path)
     if kind == "codex":  # As a table, since a path in a dotted key is cut at each dot of it.
         return ["-c", f'projects={{{json.dumps(path, ensure_ascii=False)}={{trust_level="trusted"}}}}']
     if kind == "agy":
         said = run(real, "--help", check=False, timeout=20)
         return ["--settings", json.dumps({"trustedWorkspaces": [path]})] if "--settings" in said.stdout + said.stderr else []
-    if kind == "claude":
+    if kind == "claude" and path != os.path.realpath(main):
         def add(projects):
             if projects.get(os.path.realpath(main), {}).get(KEY) is not True:
                 projects.setdefault(path, {})[KEY] = True

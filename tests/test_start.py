@@ -205,7 +205,7 @@ class StartTests(StartCase):
         self.git("add", "-A")
         self.git("commit", "-qm", "its own")
         (self.home / ".claude.json").write_text("{}")
-        quiet = "It has not begun a conversation yet: it may be asking you something first, as about the repository's own MCP servers or hooks"
+        quiet = "It has not begun a conversation yet: it may be asking you something first, as whether to trust the folder, or about the repository's own MCP servers or hooks"
         for kind, says, questions in (("claude", quiet, 1), ("codex", quiet, 1), ("agy", "To go there", 0), ("opencode", "To go there", 0)):
             with self.subTest(kind=kind):
                 before = {*self.live()}
@@ -424,6 +424,11 @@ class TrustTests(unittest.TestCase):
         self.trust.change(edit)
         self.assertEqual('{"b": 1}', self.file.read_text())
         self.assertEqual([".claude.json"], os.listdir(self.root))
+
+    def test_the_main_checkout_gets_no_entry(self):
+        self.file.write_text("{}")
+        self.assertEqual([], self.trust.trusting("claude", "claude", "/main", "/main"))
+        self.assertEqual("{}", self.file.read_text())
 
     def test_codex_and_antigravity_are_told_for_one_run(self):
         at = self.root / 'a.b "c\u00e9'
