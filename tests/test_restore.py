@@ -1559,6 +1559,35 @@ exec {shutil.which("git")} "$@"
         self.assertFalse(self.wt("one").exists())
         self.assertEqual({}, self.conversations())
 
+    def test_a_branch_that_comes_back_says_in_its_session_what_dev_did(self):
+        self.dev("one")
+        for line in ("claude --model opus", "codex -s read-only"):
+            self.agent(line, line.split()[0])
+        self.certain(2)
+        (self.wt("one") / ".dev/notes/a.md").write_text("kept")
+        for name in [*self.live()]:
+            self.sh("tmux", "send-keys", "-t", self.live()[name]["labels"]["dev.pane"], "C-d")
+        self.wait_for(lambda: not self.conversations(), "dev to forget both")
+        said = self.dev("rm", "one")
+        claude, codex = (start["own"] for start in self.starts())
+        self.assertIn(f"claude --resume {claude} --model opus\n", said)
+        self.assertIn(f"codex resume {codex} -s read-only\n", said)
+        [archive] = (self.home / ".local/share/dev-cli/archive/proj/one").iterdir()
+        out = self.dev("one")
+        screen = lambda: self.screen(f"={self.full('proj/one')}:")
+        self.wait_for(lambda: "conversations of before" in screen(), "it in the pane")
+        for part in ("one starts from", f"dev: restored .dev/ from {archive}\n",
+                     "dev: 2 conversations of before: .dev/sessions/index.txt has the command that goes on with each\n"):
+            self.assertIn(part, out)
+            self.assertIn(part, screen())
+        self.assertFalse((self.wt("one") / ".dev/.branch").exists())
+        self.assertEqual([], [*(self.home / ".local/share/dev-cli").glob("told-*")])
+        # What nothing else has of the options any more is in the index still.
+        self.dev("rm", "one")
+        [index] = (self.home / ".local/share/dev-cli/archive/proj/one").glob("*/sessions/index.txt")
+        self.assertEqual(1, index.read_text().count(claude))
+        self.assertIn(f"claude --resume {claude} --model opus\n", index.read_text())
+
     def test_a_deleted_worktree_is_made_again_by_the_name_of_its_own_branch_alone(self):
         self.dev("feat/x")
         self.window("mine", session="feat_x")

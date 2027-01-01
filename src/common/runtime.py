@@ -210,6 +210,15 @@ def version():
         return "no release: run from a checkout"
 
 
+SAID = []  # What say said, for the first pane of the session it is said of.
+
+
+def say(text):
+    """Say what dev did as it made a worktree, here and, once that opens, in the first pane of its session."""
+    print(f"dev: {text}", file=sys.stderr)
+    SAID.append(f"dev: {text}")
+
+
 def sane():
     """Have the terminal take what you type line by line and show it so, before you are asked: a tmux that was killed leaves it raw."""
     with contextlib.suppress(OSError, ValueError, termios.error):

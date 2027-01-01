@@ -106,7 +106,7 @@ def run_hook(main, path):
         code = subprocess.run([str(hook)], cwd=path, env={**os.environ, "DEV_MAIN": str(main)}).returncode
         if code:
             put(note, {"pid": os.getpid(), "code": code})
-            print(f"dev: {hook} exited {code}; carrying on", file=sys.stderr)
+            say(f"{hook} exited {code}; carrying on")
         else:
             note.unlink(missing_ok=True)
 

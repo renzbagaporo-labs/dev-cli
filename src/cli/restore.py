@@ -20,7 +20,7 @@ from common.conversations import in_background, last_of, left_behind, on_disk, o
 from common.layouts import MARK, agent_on, agents_in, changed, forget, left_waiting, lost_in, note_pane, pending, read, save, take, within
 from common.names import Titles, branch_at, clean, title_slug
 from common.renames import notes_of, take_agent
-from common.runtime import DATA, ENTRY, SHELLS, NAMES, WORKTREES, Fail, held, same, sane, signals_as_found, tmux
+from common.runtime import DATA, ENTRY, SAID, SHELLS, NAMES, WORKTREES, Fail, held, same, sane, signals_as_found, tmux
 from common.repositories import common_dir, foreign, owner
 from common.sessions import dev_sessions, keyed, made_session
 
@@ -91,7 +91,7 @@ def how(own, path, taken=()):
 
 def lost(pane, kind):
     """What is said of the agent of this kind that was in the pane, as lost_in has it, and the command for its own list."""
-    why = "it ran since before dev kept conversations" if pane.get("lost") else "it ran outside herdr-core"
+    why = "it had run since before dev kept conversations" if pane.get("lost") else "it ran outside herdr-core"
     return f"{KINDS.get(kind, kind)} was here, which dev cannot bring back, as {why}", shlex.join([kind, *PICKS.get(kind, lambda given: given)([])])
 
 
@@ -222,6 +222,8 @@ def asked(name, path):
 def opened(name, path, said=""):
     """The session name for the checkout at path, made when missing, with what is to be brought back in it when said, asked's
     answer, is "yes", and that let go when it is "no", with how to go on by hand said here and in the first pane. Else it waits."""
+    news = [*SAID]
+    SAID.clear()
     with held("restore", "another dev that brings a session back"):
         if full := keyed(name):
             take(path, True)  # What ended in another tmux server.
@@ -236,7 +238,8 @@ def opened(name, path, said=""):
             if hc:
                 with contextlib.suppress(Fail, OSError):  # Once, not by each pane; which says so when it cannot.
                     hc_start()
-            full = made_session(name, path, lambda waits: window_of(waits, 0, path, first=True) if waits else ())
+            with in_pane("\n".join(news)) as file:
+                full = made_session(name, path, lambda waits: window_of(waits, 0, path, first=True, more=file()) if waits else ())
             brought.add(full)
             waited = bring_back(full, path)
             forget(name, path)
@@ -246,24 +249,8 @@ def opened(name, path, said=""):
         lines = by_hand(waits, path) if said == "no" and (waits := pending(path, bool(keyed(name)))) else ""
         if lines:
             print(lines)
-        files = []
-
-        def tells(waits):
-            """Has the first pane say it too, from a file, as tmux takes no long command line."""
-            if not lines:
-                return ()
-            number, file = tempfile.mkstemp(prefix="told-", dir=DATA)
-            files.append(file)
-            with open(number, "w", encoding="utf-8", errors="surrogateescape") as out:
-                out.write(lines)
-            return ["--", sys.executable, str(ENTRY), "__told", file]
-
-        try:
-            full = made_session(name, path, tells)
-        except BaseException:
-            for file in files:
-                Path(file).unlink(missing_ok=True)
-            raise
+        with in_pane("\n".join([*news, *([lines] if lines else [])])) as file:
+            full = made_session(name, path, lambda waits: ["--", sys.executable, str(ENTRY), "__told", *told_] if (told_ := file()) else ())
         waits = pending(path, True)
         if waits and said == "no":
             with changed(path) as saved:
@@ -276,6 +263,28 @@ def opened(name, path, said=""):
             told[full] = f"dev: {waiting(name, waits, path)}"
             print(told[full], file=sys.stderr)
         return full
+
+
+@contextlib.contextmanager
+def in_pane(text):
+    """A function that puts text, unless it is "", in a file for the first pane of a session that is made in the with block, which
+    says it and removes that, as tmux takes no long command line; [the file], or []. It goes, too, when that fails."""
+    files = []
+
+    def file():
+        if text:
+            number, name = tempfile.mkstemp(prefix="told-", dir=DATA)
+            files.append(name)
+            with open(number, "w", encoding="utf-8", errors="surrogateescape") as out:
+                out.write(text)
+        return files
+
+    try:
+        yield file
+    except BaseException:
+        for name in files:
+            Path(name).unlink(missing_ok=True)
+        raise
 
 
 def elsewhere(main=None):
@@ -309,14 +318,18 @@ def cmd_told(file):
     """dev __told <file>: in a session's first pane, what dev said before it opened that, which the file has and which goes with
     this, and then a shell as tmux has it."""
     name_process("dev")
+    say_file(file)
+    shell()
+
+
+def say_file(file):
     with contextlib.suppress(OSError):
         said = Path(file).read_text(encoding="utf-8", errors="surrogateescape")
         Path(file).unlink()
         print(said.encode(errors="replace").decode(), flush=True)
-    shell()
 
 
-def window_of(waits, number, path, at=0, first=False):
+def window_of(waits, number, path, at=0, first=False, more=()):
     """What tmux is to have to make the pane at of a window: its folder and what runs in it, and for the first the name. The
     first of the session goes to its folder by itself, as tmux takes that for the session's, which is to be the checkout."""
     window = waits["windows"][number]
@@ -324,7 +337,7 @@ def window_of(waits, number, path, at=0, first=False):
     folder = str(path) if first or not os.path.isdir(folder) else folder
     return [*(["-n", window["name"].replace("#", "##")] if window["name"] and not at else []),
             "-c", folder.replace("#", "##"), "--",
-            sys.executable, str(ENTRY), "__back", str(path), f"{waits['mark']}.{number}.{at}"]
+            sys.executable, str(ENTRY), "__back", *more, str(path), f"{waits['mark']}.{number}.{at}"]
 
 
 def there(full):
@@ -389,10 +402,12 @@ def shown(line):
     return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in line)
 
 
-def cmd_back(path, mark):
-    """dev __back <checkout> <mark>: in the pane that has this mark, what was there before, as far as dev starts it, and then a
-    shell as tmux has it."""
+def cmd_back(path, mark, file=None):
+    """dev __back [<file>] <checkout> <mark>: in the pane that has this mark, what the file has, as cmd_told says it, what was there
+    before, as far as dev starts it, and then a shell as tmux has it."""
     name_process("dev")
+    if file:
+        say_file(file)
     begun, number, at = mark.split(".")
     pane, root = {}, path
     if (waits := pending(path, True) or {}).get("mark") == begun:

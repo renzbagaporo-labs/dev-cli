@@ -234,9 +234,9 @@ def main(argv):
     if argv[:1] == ["__told"] and len(argv) == 2:
         from cli.restore import cmd_told
         return cmd_told(argv[1])
-    if argv[:1] == ["__back"] and len(argv) == 3:
+    if argv[:1] == ["__back"] and len(argv) in (3, 4):
         from cli.restore import cmd_back
-        return cmd_back(*argv[1:])
+        return cmd_back(*argv[-2:], *argv[1:-2])
     if argv[:1] == ["__attach"] and len(argv) == 2:
         from common.names import cmd_attach
         return cmd_attach(argv[1])

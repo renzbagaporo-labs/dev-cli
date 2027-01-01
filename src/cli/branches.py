@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from common.repositories import label, main_checkout, repo_lock, worktrees
-from common.runtime import LOCK, Fail, git, patience, run
+from common.runtime import LOCK, Fail, git, patience, run, say
 
 def known(main, name):
     """A local branch, tag or remote-tracking branch of exactly this name exists."""
@@ -283,7 +283,7 @@ def add(main, branch, path, base):
                 if not local and tracked not in ("", "origin") and "origin" in git(main, "remote").stdout.split():
                     # A fork's: it tracks upstream's, but git push goes to origin, never upstream.
                     git(main, "config", "--local", f"branch.{branch}.pushRemote", "origin")
-                    print(f"dev: {branch} tracks {tracked}/{branch}; git push sends it to origin", file=sys.stderr)
+                    say(f"{branch} tracks {tracked}/{branch}; git push sends it to origin")
             return
         start, note = default_start(main, branch)
         offered = suggestions(main, start) if start else []
@@ -291,7 +291,7 @@ def add(main, branch, path, base):
         if len(offered) > 1 and sys.stdin.isatty():
             base = pick_base(main, branch, offered)
         elif not start:
-            print(f"dev: {note}", file=sys.stderr)
+            say(note)
             with repo_lock(main):
                 return git(main, *add, "--orphan", "-b", branch, str(path))
         else:
@@ -311,7 +311,7 @@ def add(main, branch, path, base):
         git(main, *add, "-b", branch, "--no-track", str(path), base)
         # In full, so a tag or a branch made later with the same short name cannot change what it means.
         git(main, "config", "--local", f"branch.{branch}.devBase", recorded)
-    print(f"dev: {note if note and base == start else f'{branch} starts from {display(base)}'}", file=sys.stderr)
+    say(note if note and base == start else f"{branch} starts from {display(base)}")
 
 
 def remove_branch(main, branch, force):

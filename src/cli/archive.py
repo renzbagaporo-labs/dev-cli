@@ -20,7 +20,7 @@ from common.conversations import options_known
 from common.names import claude_home, codex_home, codex_meta
 from common.renames import FILE, conversations, write_notes
 from common.repositories import repo
-from common.runtime import ARCHIVE, DATA
+from common.runtime import ARCHIVE, DATA, Fail, say
 
 def new_archive(saved):
     """A folder name in saved, the folder of one worktree name's archives, that no archive has: the time
@@ -42,7 +42,10 @@ def set_up_dev(main, path):
     latest = latest_archive(ARCHIVE / repo(main) / path.name)
     if latest:
         shutil.move(str(latest), dev)
-        print(f"dev: restored .dev/ from {latest}", file=sys.stderr)
+        say(f"restored .dev/ from {latest}" + (", which does not say of which branch it is" if unnamed else ""))
+        with contextlib.suppress(OSError):
+            if count := sum("  " in line and not line.startswith("#") for line in (dev / "sessions/index.txt").read_text(errors="replace").splitlines()):
+                say(f"{count} conversation{'s' * (count != 1)} of before: .dev/sessions/index.txt has the command that goes on with each")
     # An archive holds what .dev/ held, or only sessions/ when the worktree had no .dev/.
     for name in ("notes", "resources", "outputs", "tmp"):
         if not os.path.lexists(dev / name):
