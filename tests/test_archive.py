@@ -234,6 +234,21 @@ class ArchiveTests(DevCase):
         self.dev("rename", "ui/nav", "ui_nav")
         self.assertEqual({"20260101-000000": "ui_nav", "20260102-000000": "ui-nav"}, {p.name: (p / ".branch").read_text() for p in saved.iterdir()})
 
+    def test_a_branch_file_of_yours_is_not_written_through_or_over(self):
+        self.dev("feat")
+        dev, yours = self.wt("feat") / ".dev", self.home / "yours"
+        yours.write_text("mine")
+        for make in (lambda file: file.symlink_to(yours), lambda file: file.write_text("my own")):
+            make(dev / ".branch")
+            self.dev("rm", "feat")
+            [archive] = self.archives()
+            self.assertEqual(("mine", "feat"), (yours.read_text(), (archive / ".branch-of-dev").read_text()))
+            self.assertRegex(self.dev("feat"), r"restored \.dev/ from \S+\n")
+            self.assertEqual((True, False), (os.path.lexists(dev / ".branch"), (dev / ".branch-of-dev").exists()))
+            kept = (dev / ".branch").read_text()
+            (dev / ".branch").unlink()
+        self.assertEqual("my own", kept)
+
     def test_a_dev_rm_that_cannot_move_dev_leaves_nothing_in_it(self):
         self.dev("feat")
         dev = self.wt("feat") / ".dev"

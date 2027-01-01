@@ -156,7 +156,7 @@ def locked_remove(main, entry, delete_branch, keep_tmp):
         print(f"dev: warning: could not archive the agent sessions: {str(error) or type(error).__name__}",
               file=sys.stderr)
         resumes, top = [], 0
-    if top and not real_dev:
+    if top and not real_dev and not linked:
         note_branch(into, of)
     # Exports can take minutes, so every refusal is checked again, on the worktree and session as
     # they are now: an agent in the session may have started something meanwhile.
@@ -183,7 +183,7 @@ def finish_remove(main, entry, path, name, dev, target, into, of, real_dev, resu
             shutil.copytree(dev, target, symlinks=True, ignore=skip, dirs_exist_ok=True)
         else:
             shutil.copy2(dev, target, follow_symlinks=False)
-        note_branch(target, of)
+        note_branch(target, of, moved=True)
         where = os.readlink(dev)
         dev.unlink()
         kept.append(f"archived .dev/, a link to {where}, which is left as it is, to {target}")
@@ -192,7 +192,7 @@ def finish_remove(main, entry, path, name, dev, target, into, of, real_dev, resu
             shutil.rmtree(dev / "tmp", ignore_errors=True)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(dev), target)
-        note_branch(target, of)
+        note_branch(target, of, moved=True)
         if real_dev:
             into = target
         kept.append(f"archived .dev/ to {target}")

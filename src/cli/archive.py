@@ -23,6 +23,7 @@ from common.repositories import repo
 from common.runtime import ARCHIVE, DATA, Fail, say
 
 BRANCH = ".branch"  # The file of an archive that has the branch it is of.
+BESIDE = ".branch-of-dev"  # That in one that has a .branch of yours.
 
 
 def new_archive(saved):
@@ -35,18 +36,27 @@ def new_archive(saved):
             return candidate
 
 
-def note_branch(archive, branch):
+def branch_file(archive):
+    """The file in which the archive has its branch, None without one."""
+    return next((file for name in (BESIDE, BRANCH) if (file := archive / name).is_file() and not file.is_symlink()), None)
+
+
+def note_branch(archive, branch, moved=False):
     """Have the archive, a folder, say of which branch it is, as several share the name of a folder; "" for one of whoever has that
-    name, as of a worktree in which another branch was checked out."""
+    name, as of a worktree in which another branch was checked out. moved says that it was a .dev/ until now, in which a .branch
+    is yours."""
     with contextlib.suppress(OSError):  # Without it, it is given to whoever has the name.
-        if archive.is_dir():
-            (archive / BRANCH).write_text(branch)
+        if not moved and (file := branch_file(archive)):
+            file.write_text(branch)
+        elif archive.is_dir():
+            with open(next(archive / name for name in (BRANCH, BESIDE) if not os.path.lexists(archive / name)), "x") as file:
+                file.write(branch)
 
 
 def branch_of(archive):
     """The branch the archive is of, as note_branch has it; None where nothing says."""
     with contextlib.suppress(OSError, UnicodeDecodeError):
-        return (archive / BRANCH).read_text()
+        return file.read_text() if (file := branch_file(archive)) else None
 
 
 def latest_archive(saved, branch):
@@ -61,7 +71,8 @@ def set_up_dev(main, path, branch):
     if latest := latest_archive(saved, branch):
         unnamed = not branch_of(latest)
         shutil.move(str(latest), dev)
-        (dev / BRANCH).unlink(missing_ok=True)
+        if file := branch_file(dev):
+            file.unlink()
         say(f"restored .dev/ from {latest}" + (", which does not say of which branch it is" if unnamed else ""))
         with contextlib.suppress(OSError):
             if count := sum("  " in line and not line.startswith("#") for line in (dev / "sessions/index.txt").read_text(errors="replace").splitlines()):
