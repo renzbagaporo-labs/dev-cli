@@ -505,10 +505,14 @@ class RestoreTests(RestoreCase):
         self.dev("one")
         names = {word: self.agent("claude", word) for word in ("work", "block", "rest")}
         self.certain(3)
-        for word, name in names.items():
-            self.sh("herdr-core", "send", name, word, env=self.hc_env())
-        states = lambda: sorted(one["state"] for one in self.conversations().values())
-        self.wait_for(lambda: states() == ["blocked", "idle", "working"], "what each does")
+        states = lambda: {word: one["state"] for word, name in names.items() for one in self.conversations().values() if one["ref"] == name}
+        # That was idle before as well, so first it is to have taken its turn, and be idle for longer than an agent that is told to end.
+        self.sh("herdr-core", "send", names["rest"], "rest", env=self.hc_env())
+        self.wait_for(lambda: "got: rest" in self.screens(), "its turn")
+        for word in ("work", "block"):
+            self.sh("herdr-core", "send", names[word], word, env=self.hc_env())
+        time.sleep(conversations.STOPPING + 1)
+        self.wait_for(lambda: states() == {"work": "working", "block": "blocked", "rest": "idle"}, "what each does")
         self.go_down()
         said = self.reopen(size=(40, 200))
         for part in ("work: proj-claude-one-1: goes on with its conversation; was at work when it ended",
@@ -759,7 +763,7 @@ class RestoreTests(RestoreCase):
         self.assertEqual(2, said.count("not certain which conversation it was in, so its own list opens; likely"))
         self.wait_for(lambda: self.screens().count("Enter opens Claude Code's own list, y this one, Ctrl-C a shell:") == 2, "the questions")
         self.assertIn(f"Likely it was {a}.", self.screen(f"={self.full('proj/one')}:a"))
-        self.assertIn("busy: claude asks", self.ls()["proj/one"]["state"])
+        self.assertIn("busy: dev" if sys.platform == "darwin" else "busy: claude asks", self.ls()["proj/one"]["state"])
         self.assertEqual(2, len(self.starts()))
         self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "Enter")
         self.wait_for(lambda: len(self.starts()) == 3, "the list")
@@ -961,7 +965,7 @@ exec '{real}' "$@"
             self.assertEqual(2, self.reopen(size=(40, 200)).count("not certain which conversation it was in"))
             self.wait_for(lambda: self.screens().count("Enter opens") == 2, "the questions")
             said = self.dev("ls")
-            self.assertIn(" asks", said)
+            self.assertRegex(said, "busy: dev" if sys.platform == "darwin" else "(agy|opencode) asks")
             self.assertNotIn("python", said)
             for kind in own:
                 self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:{kind}", "Enter")
@@ -1611,8 +1615,11 @@ exec {shutil.which("git")} "$@"
             self.agent(line, line.split()[0])
         self.certain(2)
         (self.wt("one") / ".dev/notes/a.md").write_text("kept")
-        for name in [*self.live()]:
-            self.sh("tmux", "send-keys", "-t", self.live()[name]["labels"]["dev.pane"], "C-d")
+        for name in self.live():
+            self.wait_for(lambda: self.sh("pgrep", "-f", f"herdr-core attach {name}$", check=False).stdout, "its pane to be on it")
+        time.sleep(1)
+        for t in [*self.live().values()]:
+            self.sh("tmux", "send-keys", "-t", t["labels"]["dev.pane"], "C-d")
         self.wait_for(lambda: not self.conversations(), "dev to forget both")
         said = self.dev("rm", "one")
         claude, codex = (start["own"] for start in self.starts())
