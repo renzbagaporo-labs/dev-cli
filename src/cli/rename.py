@@ -13,16 +13,13 @@ from common.agents import RESUMED, HcDown, HcRefused, again, hc_agents, hc_call,
 from common.caller import caller
 from common.conversations import move, now_in, open_in, refuse_jobs
 from common.names import Titles, clean, live_agents, shown_by, what_runs
-from common.renames import all_notes, notes_of, read_notes, refuse_unfinished, take_agent, to_finish, unfinished, write_notes
+from common.renames import all_notes, at_work, notes_of, read_notes, refuse_unfinished, take_agent, to_finish, unfinished, write_notes
 from common.repositories import (
     called, common_dir, find, foreign, label, named, repo, repo_lock, require_repo, within, worktree_locks, worktrees,
 )
 from common.runtime import ARCHIVE, LOCK, Fail, git, held, ident, processes, refuse, same, sane
 from common.sessions import busy_lines, client_session, is_dev_session, keyed, rename_session, session
 
-# What git has in its folder for a worktree while it is in the middle of something, whose end needs the branch as it was.
-UNDER_WAY = {"rebase-merge": "rebase", "rebase-apply": "rebase", "MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick",
-             "REVERT_HEAD": "revert", "sequencer": "cherry-pick or revert", "BISECT_LOG": "bisect"}
 ENDS = 20  # Seconds an agent has to end in.
 
 
@@ -111,12 +108,6 @@ def which(main, old, new):
     if doing["from"] == new and doing["old"] == doing["new"]:
         raise Fail(f"{path} has that name already, and the branch {new}")
     return file, doing
-
-
-def at_work(file, path):
-    """Fail while git is in the middle of something in the worktree at path, whose notes are in file."""
-    if busy := next((what for name, what in UNDER_WAY.items() if (file.parent / name).exists()), None):
-        raise Fail(f"a git {busy} is under way in {path}; finish or abort it first")
 
 
 def refusals(main, file, doing):

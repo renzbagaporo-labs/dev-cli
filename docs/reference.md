@@ -555,6 +555,7 @@ Reasons `dev rm` refuses:
 | Condition | Details |
 | --- | --- |
 | Uncommitted changes | Any modified, staged, or untracked file (ignoring `status.showUntrackedFiles`) or dirty/untracked submodule |
+| Git at work | A rebase, merge, cherry-pick, revert, or bisect under way |
 | Nested worktrees | Another git worktree existing inside the worktree (such as under `.dev/tmp/<task>/`) |
 | Unpushed submodule commits | Recursive submodule commits not reachable from any remote branch or tag |
 | Unreachable `HEAD` commits | Commits on `HEAD` not reachable from any branch, remote branch, or tag |

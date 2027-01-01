@@ -1508,6 +1508,16 @@ exec {real} "$@"
     def complete(self, *words, cwd=None):
         return self.dev("__complete", *words, cwd=cwd).split()
 
+    def test_rm_refuses_while_git_is_in_the_middle_of_something(self):
+        self.dev("feat")
+        for where, text in ((self.wt("feat"), "a"), (self.main, "b")):
+            (where / "both").write_text(text)
+            self.commit(where, f"both, {text}")
+        self.sh("git", "-C", str(self.wt("feat")), "rebase", "-x", "false", "HEAD~1", check=False)
+        self.assertEqual("", self.sh("git", "-C", str(self.wt("feat")), "status", "--porcelain").stdout)
+        self.assertIn("a git rebase is under way", self.dev("rm", "feat", ok=False))
+        self.assertTrue(self.wt("feat").exists())
+
     def test_completion(self):
         self.git("branch", "local-only")
         self.sh("git", "-C", "seed", "checkout", "-q", "-b", "remote-only")

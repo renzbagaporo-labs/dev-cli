@@ -13,7 +13,7 @@ from common.agents import kill_agents
 from common.conversations import left_running, refuse_jobs, settle, uncovered
 from common.layouts import forget, save
 from common.names import refuse_running, still_running
-from common.renames import settled, since_rename
+from common.renames import at_work, notes_of, settled, since_rename
 from common.repositories import (
     called, common_dir, dev_worktrees, find, foreign, label, main_checkout, named, owner, reachable, repo, repo_lock, typed, within, worktrees,
 )
@@ -83,6 +83,8 @@ def refusals(path, present, name, full, wanted):
     """Refuse to remove the worktree at path, which a command calls wanted, while it holds work that would be lost, or something
     runs in its session name, the open one full or None."""
     if present:
+        if file := notes_of(path):
+            at_work(file, path)
         refuse_jobs(path)
         refuse(git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none").stdout,
                f"{path} has uncommitted changes:")

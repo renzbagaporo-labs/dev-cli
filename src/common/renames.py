@@ -21,6 +21,10 @@ from common.runtime import ARCHIVE, Fail, ident, same
 
 FILE = "dev-rename"
 
+# What git has in its folder for a worktree while it is in the middle of something, whose end needs the branch as it was.
+UNDER_WAY = {"rebase-merge": "rebase", "rebase-apply": "rebase", "MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick",
+             "REVERT_HEAD": "revert", "sequencer": "cherry-pick or revert", "BISECT_LOG": "bisect"}
+
 
 def notes_of(path):
     """The file for the worktree at path, there or not; None for a main checkout and where there is no worktree."""
@@ -120,3 +124,9 @@ def conversations(main, path):
         (own if ours else others).update(notes.get("conversations", []))
         folders += notes.get("folders", []) if ours else []
     return own, folders, others - own
+
+
+def at_work(file, path):
+    """Fail while git is in the middle of something in the worktree at path, whose notes are in file."""
+    if busy := next((what for name, what in UNDER_WAY.items() if (file.parent / name).exists()), None):
+        raise Fail(f"a git {busy} is under way in {path}; finish or abort it first")
