@@ -84,8 +84,9 @@
   dev login [--off | --devices | --forget <device>]
       Set the password the pages in the browser ask for, typed twice, or read
       from standard input when that is no terminal. The same one again changes
-      nothing; another signs every browser out. --off removes it, and the pages
-      open without one, as they do until one is set. On a visit over Tailscale
+      nothing; another signs every browser out. Until one is set the pages are
+      closed. --off opens them without a password, to anyone who can reach the
+      port, who then has a terminal as you. On a visit over Tailscale
       the sign-in page can approve the device, which is then not asked again:
       --devices lists those, and --forget takes one back and ends its
       terminals. Another password, and --off, forget them all.
@@ -106,7 +107,7 @@ no agent runs on without one.
 It listens on 0.0.0.0, on the port in $XDG_CONFIG_HOME/dev-cli/share.json,
 8765 by default; <base> is the url there, else http://<address>:<port>,
 the address your terminal reached this machine at. Anyone who can reach
-the port, and has the password dev login set if there is one, can list the
+the port, and has the password dev login set, can list the
 worktrees, read shared files, upload as you and type in the terminals of open
 sessions.
 
@@ -275,7 +276,7 @@ def main(argv):
         parser = argparse.ArgumentParser(prog="dev login", description="Set the password the pages in the browser "
                                          "ask for: typed twice, or read from standard input when that is no terminal.")
         only = parser.add_mutually_exclusive_group()
-        only.add_argument("--off", action="store_true", help="remove the password, and the approved devices with it")
+        only.add_argument("--off", action="store_true", help="open the pages without a password, to anyone who can reach the port, and forget the approved devices")
         only.add_argument("--devices", action="store_true", help="list the devices approved when signing in, which it is not asked on")
         only.add_argument("--forget", metavar="DEVICE", help="ask on this device again, by its name or id, and end its terminals")
         args = parser.parse_args(argv[1:])

@@ -1489,7 +1489,7 @@ exec {real} "$@"
         self.assertEqual(1, len(self.entries()))
 
     def test_login_keeps_a_hash_and_the_same_password_changes_nothing(self):
-        self.assertIn("there is no password", self.dev("login", "--off"))
+        self.assertIn(f"anyone who can reach port {self.port} of this machine gets a terminal as you", self.dev("login", "--off"))
         self.assertIn("password set", self.login("correct horse\n"))
         file = self.home / ".config/dev-cli/password"
         kept = file.read_text()
@@ -1502,8 +1502,8 @@ exec {real} "$@"
         self.assertIn("password set", self.login("another one"))
         self.assertNotEqual(kept, file.read_text())
         self.assertEqual([file.name], [path.name for path in file.parent.iterdir() if "password" in path.name])
-        self.assertIn("password removed", self.dev("login", "--off"))
-        self.assertFalse(file.exists())
+        self.assertIn("open without a password", self.dev("login", "--off"))
+        self.assertEqual(("off\n", 0o600), (file.read_text(), file.stat().st_mode & 0o777))
 
     def complete(self, *words, cwd=None):
         return self.dev("__complete", *words, cwd=cwd).split()

@@ -1,4 +1,4 @@
-"""The password the pages ask for, when dev login set one: its hash, what a browser that gave it holds, and the devices
+"""The password the pages ask for, without which they are closed unless dev login --off opened them to everyone: its hash, what a browser that gave it holds, and the devices
 that need not give it."""
 
 import base64
@@ -13,6 +13,8 @@ import unicodedata
 from common.runtime import CONFIG, Fail, held
 
 PASSWORD = CONFIG / "password"
+OFF = "off"  # What the file has in place of a hash after dev login --off.
+CLOSED = "the pages are closed until dev login, run in a terminal on this machine, sets a password; dev login --off opens them without one"
 # The approved devices, {of: what only their password makes, devices: [{id, user, name, key, since}]}.
 DEVICES = CONFIG / "devices"
 ROUNDS = 600_000
@@ -23,16 +25,25 @@ def derived(password, salt, rounds):
     return hashlib.pbkdf2_hmac("sha256", unicodedata.normalize("NFC", password).encode(), salt, rounds)
 
 
+class Closed(Fail):
+    """No password is set, and nobody said to go without one."""
+    def __init__(self):
+        super().__init__(CLOSED)
+
+
 def stored():
-    """(rounds, salt, key) of the password set, None when there is none. A file that cannot be read is an error,
-    never no password."""
+    """(rounds, salt, key) of the password set, None when dev login --off had the pages open without one. Without the file
+    they are Closed, and one that cannot be read is an error too: neither is taken for no password."""
     try:
-        kind, rounds, salt, key = PASSWORD.read_text().strip().split("$")
+        text = PASSWORD.read_text().strip()
+        if text == OFF:
+            return None
+        kind, rounds, salt, key = text.split("$")
         if kind != "pbkdf2_sha256" or not key:
             raise ValueError
         return int(rounds), base64.b64decode(salt, validate=True), base64.b64decode(key, validate=True)
     except FileNotFoundError:
-        return None
+        raise Closed()
     except (OSError, ValueError):
         raise Fail(f"{PASSWORD} cannot be read; dev login sets the password again")
 
@@ -69,13 +80,22 @@ def set_password(password):
         return True
 
 
-def remove_password():
-    """Whether there was one."""
+def closed():
+    """Whether the pages are closed, as no password is set."""
+    try:
+        stored()
+    except Closed:
+        return True
+    except Fail:
+        pass
+    return False
+
+
+def go_without():
+    """Have the pages open without a password, until another is set."""
     with held("login"):
         DEVICES.unlink(missing_ok=True)
-        found = PASSWORD.exists()
-        PASSWORD.unlink(missing_ok=True)
-        return found
+        write(PASSWORD, OFF)
 
 
 def proof(found, what):

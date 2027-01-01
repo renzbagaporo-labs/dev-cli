@@ -683,7 +683,7 @@ Every open worktree has a Terminal view at `<base>/<repo>[/<name>]/#/terminal` (
 
 One background HTTP server per machine serves all worktrees. `dev` starts it detached outside tmux whenever a session opens (or `dev share` runs while a session is open) and no server is running, and the server exits a few seconds after the last dev session closes and no agent runs on without one.
 
-The server listens on `0.0.0.0` (every IPv4 interface), on port `8765` unless `share.json` names another. Anyone who can reach that port, and has the password if you [set one](#a-password-for-the-pages-dev-login), can:
+The server listens on `0.0.0.0` (every IPv4 interface), on port `8765` unless `share.json` names another. Anyone who can reach that port, and has the [password](#a-password-for-the-pages-dev-login), without which the pages are closed, can:
 
 - list your named repositories, their worktrees, and live agents;
 - read all files in each worktree's `.dev/share/`;
@@ -720,7 +720,7 @@ Configuration in `$XDG_CONFIG_HOME/dev-cli/share.json` (default `~/.config/dev-c
 
 ## A password for the pages (`dev login`)
 
-The pages open without a password until you set one. `dev login` asks for it twice:
+The pages are closed until you set a password: no page, file, upload or terminal is served, and `dev share` and `dev ls -l` say so beside the address. The rest of `dev` works as ever. `dev login` asks for the password twice:
 
 ```bash
 dev login
@@ -738,7 +738,8 @@ printf %s "$PASSWORD" | dev login
 - A browser stays signed in for a year, at the address it signed in at: the machine's IP address, its name and a proxy's URL each ask once. A link followed from another site arrives signed in.
 - Another password signs every browser out, ends the terminals open in them, and forgets the [approved devices](#approved-devices).
 - `dev share --curl` prints a command with a key in it that can upload files and do nothing else. Another password makes that key useless too.
-- `dev login --off` removes the password and the approved devices, and the pages open without one again.
+- The pages open as soon as the password is set; no session has to be restarted.
+- `dev login --off` removes the password and the approved devices, and opens the pages without one, until `dev login` sets one again: anyone who can reach the port then gets a terminal as you. It is the one way to go without: when the file with the hash is deleted, the pages are closed.
 - If the file with the hash cannot be read, nobody gets in until `dev login` sets the password again.
 - Passwords are looked at one after another, and a wrong one takes half a second more. Only a few can wait for that, three of them from one address: to any other the sign-in page says `Too many are signing in. Try again shortly.` Behind a proxy on this machine, the last address in `X-Forwarded-For` counts, which Caddy adds by itself and nginx as [below](#putting-the-page-behind-https-caddy-and-nginx); without it, or behind a proxy elsewhere, all count as one address. So somebody at your own address, or at many addresses at once, can still have the page say that to you as long as they go on. Browsers that are signed in and approved devices are not held up.
 - Over plain HTTP the browser also sends its sign-in to other servers on other ports of the same host name, as cookies know no ports; [HTTPS](#putting-the-page-behind-https-caddy-and-nginx) at a host name of the pages' own avoids that.
@@ -959,7 +960,7 @@ An empty one counts as none. A fine-grained token needs read access to **Content
 | `$XDG_DATA_HOME/dev-cli/dev-shell.bash` | Bash prompt variables and `herdr-core` agent wrappers |
 | `$XDG_DATA_HOME/bash-completion/completions/dev` | Bash tab completion script |
 | `$XDG_CONFIG_HOME/dev-cli/share.json` | Browser server settings (`url`, `port`, `hosts`, `terminal`) |
-| `$XDG_CONFIG_HOME/dev-cli/password` | Hash of the password `dev login` set |
+| `$XDG_CONFIG_HOME/dev-cli/password` | Hash of the password `dev login` set, or `off` after `dev login --off` |
 | `$XDG_CONFIG_HOME/dev-cli/devices` | [Devices](#approved-devices) that are not asked for it |
 | `$XDG_CONFIG_HOME/dev-cli/pin.json` | Pinned release tag written by `dev-install --tag` |
 | `$XDG_CONFIG_HOME/dev-cli/github-token` | A GitHub token you put there for `dev-install` and `dev update` ([a private repository](#a-private-repository)); keep it readable by you alone (`chmod 600`) |

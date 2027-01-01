@@ -11,6 +11,7 @@ from cli.branches import base_of, born, default_ref
 from cli.restore import described, size, when
 from common.conversations import jobs_in, uncovered
 from common.layouts import pending
+from common.login import CLOSED, closed
 from common.names import Titles, live_agents, shown_by, what_runs
 from common.repositories import dev_worktrees, label, main_checkout, registered_mains, repo, worktrees
 from common.runtime import Fail, git, patience, same, slug
@@ -109,6 +110,8 @@ def table(header, rows, details):
         print(f"\n{paint(full, 'bold')}")
         for line in lines:
             print(f"  {line}")
+    if details and closed():
+        print(f"\ndev: {CLOSED}")
 
 
 def busy_state(full, agents, long, details):

@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from common.agents import HcBarred, hc_agents, hc_stop
 from common.login import (
-    YEAR, approve, approved, device_ticket, matches, stored, ticket, upload_key, valid, valid_device,
+    CLOSED, YEAR, approve, approved, closed, device_ticket, matches, stored, ticket, upload_key, valid, valid_device,
 )
 from common.runtime import BROWSER, CONFIG, ENTRY, HERE, SHARE, Fail, other_release, tmux
 from common.sessions import clients_of, dev_sessions, plain
@@ -386,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def admission(self):
         """What this request gets in by: (the password as stored, the approved device it is from or None), when its browser shows
-        that it gave the password or is on such a device; (None, None) while there is no password; else None."""
+        that it gave the password or is on such a device; (None, None) when the pages open without one; else None."""
         try:
             found = stored()
         except Fail:
@@ -525,6 +525,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         admission = self.admission() or self.approved_device()
         if not admission:  # The same whether or not there is something at the address.
+            if closed():
+                return self.send_message(401, "Closed", f"<h1>Closed</h1><p>{CLOSED[0].upper()}{CLOSED[1:]}.</p>", CLOSED)
             device = "text/html" in self.headers.get("Accept", "") and self.device()
             tick = TICK.replace("{{name}}", html.escape(device["name"])) if device else ""
             return self.send_message(401, "Sign in", SIGN_IN.replace("{{device}}", tick), "sign in on this server's page first")

@@ -42,6 +42,7 @@ class SkillTests(unittest.TestCase):
         config = self.home / ".config/dev-cli/share.json"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text(json.dumps({"url": url, "port": port}))
+        (config.parent / "password").write_text("off\n")  # As after dev login --off.
 
     def bash(self, script, cwd=None):
         result = subprocess.run(["bash", "-c", script], cwd=cwd or self.repo, env=self.env,

@@ -737,6 +737,51 @@ class ServerTests(DevCase):
             self.assertEqual(counted, whose(asked), said)
 
     @real_server
+    def test_nothing_is_served_until_a_password_is_set_or_dev_login_off_says_to_go_without(self):
+        file = self.home / ".config/dev-cli/password"
+        file.unlink()
+        self.configure(f"http://127.0.0.1:{self.port}")
+        self.assertNotIn("login", self.dev("feat"))  # Nor does it ask for anything.
+        (self.wt("feat") / "a.txt").write_text("secret")
+        says = "the pages are closed until dev login, run in a terminal on this machine, sets a password; dev login --off opens them without one"
+        link, said = self.dev("share", "a.txt", cwd=self.wt("feat")).splitlines()
+        self.assertEqual(f"dev: {says}", said)
+        self.assertIn(says, self.dev("ls", "-l"))
+        self.assertIn(says, self.dev("share", "--curl", cwd=self.wt("feat"), ok=False))
+        self.assertEqual("dev: no device is approved\n", self.dev("login", "--devices"))
+        asked = f"/proj/feat/files/{link.partition('#')[2]}"
+        socket_ = {"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": "x", "Sec-WebSocket-Version": "13"}
+
+        def closed():
+            for path, headers in (("/", {}), ("/state", {}), ("/proj/feat/", {}), ("/proj/feat/log", {}), (asked, {}), ("/proj/feat/terminal", socket_)):
+                status, _, body = self.request("GET", path, headers=headers)
+                self.assertEqual((401, says), (status, body.decode()), path)
+            self.assertEqual(401, self.request("POST", "/proj/feat/upload?name=x", body=b"x")[0])
+            status, _, body = self.request("POST", "/login", body=b"")
+            self.assertEqual((409, f"{says}."), (status, body.decode()))
+            page = self.request("GET", "/", headers={"Accept": "text/html"})[2].decode()
+            self.assertEqual((True, False), ("<h1>Closed</h1>" in page, "<form" in page))
+
+        closed()
+        server = self.server_pid()
+        self.login("correct horse")
+        self.assertEqual(401, self.request("GET", "/state")[0])
+        signed = self.sign_in("correct horse")[1]
+        self.assertEqual((200, b"secret"), self.request("GET", asked, headers=signed)[::2])
+        self.assertNotIn("closed until", self.dev("share", cwd=self.wt("feat")))
+        file.unlink()
+        closed()
+        self.assertEqual(401, self.request("GET", "/state", headers=signed)[0])
+        self.assertIn("anyone who can reach port", self.dev("login", "--off"))
+        self.assertEqual((200, b"secret"), self.request("GET", asked)[::2])
+        self.terminal("/proj/feat/terminal")
+        self.wait_for(self.web_sessions, "the terminal")
+        file.unlink()
+        self.wait_for(lambda: not self.web_sessions(), "the terminal to end")
+        closed()
+        self.assertEqual(server, self.server_pid())
+
+    @real_server
     def test_wrong_passwords_at_once_are_turned_away(self):
         self.dev("feat")
         self.login("correct horse")

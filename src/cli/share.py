@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from common.caller import caller, for_agent, shared_by, within, works_in
-from common.login import stored, upload_key
+from common.login import CLOSED, closed, stored, upload_key
 from common.repositories import require_repo
 from common.runtime import Fail, run
 from common.sessions import dev_sessions, session
@@ -28,7 +28,7 @@ def cmd_share(file, note, sender, given_session, curl):
         key = f"-H 'Authorization: Bearer {upload_key(password)}' \\\n  " if password else ""
         return print(f"curl {key}--data-binary @FILE \\\n  '{url}upload?name=FILE'")
     if file is None:
-        return print(url)
+        return say(url)
     try:
         with open_file(file, within(me)) as src:
             entry = share_file(top, src, file.name, note, linked=not for_agent(), **{
@@ -36,4 +36,10 @@ def cmd_share(file, note, sender, given_session, curl):
                 **({"session": given_session} if given_session else {})})
     except OSError as error:
         raise Fail(f"cannot share {file}: {error.strerror or error}")
-    print(f"{url}#{quote(entry['file'])}")
+    say(f"{url}#{quote(entry['file'])}")
+
+
+def say(url):
+    print(url)
+    if closed():
+        print(f"dev: {CLOSED}")

@@ -3,16 +3,18 @@
 import getpass
 import sys
 
-from common.login import forget, listed, remove_password, set_password, stored
+from common.login import closed, forget, go_without, listed, set_password, stored
 from common.runtime import Fail
-from common.sharing import base_url
+from common.sharing import base_url, share_config
 
 
 def cmd_login(off, devices, forgotten):
     if off:
-        return print("dev: password removed; the pages open without one" if remove_password() else "dev: there is no password")
+        go_without()
+        return print(f"dev: the pages open without a password now: anyone who can reach port {share_config()[1]} of this machine gets a "
+                     "terminal as you. dev login sets a password again")
     if devices:
-        found = sorted(listed(stored()).values(), key=lambda one: (one["name"].casefold(), one["id"]))
+        found = sorted(({} if closed() else listed(stored())).values(), key=lambda one: (one["name"].casefold(), one["id"]))
         width = max((len(one["name"]) for one in found), default=0)
         return print("\n".join(f"{one['name']:<{width}}  since {one['since']}  {one['id']}" for one in found) or
                      "dev: no device is approved")

@@ -204,6 +204,9 @@ class DevCase(unittest.TestCase):
             kept = lock.open("a")
             self.addCleanup(kept.close)
             fcntl.flock(kept, fcntl.LOCK_EX)
+        # The pages open without a password, as after dev login --off.
+        (config := self.home / ".config/dev-cli").mkdir(parents=True, exist_ok=True)
+        (config / "password").write_text("off\n")
         for bare in ("origin.git", "upstream.git"):
             self.sh("git", "init", "-q", "--bare", bare)
         self.sh("git", "clone", "-q", "origin.git", "seed")

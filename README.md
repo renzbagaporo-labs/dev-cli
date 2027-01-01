@@ -8,7 +8,7 @@ It also helps when those agents run on another machine, over ssh. A terminal can
 
 ## A typical workflow
 
-[Install `dev`](#requirements-and-install) and set a password for its pages first, as they open your terminals to whoever reaches the port. Then start inside a git repository and open a worktree and tmux session for a branch:
+[Install `dev`](#requirements-and-install) and set a password for its pages with `dev login`. Then start inside a git repository and open a worktree and tmux session for a branch:
 
 ```bash
 dev feat/login
@@ -124,7 +124,7 @@ Before you open the first session, set a password:
 dev login
 ```
 
-With the first session, `dev` starts a page server that every machine which reaches this one's port 8765 can open, and without a password run commands there as you: see [In the browser](#in-the-browser).
+Until then `dev` works, but its pages in the browser are closed: see [In the browser](#in-the-browser).
 
 Update to the latest release when you want:
 
@@ -148,7 +148,7 @@ dev update
 | `dev tell <agent> <message> [--file <path>]...` | Send a message, with copies of files, to a running Claude Code, Codex or OpenCode |
 | `dev mcp` | Serve MCP for an agent: tools to list the agents, send one a message, and share a file with you |
 | `dev share [<file>] [-m <note>] [--curl]` | Print the page link, copy a file to `.dev/share/`, or print a `curl` upload command |
-| `dev login [--off]` | Set the password the pages ask for, or remove it |
+| `dev login [--off]` | Set the password the pages ask for, or open them without one |
 | `dev login --devices`, `dev login --forget <device>` | List the devices that are not asked for it, or ask on one again |
 | `dev init [<ref>]` | Record or show the default base ref (`git config dev.base`), or initialize a repo if none |
 | `dev name [<name>]` | Print or set the repository's name (`git config dev.name`) |
@@ -166,20 +166,22 @@ When `dev` opens a session, it starts one background HTTP server per machine; th
 - Pasting, dropping, or uploading files saves them in `.dev/share/`, logs them in `.dev/share/log.jsonl`, and notifies attached tmux clients. The page previews images, video, audio, CSV and TSV tables, Markdown (with Mermaid diagrams), code, sandboxed HTML, and PDFs.
 - A search in a worktree's files finds them by name, note, sender, and receiver.
 
-The server listens on every IPv4 interface, on port 8765 unless `~/.config/dev-cli/share.json` names another. Anyone who can reach that port can:
+The server listens on every IPv4 interface, on port 8765 unless `~/.config/dev-cli/share.json` names another. Nobody gets in until you set a password:
+
+```bash
+dev login
+```
+
+Anyone who can reach that port and has the password can:
 
 - see your named repositories, worktrees and agents;
 - read the files in each worktree's `.dev/share/`;
 - send files to open sessions as you;
 - open the terminal of an open session and run commands there as you. `"terminal": false` in `share.json` turns the terminal off.
 
-To have all of that ask for a password, set one:
+`dev login --off` opens the pages without a password: anyone who can reach the port then has all of that, a terminal as you included.
 
-```bash
-dev login
-```
-
-Each browser then signs in once and stays signed in for a year. Over Tailscale, a tick on the sign-in page [approves the device](docs/reference.md#approved-devices), and no browser on it is asked again.
+Each browser signs in once and stays signed in for a year. Over Tailscale, a tick on the sign-in page [approves the device](docs/reference.md#approved-devices), and no browser on it is asked again.
 
 For reverse-proxy HTTPS setup, `curl` uploads, and `share.json` options, see [docs/reference.md](docs/reference.md).
 
