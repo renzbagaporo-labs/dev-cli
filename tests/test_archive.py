@@ -62,10 +62,10 @@ class ArchiveTests(DevCase):
     def test_rm_twice_in_a_second_keeps_both_archives(self):
         self.dev("feat")
         (self.wt("feat") / ".dev/notes/n.md").write_text("new")
-        # Archives of this second and the next two, as dev rm in them would have made.
+        # Archives of this second and the next ones, as dev rm in them would have made.
         folder = self.home / ".local/share/dev-cli/archive/proj/feat"
         now = time.time()
-        made = [folder / time.strftime("%Y%m%d-%H%M%S", time.localtime(now + n)) for n in range(3)]
+        made = [folder / time.strftime("%Y%m%d-%H%M%S", time.localtime(now + n)) for n in range(60)]
         for archive in made:
             archive.mkdir(parents=True)
         self.dev("rm", "feat")
@@ -203,6 +203,57 @@ class ArchiveTests(DevCase):
         stores = [self.home / d for d in (".claude", ".codex", ".grok", ".gemini", ".local/share/opencode")]
         return {str(f): (f.stat().st_size, f.stat().st_mtime_ns)
                 for d in stores for f in d.rglob("*") if f.is_file()}
+
+    def test_an_archive_that_names_no_branch_is_for_whoever_has_the_folders_name_but_after_its_own(self):
+        saved = self.home / ".local/share/dev-cli/archive/proj/ui_nav"
+        for time_, of in (("20260101-000000", "ui/nav"), ("20260102-000000", None), ("20260103-000000", "ui_nav")):
+            (saved / time_ / "notes").mkdir(parents=True)
+            (saved / time_ / "notes/a.md").write_text(time_)
+            if of:
+                (saved / time_ / ".branch").write_text(of)
+        for first, says in (("20260101-000000", "\n"), ("20260102-000000", ", which does not say of which branch it is\n")):
+            self.assertIn(f"restored .dev/ from {saved / first}{says}", self.dev("ui/nav"))
+            self.assertEqual(first, (self.wt("ui_nav") / ".dev/notes/a.md").read_text())
+            shutil.move(str(self.wt("ui_nav") / ".dev"), self.root / first)
+            self.dev("rm", "ui/nav")
+        self.assertEqual(["20260103-000000"], [p.name for p in saved.iterdir()])
+
+    def test_a_dev_rm_that_cannot_move_dev_leaves_nothing_in_it(self):
+        self.dev("feat")
+        dev = self.wt("feat") / ".dev"
+        had = sorted(p.name for p in dev.iterdir() if p.name != "tmp")
+        archive = self.home / ".local/share/dev-cli/archive/proj/feat"
+        archive.mkdir(parents=True)
+        archive.chmod(0o500)
+        self.addCleanup(archive.chmod, 0o700)
+        if os.access(archive, os.W_OK):
+            self.skipTest("nothing is closed to root")
+        self.dev("rm", "feat", ok=False)
+        self.assertEqual(had, sorted(p.name for p in dev.iterdir() if p.name != "tmp"))
+
+    def test_an_archive_is_given_to_the_branch_it_is_of_alone(self):
+        saved = self.home / ".local/share/dev-cli/archive/proj/ui_nav"
+        self.dev("ui/nav")
+        (self.wt("ui_nav") / ".dev/notes/a.md").write_text("of ui/nav")
+        self.dev("rm", "ui/nav")
+        [archive] = saved.iterdir()
+        self.assertIn(f"dev: {archive} is the archive of ui/nav, whose worktree had the same folder name; it stays there", self.dev("ui_nav"))
+        self.assertFalse((self.wt("ui_nav") / ".dev/notes/a.md").exists())
+        # Its own stay apart too, also once it has another name.
+        self.dev("rename", "ui_nav", "ui_bar")
+        self.assertEqual([archive], [*saved.iterdir()])
+        self.dev("rename", "ui_bar", "ui_nav")
+        self.dev("rm", "ui_nav")
+        self.assertEqual(2, len([*saved.iterdir()]))
+        self.assertIn(f"restored .dev/ from {archive}\n", self.dev("ui/nav"))
+        self.assertEqual("of ui/nav", (self.wt("ui_nav") / ".dev/notes/a.md").read_text())
+        self.assertFalse((self.wt("ui_nav") / ".dev/.branch").exists())
+        # It goes along with the branch.
+        self.dev("rm", "ui/nav")
+        self.dev("ui/nav")
+        self.dev("rename", "ui/nav", "ui/menu")
+        self.dev("rm", "ui/menu")
+        self.assertIn("restored .dev/ from", self.dev("ui/menu"))
 
     def test_rm_archives_the_agent_sessions_run_in_the_worktree(self):
         self.dev("feat")

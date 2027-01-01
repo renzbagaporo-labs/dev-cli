@@ -239,7 +239,7 @@ def open_worktree(main, branch, base):
         # A link, tracked say, to a folder that is not there: left for you to fix, never written over.
         print(f"dev: {dev} is a link to {os.readlink(dev)}, which is not there; dev leaves it", file=sys.stderr)
     elif not dev.exists():
-        set_up_dev(main, path)
+        set_up_dev(main, path, branch)
     take_over(path)
     return path
 

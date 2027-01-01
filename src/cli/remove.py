@@ -6,7 +6,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from cli.archive import archive_sessions, latest_archive, new_archive
+from cli.archive import archive_sessions, latest_archive, new_archive, note_branch
 from cli.branches import born, remove_branch
 from cli.restore import opened
 from common.agents import kill_agents
@@ -124,6 +124,8 @@ def locked_remove(main, entry, delete_branch, keep_tmp):
     full = keyed(name, main)
     refusals(path, present, name, full)
 
+    # Of the branch, but where another is checked out than its folder is called by.
+    of = label(entry) if ident(label(entry)) == path.name else ""
     target = new_archive(ARCHIVE / repo(main) / path.name)
     dev = path / ".dev"
     has_dev = present and os.path.lexists(dev)
@@ -147,18 +149,20 @@ def locked_remove(main, entry, delete_branch, keep_tmp):
                        f"{str(error)[:300]}")
     try:
         if not real_dev and not linked:
-            into = latest_archive(target.parent) or into
+            into = latest_archive(target.parent, of) or into
         resumes, top = archive_sessions(main, path, into)
     except Exception as error:
         print(f"dev: warning: could not archive the agent sessions: {str(error) or type(error).__name__}",
               file=sys.stderr)
         resumes, top = [], 0
+    if top and not real_dev:
+        note_branch(into, of)
     # Exports can take minutes, so every refusal is checked again, on the worktree and session as
     # they are now: an agent in the session may have started something meanwhile.
-    finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes, top, delete_branch, keep_tmp)
+    finish_remove(main, entry, path, name, dev, target, into, of, real_dev, resumes, top, delete_branch, keep_tmp)
 
 
-def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes, top, delete_branch, keep_tmp):
+def finish_remove(main, entry, path, name, dev, target, into, of, real_dev, resumes, top, delete_branch, keep_tmp):
     present = path.is_dir()
     full = keyed(name, main)
     has_dev = present and os.path.lexists(dev)
@@ -178,6 +182,7 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
             shutil.copytree(dev, target, symlinks=True, ignore=skip, dirs_exist_ok=True)
         else:
             shutil.copy2(dev, target, follow_symlinks=False)
+        note_branch(target, of)
         where = os.readlink(dev)
         dev.unlink()
         kept.append(f"archived .dev/, a link to {where}, which is left as it is, to {target}")
@@ -186,6 +191,7 @@ def finish_remove(main, entry, path, name, dev, target, into, real_dev, resumes,
             shutil.rmtree(dev / "tmp", ignore_errors=True)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(dev), target)
+        note_branch(target, of)
         if real_dev:
             into = target
         kept.append(f"archived .dev/ to {target}")

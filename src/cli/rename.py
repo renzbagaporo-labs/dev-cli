@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from cli.archive import agent_sessions, drop_snapshots
+from cli.archive import agent_sessions, branch_of, drop_snapshots, note_branch
 from common.agents import RESUMED, HcDown, HcRefused, again, hc_agents, hc_call, move_agents, returns
 from common.caller import caller
 from common.conversations import move, now_in, open_in, refuse_jobs
@@ -333,7 +333,7 @@ def finish(main, doing, file):
         if left := move_agents(lambda terminal: after if terminal["labels"]["dev.session"] == before else None):
             raise Fail(f"{', '.join(left)} could not be given the new name")
         move(lambda entry: after if entry.get("worktree") == before else None, str(old), str(new))
-        move_archive(ARCHIVE / repo(main) / Path(old).name, ARCHIVE / repo(main) / Path(new).name)
+        move_archive(ARCHIVE / repo(main) / Path(old).name, ARCHIVE / repo(main) / Path(new).name, doing)
     write_notes(file, {**read_notes(file), "doing": None})
 
 
@@ -370,15 +370,20 @@ def rename_branch(main, doing):
             git(main, "config", "--local", key, f"refs/heads/{new}")
 
 
-def move_archive(old, new):
-    """Have the archives in the folder old in the folder new; one of a name that is there already stays, and is said."""
+def move_archive(old, new, doing):
+    """Have the archives in the folder old, but for those of another branch, in the folder new, as those of the branch by its new
+    name; one of a name that is there already stays, and is said."""
     if not old.is_dir():
         return
     new.mkdir(parents=True, exist_ok=True)
     for one in sorted(old.iterdir()):
+        if (of := branch_of(one)) not in (doing["from"], doing["to"], "", None):
+            continue
         if os.path.lexists(new / one.name):
             print(f"dev: {new / one.name} is there already, so {one} stays; move what you need from it by hand", file=sys.stderr)
         else:
+            if of:
+                note_branch(one, doing["to"])
             one.rename(new / one.name)
     with contextlib.suppress(OSError):
         old.rmdir()

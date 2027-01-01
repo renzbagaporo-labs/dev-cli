@@ -120,7 +120,7 @@ chmod +x ~/.config/dev-cli/hooks/my-repo
 - `dev` adds `.dev` to the repository's `<git-common-dir>/info/exclude` if not already listed.
 - If `$XDG_CONFIG_HOME/dev-cli/hooks/<repo>` exists and is executable, `dev` runs it in the new worktree with the main checkout's path in `DEV_MAIN` (useful for untracked files such as `.env` or keys).
 - A hook may run `dev` for another worktree; if a hook exits non-zero, `dev` prints a message and continues. Then, or when the hook was stopped on the way, the next `dev <branch>` on a terminal says so and asks whether to run it again; `dev` runs it a second time only if you say yes, and does not ask again after a no.
-- After the hook runs, if `.dev/` does not exist, `dev` moves the newest archive for `<name>` from `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/` into `.dev/`, or creates `.dev/` if none exists.
+- After the hook runs, if `.dev/` does not exist, `dev` moves the newest archive of the branch from `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/` into `.dev/`, or creates `.dev/` if none exists. An archive has its branch in `.branch`; one of another branch with the same `<name>`, as `ui/nav` and `ui_nav` have, stays, and `dev` says where it is. One that does not say of which branch it is goes to the first that has the name, when the branch has none of its own.
 - `dev` creates `notes/`, `resources/`, `outputs/`, and `tmp/` inside `.dev/` when missing, and creates `.dev/.gitignore` listing `outputs/`, `tmp/`, `share/`, and `sessions/` (and adds `sessions/` to an existing non-symlink `.dev/.gitignore` if missing).
 - If `.dev` is a broken symlink, `dev` warns and leaves it untouched.
 - Submodules are not initialized or fetched; run `git submodule update --init --recursive` in the worktree when needed.
@@ -485,7 +485,7 @@ dev rename --yes feat/my-fix feat/login
 - When the new name gives the same folder, as `feat-x` for `feat/x`, only the branch is renamed. Nothing moves then, and what runs goes on.
 - `branch.<branch>.devBase` and `dev.base` that name the old branch follow. The branch on the remote stays: `dev rename` prints the commands that rename it, when git knows of one with the name before, or of one that this branch still tracks from an earlier rename.
 - What has the old folder's full path in it, such as a virtualenv, has to be made again. What was started with that virtualenv active, an agent or a shell, keeps the old folder in `PATH` and `VIRTUAL_ENV`, also an agent that `dev rename` started again.
-- An archive the new name has already stays, and the old name's join it.
+- An archive the new name has already stays, and the old name's join it. Those of another branch with the same folder name stay where they are.
 
 Agents:
 
@@ -493,7 +493,7 @@ Agents:
 - `dev rename` first shows each agent, what it will be started with, and the end of its screen, and asks once. `--yes` skips the question; without a terminal and without `--yes`, it refuses. What is typed in an agent and not sent is lost, and so are the commands it runs in the background; in Claude Code also what arrow up offers and `/rewind` for the edits up to then. While it asks, other `dev` commands go on; everything is checked again after the answer.
 - The pane says how far OpenCode's sessions are: which of how many is read or written.
 - `dev` writes nothing to the agents' own stores, but for OpenCode, which works in the folder it has for a session: `dev` has `opencode export` and `opencode import` give that session, and those of its subagents, the new one. It checks that all else is as before, but for the time of the last change, and keeps the export where it is not. Stopped on the way, by Ctrl-C or a kill, `dev` finishes it as soon as an OpenCode is started in the worktree, and `dev <branch>` offers to bring the agent back; until then `dev ls` has it as `to restore`. `claude --continue` and the list of `claude --resume` leave out conversations from before the rename in the new folder; `claude --resume <id>` goes on with one. `dev rename` prints that command for the latest.
-- When an agent does not start again, its pane has the command to run by hand. When one does not end within 20 seconds or `herdr-core` gives no answer, nothing is renamed, and the agent should start again in its pane once it has ended. Ctrl-C in a pane that waits for `dev rename` leaves the agent ended, with the command, its options included.
+- When an agent does not start again, its pane has the command to run by hand. When one does not end within 20 seconds or `herdr-core` gives no answer, nothing is renamed, and the agent starts again in its pane once it has ended. Ctrl-C in a pane that waits for `dev rename` leaves the agent ended, with the command, its options included.
 - The conversations up to the rename stay the worktree's: `dev rm` archives them with it, with commands that work in the new folder, and leaves them out of the archive of a new worktree with the old name. Three kinds do not go on fully there: Grok and Antigravity answer but have their commands run in the old folder, and OpenCode needs the `opencode import` in the command. A conversation that Claude Code branches off one from before the rename counts as run in the old folder.
 
 Reasons `dev rename` refuses, all before anything changes:
@@ -509,7 +509,7 @@ Reasons `dev rename` refuses, all before anything changes:
 | An agent that cannot come back | Any other than Claude Code, Codex and OpenCode. Antigravity would go on with its conversation, and tell its model that commands run in the old folder; one that is not idle, or whose conversation is not certain, as of a Claude Code that was moved to the background with the left arrow, or, on macOS, of a Codex whose terminal title you set yourself; one whose pane was closed or shows it by `dev __attach`; one from before the main checkout was moved; one started with an option `dev` does not know, or that names the old folder, also as `../<old>`. Each is listed with the way on |
 | Run by an agent | `dev rename` is for you to run in a shell |
 
-When `dev rename` is stopped on the way, whatever opens, closes, or removes the worktree refuses for both names (`dev <branch>`, the picker, `dev -a`, `dev <repo>/<name>` outside a repository, `dev close`, `dev rm`), and the same command again does the rest. A session that is open already can still be entered. Stopped before the folder moved, it leaves everything as it was, and the agents it ended should start again there. Both names need to be free of branches made in between, and the worktree on its own branch; else the command says how to go on.
+When `dev rename` is stopped on the way, whatever opens, closes, or removes the worktree refuses for both names (`dev <branch>`, the picker, `dev -a`, `dev <repo>/<name>` outside a repository, `dev close`, `dev rm`), and the same command again does the rest. A session that is open already can still be entered. Stopped before the folder moved, it leaves everything as it was, and the agents it ended start again there. Both names need to be free of branches made in between, and the worktree on its own branch; else the command says how to go on.
 
 ## Removing worktrees (`dev rm`)
 
@@ -571,7 +571,7 @@ During `dev rm`, `dev` copies coding-agent sessions that ran in the worktree (or
 - All OpenCode exports together have a 5-minute budget (capped at 2 minutes per export); if an export times out or `opencode` is not installed, the remaining exports are skipped with a warning.
 - Archiving runs into `.dev/sessions/` before anything else changes; if `dev rm` is interrupted midway, the partial `sessions/` stays and the next `dev rm` completes it.
 - Restoring `.dev/` from an archive brings `sessions/` along, so subsequent `dev rm` runs keep those entries listed in `index.txt`.
-- If a worktree has no `.dev/` directory, its sessions go into the newest existing archive for `<name>`, or into `<YYYYmmdd-HHMMSS>-sessions` when none exists.
+- If a worktree has no `.dev/` directory, its sessions go into the newest existing archive of its branch, or into `<YYYYmmdd-HHMMSS>-sessions` when none exists.
 - Cursor sessions are not copied; T3 Code runs Codex and Claude Code, whose sessions are copied.
 
 ## The browser page
@@ -923,7 +923,7 @@ An empty one counts as none. A fine-grained token needs read access to **Content
 | --- | --- |
 | `~/.local/bin/dev` | Symlink to the installed release's `dev` entry point |
 | `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>/` | Worktrees created by `dev` |
-| `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<time>/` | Archived `.dev/` folders and `sessions/` from `dev rm` |
+| `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<time>/` | Archived `.dev/` folders and `sessions/` from `dev rm`, with the branch in `.branch` |
 | `<git-common-dir>/worktrees/<id>/dev-options` | The options of the agents that ended in the worktree, by conversation, for the commands in the archive's `index.txt` |
 | `<git-common-dir>/worktrees/<id>/dev-rename` | What `dev rename` noted of a worktree: the conversations that are its own, the folders it had, and what is still to do. `dev rm` keeps it in the archive's `sessions/`, and `dev <branch>` restores it |
 | `<git-common-dir>/worktrees/<id>/dev-session`, `<git-common-dir>/dev-session` | What the session of the worktree, or of the main checkout, [had open](#bringing-a-session-back), readable by you alone |

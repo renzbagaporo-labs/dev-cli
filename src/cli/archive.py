@@ -22,6 +22,9 @@ from common.renames import FILE, conversations, write_notes
 from common.repositories import repo
 from common.runtime import ARCHIVE, DATA, Fail, say
 
+BRANCH = ".branch"  # The file of an archive that has the branch it is of.
+
+
 def new_archive(saved):
     """A folder name in saved, the folder of one worktree name's archives, that no archive has: the time
     now, then -2, -3 for a second dev rm in the same second."""
@@ -32,20 +35,39 @@ def new_archive(saved):
             return candidate
 
 
-def latest_archive(saved):
-    """The newest archive in saved, the folder of one worktree name's archives, or None."""
-    return max((p for p in saved.iterdir() if p.is_dir()), default=None) if saved.is_dir() else None
+def note_branch(archive, branch):
+    """Have the archive, a folder, say of which branch it is, as several share the name of a folder; "" for one of whoever has that
+    name, as of a worktree in which another branch was checked out."""
+    with contextlib.suppress(OSError):  # Without it, it is given to whoever has the name.
+        if archive.is_dir():
+            (archive / BRANCH).write_text(branch)
 
 
-def set_up_dev(main, path):
-    dev = path / ".dev"
-    latest = latest_archive(ARCHIVE / repo(main) / path.name)
-    if latest:
+def branch_of(archive):
+    """The branch the archive is of, as note_branch has it; None where nothing says."""
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        return (archive / BRANCH).read_text()
+
+
+def latest_archive(saved, branch):
+    """The newest archive of the branch in saved, the folder of one worktree name's archives, else of those that do not say of
+    which branch they are, or None."""
+    return max((p for p in saved.iterdir() if p.is_dir() and branch_of(p) in (branch, "", None)),
+               key=lambda p: (branch_of(p) is not None, p), default=None) if saved.is_dir() else None
+
+
+def set_up_dev(main, path, branch):
+    dev, saved = path / ".dev", ARCHIVE / repo(main) / path.name
+    if latest := latest_archive(saved, branch):
+        unnamed = branch_of(latest) is None
         shutil.move(str(latest), dev)
+        (dev / BRANCH).unlink(missing_ok=True)
         say(f"restored .dev/ from {latest}" + (", which does not say of which branch it is" if unnamed else ""))
         with contextlib.suppress(OSError):
             if count := sum("  " in line and not line.startswith("#") for line in (dev / "sessions/index.txt").read_text(errors="replace").splitlines()):
                 say(f"{count} conversation{'s' * (count != 1)} of before: .dev/sessions/index.txt has the command that goes on with each")
+    elif other := max((p for p in saved.iterdir() if p.is_dir()), default=None) if saved.is_dir() else None:
+        say(f"{other} is the archive of {branch_of(other)}, whose worktree had the same folder name; it stays there")
     # An archive holds what .dev/ held, or only sessions/ when the worktree had no .dev/.
     for name in ("notes", "resources", "outputs", "tmp"):
         if not os.path.lexists(dev / name):
