@@ -752,8 +752,9 @@ def meet(method, given):
         self.dev("rename", "old", "new", "--yes")
         self.back([name], "proj/new")
 
-    def stopped_taking_along(self, how):
-        """Rename old, with an OpenCode, to new, and stop the dev in its pane as it takes the session along; (its name, its pane)."""
+    def stopped_taking_along(self, how, slow=False):
+        """Rename old, with an OpenCode, to new, and stop the dev in its pane as it takes the session along; (its name, its pane).
+        With slow, an opencode export that it left runs on."""
         self.dev("old")
         name = self.start("old", "opencode --agent build")
         pane, dev = self.live()[name]["labels"]["dev.pane"], agents.returns(self.live()[name])["pid"]
@@ -765,7 +766,8 @@ def meet(method, given):
         self.wait_for(lambda: "takes its session along" in self.screen(pane), "it to begin")
         how(pane, dev)
         self.wait_for(lambda: self.sh("ps", "-o", "stat=", "-p", str(dev), check=False).returncode, "dev to be gone")
-        (self.home / "slow").unlink()
+        if not slow:
+            (self.home / "slow").unlink()
         self.assertEqual({}, self.live())
         return name, pane
 
@@ -806,6 +808,33 @@ def meet(method, given):
         with contextlib.closing(sqlite3.connect(self.home / ".local/share/opencode/opencode.db")) as db:
             self.assertEqual([(str(self.wt("new")),)], db.execute("SELECT directory FROM session WHERE id = ?", [first["own"]]).fetchall())
         self.assertIn("to restore: 1 window, 1 agent", self.dev("ls", "-l"))
+
+    def test_an_opencode_export_that_a_killed_dev_left_is_waited_for(self):
+        name, pane = self.stopped_taking_along(lambda pane, dev: os.kill(dev, signal.SIGKILL), slow=True)
+        session = self.starts()[0]["own"]
+        self.assertTrue(self.sh("pgrep", "-f", f"opencode export --pure {session}").stdout)
+
+        def where():
+            with contextlib.closing(sqlite3.connect(self.home / ".local/share/opencode/opencode.db")) as db:
+                return db.execute("SELECT directory FROM session WHERE id = ?", [session]).fetchone()[0]
+
+        # One that does not end is told of, and nothing is done beside it.
+        self.start_agent(pane, kind="opencode")
+        said = self.screen(pane)
+        self.assertRegex(said, r"dev: waiting for an opencode export that a stopped dev left, process \d+")
+        self.assertRegex(said, rf"dev: {session} is not taken along: an opencode export that a stopped dev left runs on, process \d+")
+        self.assertEqual((2, str(self.wt("old"))), (len(self.starts()), where()))
+        # One that does is waited for, as the agent is brought back.
+        (self.home / ".profile").write_text(f"export PATH={self.root / 'bin'}:$PATH\n")
+        terminal = Terminal(self, sys.executable, str(DEV), "new")
+        self.wait_for(lambda: "[Y/n]" in terminal.text(), "the question")
+        self.assertIn("goes on with its conversation", terminal.text())
+        terminal.type("\n")
+        self.wait_for(lambda: terminal.text().count("dev: waiting for an opencode export") or name in self.live(), "it to wait")
+        self.assertNotIn(name, self.live())
+        (self.home / "slow").unlink()
+        self.wait_for(lambda: name in self.live() and len(self.starts()) == 3, "it to come back")
+        self.assertEqual((session, str(self.wt("new"))), (self.starts()[-1]["own"], where()))
 
     def test_an_agent_that_starts_again_has_not_ended_by_the_time_another_can_start(self):
         self.dev("old")

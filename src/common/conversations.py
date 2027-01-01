@@ -49,7 +49,7 @@ from pathlib import Path
 from common.agents import RESUMED, TIME, HcDown, agent_word, hc_agents, hc_binary, hc_call, hc_events, options_of, parts_of, returns
 from common.names import (
     Titles, live_agents, agy_folders, agy_open, claude_home, claude_jobs, claude_moved, claude_session, codex_home, codex_log, codex_meta, codex_others, codex_shown, clean, kind_in,
-    opencode_db, opencode_sessions, opencode_shown,
+    opencode_db, opencode_sessions, opencode_shown, program_at,
 )
 from common.renames import notes_of, read_notes
 from common.runtime import DATA, ENTRY, Fail, commandline, held, processes, put, refuse, same
@@ -59,6 +59,7 @@ EVERY = 1  # Seconds between two looks at what no event of herdr-core tells.
 # Both agents take away what tells their conversation as they end, also when the machine goes down, and end some seconds later
 # at most, or after hooks of yours. So long what was known holds.
 ENDING = 15
+TRANSFER = 10  # So long dev waits for an opencode export or import of before.
 STOPPING = 2  # So long before it ends an agent that is told to can say that it is idle.
 QUIT = 5  # Seconds that herdr-core is to go on for, for an agent that ended by itself to have been quit by you.
 SELDOM = 10  # Seconds between two looks at what costs more, unless the agent did something.
@@ -466,9 +467,32 @@ def open_in(kind, session, own):
     if kind == "opencode":  # Which keeps no lock: one you started with the session's id is all that tells.
         ours = {str(t["pid"]) for t in hc_agents() if t["labels"].get("dev.kind") == kind}
         for pid, (parent, words) in processes().items():  # A script of npm's runs OpenCode itself.
-            if session in words and kind_in(words) == "opencode" and not {pid, parent} & ours:
+            if session in words and kind_in(words) == "opencode" and not transfer(words) and not {pid, parent} & ours:
                 return f"another OpenCode, process {pid}"
     return ""
+
+
+def transfer(words):
+    """Which of the two commands of OpenCode's that take a session along these words are, "" for neither."""
+    return next((word for word in words[program_at(words) + 1:][:1] if word in ("export", "import")), "") if kind_in(words) == "opencode" else ""
+
+
+def transferred(session):
+    """Wait until no opencode export or import of the session or of its agents' runs that a dev that was killed left at work; Fail
+    when one does not end."""
+    try:
+        which = {session, *opencode_state(session)}
+    except sqlite3.Error:
+        which = {session}
+    since, said = time.monotonic(), ""
+    while found := next(((pid, doing) for pid, (_, words) in processes().items() if (doing := transfer(words)) and Path(words[-1]).stem in which), None):
+        left = f"an opencode {found[1]} that a stopped dev left"
+        if time.monotonic() - since > TRANSFER:
+            raise Fail(f"{left} runs on, process {found[0]}")
+        if time.monotonic() - since > 1 and said != left:
+            print(f"dev: waiting for {left}, process {found[0]}", flush=True)
+            said = left
+        time.sleep(0.2)
 
 
 def read(own):

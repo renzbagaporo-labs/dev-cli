@@ -541,9 +541,13 @@ def cmd_agent(kind, args, back=None):
             behind = False
             with contextlib.suppress(Fail):  # One OpenCode does not have, which it says itself.
                 behind = away(session)
-            with contextlib.nullcontext() if session in given else contextlib.suppress(Fail):
+            try:
                 if behind:
                     along(session)
+            except Fail as error:
+                if session in given:
+                    raise
+                print(f"dev: {session} is not taken along: {error}", flush=True)
         if file := notes_of(checkout()):
             for own in [own for own, session in read_notes(file).get("agents", {}).items() if session in given]:
                 with held("agents"):
@@ -557,10 +561,11 @@ def cmd_agent(kind, args, back=None):
     def along(session):
         """Have the session go on where the worktree is now, which can take minutes: so not under the lock all agents start by,
         but one of its own."""
-        from common.conversations import open_in, take_along
+        from common.conversations import open_in, take_along, transferred
         with held(f"conversation-{session}", "another dev that has the same conversation go on in the worktree's folder"):
             if where := open_in(kind, session, own):
                 raise Fail(f"its conversation is open in {where}")
+            transferred(session)
             take_along(kind, session, checkout())
 
     def ended_by_itself():
