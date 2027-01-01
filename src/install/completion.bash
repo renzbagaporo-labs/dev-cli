@@ -15,6 +15,12 @@ _dev() {
     return
   fi
   mapfile -t candidates < <(dev __complete "${words[@]:1}" 2>/dev/null)
-  COMPREPLY=("${candidates[@]#"$strip"}")
+  # A name can have what the shell would act on, as x$(rm -r .) has, which a branch of somebody else's may be called.
+  local at
+  for at in "${!candidates[@]}"; do
+    candidates[at]=${candidates[at]#"$strip"}
+    [[ ${candidates[at]} == *[!A-Za-z0-9_./@:+,=%-]* ]] && printf -v "candidates[at]" %q "${candidates[at]}"
+  done
+  COMPREPLY=("${candidates[@]}")
 }
 complete -F _dev dev

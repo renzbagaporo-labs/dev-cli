@@ -1508,6 +1508,32 @@ exec {real} "$@"
     def complete(self, *words, cwd=None):
         return self.dev("__complete", *words, cwd=cwd).split()
 
+    def test_a_branch_with_a_command_in_its_name_is_completed_quoted(self):
+        for name in ("x$(touch${IFS}ran)", "x;y", "x@y/z"):
+            self.git("branch", name)
+        (self.root / "bin/dev").symlink_to(DEV)
+        script = (f'source {DEV.parent}/install/completion.bash; COMP_LINE="dev x"; COMP_POINT=5; COMP_WORDS=(dev x); COMP_CWORD=1; _dev; '
+                  'printf "%s\\n" "${COMPREPLY[@]}"; for one in "${COMPREPLY[@]}"; do eval "echo $one"; done')
+        said = self.sh("bash", "-c", script, cwd=self.main).stdout.splitlines()
+        self.assertEqual(6, len(said), said)
+        self.assertEqual({"x$(touch${IFS}ran)", "x;y", "x@y/z"}, {*said[3:]})
+        self.assertIn("x@y/z", said[:3])
+        self.assertFalse((self.main / "ran").exists())
+
+    def test_tab_on_a_branch_with_a_command_in_its_name_runs_nothing(self):
+        self.git("branch", name := "z;touch${IFS}ran")
+        (self.root / "bin/dev").symlink_to(DEV)
+        self.sh("tmux", "new-session", "-d", "-s", "typed", "-c", str(self.main), "env", f"PATH={self.env['PATH']}", "bash", "--norc", "--noprofile")
+        says = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", "typed").stdout
+        # With echo in the place of dev, which would open it.
+        self.sh("tmux", "send-keys", "-t", "typed", f"source {DEV.parent}/install/completion.bash; complete -F _dev echo; echo re''ady", "Enter")
+        self.wait_for(lambda: "\nready" in says(), "bash")
+        self.sh("tmux", "send-keys", "-t", "typed", "echo z", "Tab")
+        self.wait_for(lambda: "IFS" in says(), "the completion")
+        self.sh("tmux", "send-keys", "-t", "typed", "Enter")
+        self.wait_for(lambda: f"\n{name}" in says(), "echo to have the name")
+        self.assertFalse((self.main / "ran").exists())
+
     def test_rm_refuses_while_git_is_in_the_middle_of_something(self):
         self.dev("feat")
         for where, text in ((self.wt("feat"), "a"), (self.main, "b")):
