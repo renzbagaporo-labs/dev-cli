@@ -31,6 +31,9 @@ class Feed:
     def __init__(self):
         self.tree, self.worktrees, self.unsure = Tree(patience=1), None, ""
         self.wanted, self.screen = None, (None, [])  # What the preview is to show, and (what it shows, its lines).
+        # This pane, but not in a popup, which has what it was opened over.
+        self.own = pane if (pane := os.environ.get("TMUX_PANE", "")) and tmux(
+            "display-message", "-p", "-t", pane, "#{pane_tty}", check=False).stdout.strip() == os.ttyname(0) else ""
         self.wake, self.fresh = threading.Event(), threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -59,7 +62,10 @@ class Feed:
             if kind == "agent":
                 text = hc_call("terminal.read", timeout=1, terminal=name).get("text") or ""
             elif target := name if kind == "pane" else kind and (full := keyed(name)) and f"={full}:":
-                text = tmux("capture-pane", "-p", "-t", target, check=False).stdout
+                if self.own and tmux("display-message", "-p", "-t", target, "#{pane_id}", check=False).stdout.strip() == self.own:
+                    text = "dev -a runs in this pane"
+                else:
+                    text = tmux("capture-pane", "-p", "-t", target, check=False).stdout
         self.screen = wanted, [plain(line) for line in text.rstrip().splitlines()]
         self.fresh.set()
 

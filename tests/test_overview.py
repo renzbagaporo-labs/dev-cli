@@ -94,6 +94,16 @@ class Overview(DevCase):
     def terminal(self, *args, check=True):
         return self.sh(shutil.which("tmux"), "-S", str(self.root / "terminal.sock"), "-f", "/dev/null", *args, check=check).stdout
 
+    def test_the_pane_it_runs_in_is_no_preview_of_itself(self):
+        self.dev("feat")
+        pane = self.pane_of("proj/feat")
+        self.sh("tmux", "resize-window", "-t", pane, "-x", "160", "-y", "40")
+        self.sh("tmux", "send-keys", "-t", pane, f"{sys.executable} {DEV} -a", "Enter")
+        screen = lambda: self.sh("tmux", "capture-pane", "-p", "-t", pane).stdout
+        self.wait_for(lambda: "dev -a runs in this pane" in screen(), "the line")
+        time.sleep(3)
+        self.assertEqual(1, screen().count("dev -a runs in this pane"))
+
     def start(self, *command, size=(160, 40), cwd=None):
         """Run command, by default dev -a, in the terminal."""
         # One that is on its way out still takes the new one's connection, and drops it.

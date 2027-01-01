@@ -422,7 +422,7 @@ dev rm my-repo/feat_login
 
 ## The list of worktrees and agents (`dev -a`)
 
-`dev -a` lists, on the whole terminal, the main checkout and the worktrees `dev` made of every named repository, and any other open dev session, each with its [agents](#which-agents-there-are). It needs no `fzf` and no mouse, and opens from any folder. A repository whose worktrees git could not list has a row that says so, and the foot says why.
+`dev -a` lists, on the whole terminal, the main checkout and the worktrees `dev` made of every named repository, and any other open dev session, each with its [agents](#which-agents-there-are). It needs no `fzf` and no mouse, and opens from any folder. A repository whose worktrees git could not list has a row that says so, and the foot says why. The pane `dev -a` runs in is not shown in its preview, which says so.
 
 ```text
 > gauge                              1 blocked
