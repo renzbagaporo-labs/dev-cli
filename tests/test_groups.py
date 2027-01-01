@@ -16,6 +16,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class CommandTests(DevCase):
+    def setUp(self):
+        super().setUp()
+        self.env["PYTHONDONTWRITEBYTECODE"] = "1"  # That of macOS keeps its bytecode in the home folder, which is no doing of dev's.
+
     def ran(self, *args, cwd=None):
         """(exit code, standard output, standard error) of dev with args."""
         done = self.sh(sys.executable, str(DEV), *args, cwd=cwd or self.main, check=False, stdin=subprocess.DEVNULL)
