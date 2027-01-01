@@ -58,10 +58,12 @@ class ServerTests(DevCase):
         shown = self.sh("tmux", "show-options", "-t", self.web_sessions()[0]).stdout
         self.assertNotIn("destroy-unattached", shown)
         os.kill(self.server_pid(), signal.SIGKILL)
-        self.sh("tmux", "new-session", "-d", "-t", f"={self.full('proj/feat')}", "-s", "web-000000 proj/feat")
+        self.sh("tmux", "new-session", "-d", "-t", f"={self.full('proj/feat')}", "-s", "web-000000 proj/feat", ";",
+                "set-option", "-t", "web-000000 proj/feat", "@dev-browser", "1")
+        self.sh("tmux", "new-session", "-d", "-s", "yours", ";", "rename-session", "-t", "yours", "web-build")  # One of your own.
         self.wait_for(lambda: self.server_pid() is None, "the server to be gone")
         self.dev("other")
-        self.wait_for(lambda: not self.web_sessions(), "what it left to end")
+        self.wait_for(lambda: self.web_sessions() == ["web-build"], "what it left to end, and nothing else")
         self.assertTrue(self.has_session("proj/feat"))
 
     @real_server

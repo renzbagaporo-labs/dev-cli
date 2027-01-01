@@ -521,7 +521,7 @@ class RenameTests(RenameCase):
         self.dev("old")
         (self.wt("old") / "mine").write_text("first")
         browser = "web-1 proj/old"
-        self.sh("tmux", "new-session", "-d", "-t", f"={self.full('proj/old')}", "-s", browser)
+        self.sh("tmux", "new-session", "-d", "-t", f"={self.full('proj/old')}", "-s", browser, ";", "set-option", "-t", browser, "@dev-browser", "1")
         self.dev("rename", "old", "new")
         self.assertNotIn(browser, self.sessions())
         self.dev("--from", "main", "old")

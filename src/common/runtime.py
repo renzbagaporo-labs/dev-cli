@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent.parent
 ENTRY = HERE / "dev"
 LOCK = "use dev rm, which archives .dev"
 WEB = "web-"  # What the tmux sessions of browsers' terminals are called, before a random part.
+BROWSER = "@dev-browser"  # And the option such a one has: you may call one of yours the same.
 # XDG base directories, under the dev-cli name so nothing else shares them.
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "dev-cli"
 WORKTREES = DATA / "worktrees"

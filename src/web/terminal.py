@@ -16,7 +16,7 @@ import termios
 import threading
 import time
 
-from common.runtime import WEB, tmux
+from common.runtime import BROWSER, WEB, tmux
 
 class Terminal:
     """A terminal in the browser on a dev session: a tmux client on a pty, in a tmux session of its own that shares the
@@ -46,7 +46,8 @@ class Terminal:
         # Its size counts for nothing until look() finds nobody else on the window. The session is ended by hand, in
         # end(), never by destroy-unattached: tmux 3.5a can crash on that, every session with it, as a client detaches.
         command = ["tmux", "-u", "-T", "256,RGB,clipboard,mouse", "new-session", "-t", f"={self.full}", "-s", self.name,
-                   "-c", str(self.folder), "-f", "ignore-size", ";", "set-option", "-t", self.name, "mouse", "on", *([";", *go] if go else [])]
+                   "-c", str(self.folder), "-f", "ignore-size", ";", "set-option", "-t", self.name, "mouse", "on",
+                   ";", "set-option", "-t", self.name, BROWSER, "1", *([";", *go] if go else [])]
         try:
             self.process = subprocess.Popen(command, stdin=tty, stdout=tty, stderr=tty, cwd="/", start_new_session=True,
                                             env={**env, "TERM": "xterm-256color", "COLORTERM": "truecolor"})

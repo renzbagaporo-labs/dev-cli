@@ -28,7 +28,7 @@ from common.agents import HcBarred, hc_agents, hc_stop
 from common.login import (
     YEAR, approve, approved, device_ticket, matches, stored, ticket, upload_key, valid, valid_device,
 )
-from common.runtime import CONFIG, ENTRY, HERE, SHARE, WEB, Fail, other_release, tmux
+from common.runtime import BROWSER, CONFIG, ENTRY, HERE, SHARE, Fail, other_release, tmux
 from common.sessions import clients_of, dev_sessions, plain
 from common.sharing import configured_sites, safe_name, share_config, share_file, site, terminal_on
 from common.tree import Tree
@@ -207,10 +207,10 @@ def end_terminals(server, which=lambda terminal: True, goes_on=False):
 
 def end_leftovers(server):
     """End the tmux sessions of browsers' terminals that a server which was killed left behind."""
-    out = tmux("list-sessions", "-F", "#{session_attached}\t#{session_name}", check=False).stdout
+    out = tmux("list-sessions", "-F", f"#{{session_attached}}#{{{BROWSER}}}\t#{{session_name}}", check=False).stdout
     ours = {terminal.name for terminal in list(server.terminals)}
-    for attached, _, name in (line.partition("\t") for line in out.splitlines()):
-        if attached == "0" and name.startswith(WEB) and name not in ours:
+    for state, _, name in (line.partition("\t") for line in out.splitlines()):
+        if state == "01" and name not in ours:
             tmux("kill-session", "-t", f"={name}", check=False)
 
 

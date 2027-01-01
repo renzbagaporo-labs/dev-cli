@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from common.repositories import foreign, repo
-from common.runtime import SHELLS, WEB, WORKTREES, Fail, commandline, held, ident, parents, run, same, slug, tmux, unmarked
+from common.runtime import BROWSER, SHELLS, WORKTREES, Fail, commandline, held, ident, parents, run, same, slug, tmux, unmarked
 
 def session(main, path):
     """<repo> for the main checkout, whose branch changes; <repo>/<name> otherwise."""
@@ -65,9 +65,9 @@ def pane_session(pane):
 
 def end_browsers(full):
     """End the browsers' terminals on the session full."""
-    out = tmux("list-sessions", "-F", "#{session_name}\t#{session_group_list}", check=False).stdout
-    for name, _, group in (line.partition("\t") for line in out.splitlines()):
-        if name.startswith(WEB) and full in group.split(","):
+    out = tmux("list-sessions", "-F", f"#{{{BROWSER}}}\t#{{session_name}}\t#{{session_group_list}}", check=False).stdout
+    for browser, name, group in (line.split("\t", 2) for line in out.splitlines()):
+        if browser and full in group.split(","):
             tmux("kill-session", "-t", f"={name}", check=False)
 
 
