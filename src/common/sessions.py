@@ -253,6 +253,9 @@ def running(pid, command, commands, besides, own):
         return []
     if not children and command.lstrip("-") in SHELLS or is_devs(pid, "__told"):
         return []
+    if not children and ("ython" in command or command == "dev") and Path(
+            run("ps", "-o", "comm=", "-p", pid, check=False).stdout.strip()).name.lstrip("-") in SHELLS:
+        return []  # A dev in a new pane has become its shell since tmux said what runs there.
     if not commands:
         if not children and "ython" in command and of_dev(args := run("ps", "-o", "args=", "-p", pid, check=False).stdout.strip()) != args:
             command = run("ps", "-o", "comm=", "-p", pid, check=False).stdout.strip()  # What it calls itself, where the system lets it.

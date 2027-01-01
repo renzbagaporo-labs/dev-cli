@@ -25,7 +25,7 @@ from support import DEV, DevCase, Terminal, but, fresh
 from test_rename import KEEPS
 
 sys.path.insert(0, str(DEV.parent))
-from common import agents, conversations, layouts, renames  # noqa: E402
+from common import agents, conversations, layouts, renames, sessions  # noqa: E402
 
 
 class RestoreCase(DevCase):
@@ -1566,6 +1566,12 @@ exec {shutil.which("git")} "$@"
         self.dev("rm", "one")
         [index] = (self.home / ".local/share/dev-cli/archive/proj/one").glob("*/sessions/index.txt")
         self.assertIn(f"claude --resume {self.starts()[0]['own']} --model opus\n", index.read_text())
+
+    def test_a_dev_that_became_the_panes_shell_just_now_is_not_something_that_runs(self):
+        shell = subprocess.Popen(["sh"], stdin=subprocess.PIPE)
+        self.addCleanup(shell.communicate)
+        for commands in (False, True):
+            self.assertEqual([], sessions.running(str(shell.pid), "python3", commands, set(), set()))
 
     def test_rm_right_after_an_agent_was_quit(self):
         self.dev("one")
