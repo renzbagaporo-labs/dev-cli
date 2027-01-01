@@ -96,7 +96,7 @@ def lost(pane, kind):
 
 
 def of_before(kind, session, path):
-    """Why an agent is not to go on with the session in the worktree at path, as it was before a dev rename; "" when it can."""
+    """Why an agent is not to go on with the session in the worktree at path, as it was before a dev wt rename; "" when it can."""
     try:
         behind = kind == "agy" and left_behind(kind, session, path)
     except Fail as error:
@@ -301,12 +301,12 @@ def elsewhere(main=None):
             if os.path.isdir(path) and not (main and (same(path, main) or not foreign(main, path, common))):
                 count += bool(pending(path, path in opens, probed))
     where = "in other repositories" if main else "in your repositories"
-    return f"{count} session{'s' * (count != 1)} {where} {'have' if count != 1 else 'has'} something to restore; dev -a and dev ls -a show which" \
+    return f"{count} session{'s' * (count != 1)} {where} {'have' if count != 1 else 'has'} something to restore; dev -a and dev wt ls -a show which" \
         if count else ""
 
 
 def waiting(name, waits, path):
-    return (f"{name} had {size(waits['windows'])} open before, which wait: dev {branch_at(path) or name.partition('/')[2]} in a "
+    return (f"{name} had {size(waits['windows'])} open before, which wait: dev wt open {branch_at(path) or name.partition('/')[2]} in a "
             "terminal asks whether to bring them back")
 
 
@@ -462,7 +462,7 @@ def agent_back(own, path):
         elif offer:
             print(f"Likely it was {title_of(kind, offer)}.")
             likely = ", y this one"
-        name_process(f"{kind} asks")  # As dev ls has it.
+        name_process(f"{kind} asks")  # As dev wt ls has it.
         try:
             answer = input(f"Enter opens {KINDS[kind]}{', where /sessions has its list' if kind == 'opencode' else chr(39) + 's own list'}"
                            f"{likely}, Ctrl-C a shell: ").strip().lower()

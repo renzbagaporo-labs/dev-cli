@@ -246,7 +246,7 @@ def lost_in(pane):
 
 
 def note_pane(path, own, pid):
-    """Have the process pid be the one that starts the agent with this id again, where a dev rename of the worktree at path ended it
+    """Have the process pid be the one that starts the agent with this id again, where a dev wt rename of the worktree at path ended it
     and nothing has yet."""
     if file := notes_of(path):
         with held("agents"):
@@ -325,7 +325,7 @@ def within(folder, root, path):
 
 
 def left_waiting(path):
-    """The ids of the agents of the worktree at path that dev rename ended and that no dev starts again any more: the one in their
+    """The ids of the agents of the worktree at path that dev wt rename ended and that no dev starts again any more: the one in their
     pane was killed, or was stopped before OpenCode had its session in the new folder."""
     notes = read_notes(file) if (file := notes_of(path)) else {}
     return [own for own, pid in notes.get("panes", {}).items() if own in notes.get("agents", {})
@@ -432,7 +432,7 @@ def save(full, done=False, closed=False):
 
 def forget(name, path):
     """Remove what is kept of the conversations of the session name, once nothing is to be brought back for it, but for those
-    of agents that run, are in what is saved for the checkout at path, or are still to be started again after a dev rename."""
+    of agents that run, are in what is saved for the checkout at path, or are still to be started again after a dev wt rename."""
     kept = {terminal["labels"].get("dev.id") for terminal in hc_agents()}
     saved = read(path) if path else {}
     kept = kept.union(agents_in((saved.get("restore") or {}).get("windows", [])), *map(agents_of, saved.get("open", {}).values()),
@@ -490,10 +490,10 @@ class Saving:
                 one, state, since, before = self.waiting[own]
                 if now - since >= SETTLE:
                     del self.waiting[own]
-                    # Those without a pane were ended with the session, by dev close say; of one you quit nothing is kept.
+                    # Those without a pane were ended with the session, by dev wt close say; of one you quit nothing is kept.
                     state = {**state, "loose": state["loose"] + [agent for agent in unloosed(before, state) if conversation(agent)]}
                     with contextlib.suppress(OSError), changed(one["folder"]) as saved:
-                        if state_of(saved, one) == before:  # Else dev close has saved it, or it waits to be brought back.
+                        if state_of(saved, one) == before:  # Else dev wt close has saved it, or it waits to be brought back.
                             put_state(saved, one["socket"], own, state)
             self.keeper.seen &= look.commands.keys()
         for own, (one, since) in [*self.gone.items()]:  # By you, as tmux goes on without it: a machine that goes down ends that soon.
@@ -518,7 +518,7 @@ class Saving:
             take(one["folder"])  # That of a session before, for which nothing took it.
             saved, was = read(one["folder"]), {}
         state = self.keeper.saved_as(look, one, saved)
-        if was.get("closed"):  # dev close is about to end it.
+        if was.get("closed"):  # dev wt close is about to end it.
             with contextlib.suppress(OSError):
                 if time.time() - file_of(one["folder"]).stat().st_mtime < SETTLE:
                     self.last = None, None

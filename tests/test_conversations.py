@@ -31,7 +31,7 @@ class ConversationTests(DevCase):
         self.agent_setup()
 
     def start(self, kind="claude", args=""):
-        self.dev("one")
+        self.dev("wt", "open", "one")
         pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/one')}:", "-c",
                        str(self.wt("one"))).stdout.strip()
         name = self.start_agent(pane, kind=f"{kind} {args}")
@@ -174,7 +174,7 @@ class ConversationTests(DevCase):
         self.said(ONE, YOU)
         self.claude(ONE)
         self.is_saved(session=ONE)
-        self.dev("close", "-f", "one")
+        self.dev("wt", "close", "-f", "one")
         self.assertEqual([], self.hc_live())
         self.is_saved(session=ONE, args=[])
 

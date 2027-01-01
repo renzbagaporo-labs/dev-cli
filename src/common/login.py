@@ -1,4 +1,4 @@
-"""The password the pages ask for, without which they are closed unless dev login --off opened them to everyone: its hash, what a browser that gave it holds, and the devices
+"""The password the pages ask for, without which they are closed unless dev web password --off opened them to everyone: its hash, what a browser that gave it holds, and the devices
 that need not give it."""
 
 import base64
@@ -13,8 +13,8 @@ import unicodedata
 from common.runtime import CONFIG, Fail, held
 
 PASSWORD = CONFIG / "password"
-OFF = "off"  # What the file has in place of a hash after dev login --off.
-CLOSED = "the pages are closed until dev login, run in a terminal on this machine, sets a password; dev login --off opens them without one"
+OFF = "off"  # What the file has in place of a hash after dev web password --off.
+CLOSED = "the pages are closed until dev web password, run in a terminal on this machine, sets a password; dev web password --off opens them without one"
 # The approved devices, {of: what only their password makes, devices: [{id, user, name, key, since}]}.
 DEVICES = CONFIG / "devices"
 ROUNDS = 600_000
@@ -32,7 +32,7 @@ class Closed(Fail):
 
 
 def stored():
-    """(rounds, salt, key) of the password set, None when dev login --off had the pages open without one. Without the file
+    """(rounds, salt, key) of the password set, None when dev web password --off had the pages open without one. Without the file
     they are Closed, and one that cannot be read is an error too: neither is taken for no password."""
     try:
         text = PASSWORD.read_text().strip()
@@ -45,7 +45,7 @@ def stored():
     except FileNotFoundError:
         raise Closed()
     except (OSError, ValueError):
-        raise Fail(f"{PASSWORD} cannot be read; dev login sets the password again")
+        raise Fail(f"{PASSWORD} cannot be read; dev web password sets the password again")
 
 
 def matches(password, found):
@@ -116,7 +116,7 @@ def valid(found, given):
 
 
 def upload_key(found):
-    """What dev share --curl's command shows, which lets it send files and nothing else."""
+    """What dev web share --curl's command shows, which lets it send files and nothing else."""
     return proof(found, "upload")
 
 
@@ -175,7 +175,7 @@ def forget(wanted):
         if len(fits) != 1:
             ids = ", ".join(one["id"] for one in fits)
             raise Fail(f"several approved devices are called {wanted}: give the id of one, {ids}" if fits else
-                       f"no approved device is called {wanted}; dev login --devices lists them")
+                       f"no approved device is called {wanted}; dev web devices lists them")
         del devices[fits[0]["id"]]
         keep(found, devices)
         return fits[0]

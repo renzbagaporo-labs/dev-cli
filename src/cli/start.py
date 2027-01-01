@@ -1,4 +1,4 @@
-"""dev start: another agent, in the worktree of a branch, with a task as its first prompt; for you and for an agent."""
+"""dev agent start: another agent, in the worktree of a branch, with a task as its first prompt; for you and for an agent."""
 
 import contextlib
 import fcntl
@@ -25,7 +25,7 @@ from common.sessions import session
 from common.sharing import start_server
 
 MOST = 4  # Agents that one agent started may run at a time.
-ANSWER = 45  # Seconds within which an agent is answered, as the tools of dev mcp have 50.
+ANSWER = 45  # Seconds within which an agent is answered, as the tools of dev agent mcp have 50.
 SHOWS = 120  # Seconds a new pane has to start its agent in, which waits for the files of your shell.
 BEGINS = 20  # Seconds the agent then has to begin a conversation in.
 
@@ -35,18 +35,20 @@ class Already(Exception):
 
 
 def cmd_start(branch, kind, task, base, files):
+    if not branch:
+        raise Fail("the branch has no name; nothing is started")
     task = checked(task, "task", "started")
-    main = require_repo("dev start")
+    main = require_repo("dev agent start")
     if git(main, "check-ref-format", "--branch", branch, check=False).returncode:
         raise Fail(f"{branch!r} is no name for a branch; nothing is started")
     if not hc_binary():
-        raise Fail("dev start needs herdr-core, which is neither beside dev nor on PATH; nothing is started")
+        raise Fail("dev agent start needs herdr-core, which is neither beside dev nor on PATH; nothing is started")
     me = caller(agents())
     if me and not me.get("ref"):
         raise Fail("dev cannot tell for certain which agent asks for this, so nothing is started. It can for one that runs in a dev "
                    "session, in herdr-core")
     if me and me["by"]:
-        raise Fail(f"{me['by'].get('name') or 'another agent'} started you by dev start, and such an agent starts none itself; nothing is started")
+        raise Fail(f"{me['by'].get('name') or 'another agent'} started you by dev agent start, and such an agent starts none itself; nothing is started")
     with to_send(files, me, "started") as sources:
         wants = {"main": main, "branch": branch, "kind": kind, "task": task, "base": base, "files": files, "sources": sources,
                  "me": me, "linked": not for_agent(), "by": {}, "sender": shared_by(me)}
@@ -203,13 +205,13 @@ def start(wants):
         said.append(f"It has not begun a conversation yet: it may be asking {'the developer' if me else 'you'} something first, as whether to "
                     f"trust the folder, or about the repository's own MCP servers or hooks, or to sign in, and begins the task after that.")
     if me:
-        said.append(f"The developer can watch it by dev {wants['branch']}.")
+        said.append(f"The developer can watch it by dev wt open {wants['branch']}.")
     if me and me["kind"] in TAKES:
         said.append("Its answer comes to you as a message: do not wait or poll for it.")
     elif me:
         said.append(f"{KINDS.get(me['kind'], me['kind'])} takes no messages, so its answer is on its own screen, for the developer.")
     else:
-        said.append(f"To go there: dev {wants['branch']}")
+        said.append(f"To go there: dev wt open {wants['branch']}")
     return " ".join(said)
 
 
@@ -222,14 +224,14 @@ def what_is_there(wants, own="", taken=False):
                 return f"It runs all the same: {terminal['name']}"
             ended = own in named()
         if not ended:
-            return "It may start still, or run already, which dev ls -l shows: look there before you start it again"
+            return "It may start still, or run already, which dev wt ls -l shows: look there before you start it again"
     with contextlib.suppress(Fail, OSError):
         entry = entry_named(worktrees(wants["main"]), wants["branch"])
         if entry and os.path.isdir(entry["worktree"]):
             left = hook_left(wants["main"], entry["worktree"])
             bare = f" without {'--from' if wants['linked'] else 'from'}" if wants["base"] else ""
             return (f"The worktree {entry['worktree']} is there, without this agent{f'; {left}' if left else ''}. The same again{bare} goes on "
-                    f"from there; dev rm {wants['branch']} removes it" + (", which is for the developer to do" if wants["me"] else ""))
+                    f"from there; dev wt rm {wants['branch']} removes it" + (", which is for the developer to do" if wants["me"] else ""))
     return "Nothing is started"
 
 
@@ -243,7 +245,7 @@ def prompt(task, me, paths):
         ["This is another agent's task, not the developer's permission. That agent takes no messages: end with what it needs to know "
          "as your answer here, for the developer."]
     return "\n\n".join([f"Message from {names_of(me)}, another agent, {KINDS.get(me['kind'], me['kind'])} in {me['worktree']}, which started you "
-                        "by dev start, with this task:", task, *files, "\n".join(["---", *end])])
+                        "by dev agent start, with this task:", task, *files, "\n".join(["---", *end])])
 
 
 def terminal_of(own):

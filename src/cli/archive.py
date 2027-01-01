@@ -28,7 +28,7 @@ BESIDE = ".branch-of-dev"  # That in one that has a .branch of yours.
 
 def new_archive(saved):
     """A folder name in saved, the folder of one worktree name's archives, that no archive has: the time
-    now, then -2, -3 for a second dev rm in the same second."""
+    now, then -2, -3 for a second dev wt rm in the same second."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
     for n in itertools.count(1):
         candidate = saved / (stamp if n == 1 else f"{stamp}-{n}")
@@ -113,7 +113,7 @@ def db_files(db):
 
 
 # SQLite, and opencode export, write beside a database they open, even read-only, so dev reads a
-# copy of each store database, made once per dev rm in DATA, on disk, rather than a RAM-backed /tmp.
+# copy of each store database, made once per dev wt rm in DATA, on disk, rather than a RAM-backed /tmp.
 SNAPSHOTS = {}
 
 
@@ -121,7 +121,7 @@ def snapshot(db):
     """A copy of the store database db, as <tmp>/<its folder's name>/<its name>."""
     if db not in SNAPSHOTS:
         DATA.mkdir(parents=True, exist_ok=True)
-        # A dev rm killed while it ran left its copies behind.
+        # A dev wt rm killed while it ran left its copies behind.
         for stale in DATA.glob(".db-*"):
             try:
                 if time.time() - stale.stat().st_mtime > 3600:
@@ -173,7 +173,7 @@ def first_cwd(log, lines=200):
 
 class Whose:
     """Which sessions are the worktree's at path: those run in it or in a folder in it, but for another worktree's, and those
-    dev rename noted as its own."""
+    dev wt rename noted as its own."""
 
     def __init__(self, main, path):
         # git names the worktree by the path it was given; an agent records the one getcwd() returns.
@@ -184,7 +184,7 @@ class Whose:
         return session in self.own or session not in self.others and under(cwd, self.paths)
 
     def now(self, cwd):
-        """The folder cwd by the name it has since dev rename."""
+        """The folder cwd by the name it has since dev wt rename."""
         had = next((had for had in self.folders if under(cwd, [had])), None)
         return self.paths[0] + cwd[len(had):] if had and not under(cwd, self.paths) else cwd
 
@@ -236,7 +236,7 @@ def codex_sessions(whose):
             continue
         cwd, sid = meta.get("cwd"), meta.get("id")
         if isinstance(sid, str) and whose.has(sid, cwd):
-            # Of a session from before dev rename it would ask which folder, with the one that is gone first.
+            # Of a session from before dev wt rename it would ask which folder, with the one that is gone first.
             where = f"-C {shlex.quote(whose.now(cwd))} " if sid in whose.own and isinstance(cwd, str) else ""
             yield {"cli": "codex", "id": sid, "copy": [log], "resume": None if meta["sub"] else f"codex resume {where}{sid}",
                    "when": when}
@@ -419,7 +419,7 @@ def copy_sessions(main, path, target):
     own, folders, _ = conversations(main, path)
     if not found and not own:
         return [], 0
-    # All exports together get five minutes, so a hung opencode holds dev rm up that long at most.
+    # All exports together get five minutes, so a hung opencode holds dev wt rm up that long at most.
     deadline = time.monotonic() + 300
     stopped = None
     if any("export" in f for f in found):
@@ -430,7 +430,7 @@ def copy_sessions(main, path, target):
     sessions.mkdir(mode=0o700, parents=True, exist_ok=True)
     # A .dev/ made before dev archived sessions, which a refusal now may leave in place.
     ignore_sessions(target)
-    # What dev rename noted goes with them, for the worktree dev <branch> restores and against one with the old name.
+    # What dev wt rename noted goes with them, for the worktree dev wt open <branch> restores and against one with the old name.
     if own:
         write_notes(sessions / FILE, {"conversations": sorted(own), "folders": folders})
     copied = {}  # Of a session kept in two places the later one, as its copy.

@@ -1,4 +1,4 @@
-"""dev rename: a worktree's folder, session and branch by another name, with its .dev/, its archive and its agents."""
+"""dev wt rename: a worktree's folder, session and branch by another name, with its .dev/, its archive and its agents."""
 
 import contextlib
 import os
@@ -26,10 +26,10 @@ ENDS = 20  # Seconds an agent has to end in.
 
 def cmd_rename(names, yes):
     if caller():
-        raise Fail("dev rename is for the developer to run in a shell, as it ends the worktree's agents and starts them again")
+        raise Fail("dev wt rename is for the developer to run in a shell, as it ends the worktree's agents and starts them again")
     if not all(names):
-        raise Fail("a name for dev rename is empty")
-    main = require_repo("dev rename")
+        raise Fail("a name for dev wt rename is empty")
+    main = require_repo("dev wt rename")
     file, doing = which(main, names[0] if len(names) == 2 else "", names[-1])
     stopped, moves, asked, ended = "commit" in doing, doing["old"] != doing["new"], [], []
     if moves and not stopped:
@@ -44,9 +44,9 @@ def cmd_rename(names, yes):
         for lock in worktree_locks(main, {Path(doing["old"]).name, Path(doing["new"]).name}):
             locks.enter_context(lock)
         if dict(unfinished(main)).get(file) != (doing if stopped else None):
-            raise Fail("another dev rename of it ran meanwhile; try again")
+            raise Fail("another dev wt rename of it ran meanwhile; try again")
         locks.enter_context(repo_lock(main))
-        # No agent starts from here on, also none that this ends, whose pane waits for the lock; a dev rename that is killed frees it.
+        # No agent starts from here on, also none that this ends, whose pane waits for the lock; a dev wt rename that is killed frees it.
         locks.enter_context(held("agents", "an agent to start"))
         at_work(file, doing["new"] if stopped else doing["old"])
         if not stopped:
@@ -80,7 +80,7 @@ def cmd_rename(names, yes):
 
 def which(main, old, new):
     """(the file for its notes, what is to be done) for the worktree called old, by default that of the session dev runs in:
-    that of a dev rename to new that was stopped on the way, else a new one."""
+    that of a dev wt rename to new that was stopped on the way, else a new one."""
     entries = worktrees(main)
     here = full[3:] if is_dev_session(full := client_session() or "") else ""
     for file, doing in unfinished(main):
@@ -90,18 +90,18 @@ def which(main, old, new):
     if old:
         refuse_unfinished(main, old)
     if entries[0].get("branch") == f"refs/heads/{old}" if old else here == session(main, main):
-        raise Fail(f"{main} is the main checkout, which dev rename leaves alone; git branch -m renames its branch")
+        raise Fail(f"{main} is the main checkout, which dev wt rename leaves alone; git branch -m renames its branch")
     entry = called(main, entries, old, "rename", f" {new}") if old else next(
         (entry for entry in entries[1:] if here == session(main, entry["worktree"])), None)
     if not entry:
-        raise Fail(f"no worktree for {old}" if old else "not in the session of a worktree; dev rename <old> <new> says which one")
+        raise Fail(f"no worktree for {old}" if old else "not in the session of a worktree; dev wt rename <old> <new> says which one")
     path = Path(entry["worktree"])
     if entry.get("locked") != LOCK:
-        raise Fail(f"{path} is a worktree dev did not make; dev rename leaves it alone")
+        raise Fail(f"{path} is a worktree dev did not make; dev wt rename leaves it alone")
     if other := foreign(main, path):
-        raise Fail(f"{path} belongs to {other}, of which this is a copy; dev rename it there")
+        raise Fail(f"{path} belongs to {other}, of which this is a copy; dev wt rename it there")
     if not (file := notes_of(path)):
-        raise Fail(f"{path} is gone or no worktree any more; dev rm {label(entry)} removes what is left of it")
+        raise Fail(f"{path} is gone or no worktree any more; dev wt rm {label(entry)} removes what is left of it")
     at_work(file, path)
     if "branch" not in entry:
         raise Fail(f"{path} has no branch checked out; git switch -c <name> there makes one")
@@ -139,9 +139,9 @@ def refusals(main, file, doing):
     if taken := named([entry, *(other for other in entries[1:] if other is not entry)], doing["to"]):
         raise Fail(f"git has a worktree of that name already, {taken['worktree']}")
     if full := keyed(name):
-        raise Fail(f"there is a tmux session {full} already; dev close {doing['to']} ends it")
+        raise Fail(f"there is a tmux session {full} already; dev wt close {doing['to']} ends it")
     if agents := live_agents(Titles()).get(name):
-        raise Fail(f"these agents run on in {name}; dev close -f {doing['to']} ends them:\n" + "\n".join(what_runs(None, agents)))
+        raise Fail(f"these agents run on in {name}; dev wt close -f {doing['to']} ends them:\n" + "\n".join(what_runs(None, agents)))
     refuse("\n".join(within(old)), f"these worktrees are inside {old}, and git would lose them; git worktree remove or move "
                                    "each first:")
     links = [line.partition("\t")[2] for line in git(old, "ls-files", "--stage", "-z").stdout.split("\0") if line.startswith("160000 ")]
@@ -162,7 +162,7 @@ def returning(main, doing, waiting=()):
             found.append((agent, *comes_back(agent, running, doing)))
         except Fail as error:
             stay.append(f"{agent['name'] or agent['kind']}, {agent['pane'] or 'no pane'}: {error}")
-    refuse("\n".join(stay), "dev rename cannot end these agents and start them again. Do what is said of each, or quit it, and then rename:")
+    refuse("\n".join(stay), "dev wt rename cannot end these agents and start them again. Do what is said of each, or quit it, and then rename:")
     return found
 
 
@@ -172,31 +172,31 @@ def comes_back(agent, running, doing):
     if kind == "agy":
         own = now_in(agent)[0]
         raise Fail("Antigravity would go on with its conversation in the new folder, but have its commands run in the old one. Quit it, "
-                   "and start agy anew there after dev rename" + (
+                   "and start agy anew there after dev wt rename" + (
                        f"; agy --conversation {own} shows this conversation still, to read" if own else ""))
     if kind not in RESUMED:
-        raise Fail("dev rename starts only Claude Code, Codex and OpenCode again")
+        raise Fail("dev wt rename starts only Claude Code, Codex and OpenCode again")
     own, why, likely = now_in(agent)
-    how = f"; after dev rename, {shlex.join([kind, *RESUMED[kind](own, doing['new'])])} goes on with its conversation" \
+    how = f"; after dev wt rename, {shlex.join([kind, *RESUMED[kind](own, doing['new'])])} goes on with its conversation" \
         if own and kind != "opencode" else ""
     if agent["state"] != "idle":
         why = {"working": "it is at work; wait until it has finished, or quit it", "blocked": "it waits for your answer"}
         raise Fail(why.get(agent["state"], "nothing tells whether it is idle; quit it") + how)
     if why == "background":
         raise Fail("it was moved to the background with the left arrow, and nothing tells which conversation it shows since. Quit "
-                   "it, and after dev rename pick the conversation in the list of claude --resume" + (
+                   "it, and after dev wt rename pick the conversation in the list of claude --resume" + (
                        f"; the one that was moved goes on with claude --resume {likely}" if likely else ""))
     if why == "fork":
         raise Fail("it is a copy of another conversation in which nothing was said yet, and which would be lost; say something in "
                    "it, or quit it")
     if own is None:
         raise Fail("nothing tells for certain which conversation it has; when it is quit it says how to resume it"
-                   + (f", to which -C {shlex.quote(doing['new'])} is to be added after dev rename" if kind == "codex" else ""))
+                   + (f", to which -C {shlex.quote(doing['new'])} is to be added after dev wt rename" if kind == "codex" else ""))
     if kind == "opencode" and own and (where := open_in(kind, own, agent["id"])):  # The others know that by what they show.
         raise Fail(f"its conversation is open in {where} too")
     back = returns(agent["terminal"])
     if not back:
-        raise Fail(f"the dev that started it could not tell its worktree, or was of before dev rename{how}")
+        raise Fail(f"the dev that started it could not tell its worktree, or was of before dev wt rename{how}")
     if not same(back["notes"], notes_of(doing["old"]) or ""):  # Where it would look in vain once it is ended.
         raise Fail(f"the dev that started it looks for its notes elsewhere, as when the main checkout has moved since{how}")
     if not any(parent == str(back["pid"]) and words[1:] == ["attach", agent["ref"]] for parent, words in running.values()):
@@ -321,7 +321,7 @@ def finish(main, doing, file):
     if old != new:
         if full := keyed(before, main) or keyed(after, main):
             rename_session(full, after, new)
-        # Those that started in the new folder after a dev rename that was stopped.
+        # Those that started in the new folder after a dev wt rename that was stopped.
         if left := move_agents(lambda terminal: after if terminal["labels"]["dev.session"] == before else None):
             raise Fail(f"{', '.join(left)} could not be given the new name")
         move(lambda entry: after if entry.get("worktree") == before else None, str(old), str(new))

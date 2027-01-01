@@ -441,7 +441,7 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def may_upload(self):
-        """Whether this request has the key in the command of dev share --curl."""
+        """Whether this request has the key in the command of dev web share --curl."""
         with contextlib.suppress(Fail):
             found = stored()
             given = self.headers.get("Authorization", "").encode()
@@ -618,7 +618,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.sign_in(self.path != "/login")
         signed_in = self.admission() is not None  # Once, as the password can change meanwhile.
         if not signed_in and not self.may_upload():
-            return self.send(401, b"sign in on this server's page first; for curl, dev share --curl prints a command with a key")
+            return self.send(401, b"sign in on this server's page first; for curl, dev web share --curl prints a command with a key")
         found = self.target()
         if not found or found[3] != ["upload"]:
             return self.send(404, b"not found")
@@ -648,7 +648,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(500, f"not stored: {e.strerror or e}".encode())
         # To each client on the session: without -c, tmux picks a client, maybe one on another session.
         for client in clients_of(full):
-            tmux("display-message", "-c", client, plain(f"dev share: you sent .dev/share/{entry['file']}"),
+            tmux("display-message", "-c", client, plain(f"dev: you sent .dev/share/{entry['file']}"),
                  check=False)
         self.send(200, json.dumps(entry).encode(), "application/json")
 

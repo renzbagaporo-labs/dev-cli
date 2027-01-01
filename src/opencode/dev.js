@@ -1,6 +1,6 @@
 // Has an OpenCode that dev started say what it does, as Claude Code, Codex and Antigravity do by themselves: idle, working, or
 // blocked, waiting for you, in the terminal's own language for that (OSC 7501); and which session is on its screen, which
-// nothing else tells. And has it take what dev tell sends, by a socket that only you can open. dev names tui.json, beside this,
+// nothing else tells. And has it take what dev agent tell sends, by a socket that only you can open. dev names tui.json, beside this,
 // in OPENCODE_TUI_CONFIG for that one run; no settings are changed.
 
 import { chmodSync, readdirSync, rmSync, statSync } from "node:fs"
@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 
 const EVERY = 200 // ms; reading what OpenCode has in memory.
 const SEEN = 5000 // ms OpenCode has to put a message in the session.
-const LINE = 5000 // ms dev tell has to send its line.
+const LINE = 5000 // ms dev agent tell has to send its line.
 const MOST = 1 << 18 // Characters of that line; the longest message has 20,000, and the paths of its files.
 
 function shown(api) {
@@ -89,7 +89,7 @@ async function take(api, { session, text }) {
   }
 }
 
-// Listen for dev tell, in the folder of dev's herdr-core for sockets, under the number of this process: a line of JSON,
+// Listen for dev agent tell, in the folder of dev's herdr-core for sockets, under the number of this process: a line of JSON,
 // {session, text}, is answered with what take says, one after the other.
 function listen(api) {
   if (!process.env.HC_SOCKET) return
@@ -129,7 +129,7 @@ function listen(api) {
       clearTimeout(late)
       if (end < 0 || end > MOST) return conn.end("failed")
       last = last.then(async () => {
-        if (!open.has(conn)) return // dev tell has gone, and has said that it may have arrived.
+        if (!open.has(conn)) return // dev agent tell has gone, and has said that it may have arrived.
         let said = "unfamiliar" // take throws only before it sends.
         try {
           said = await take(api, JSON.parse(got.slice(0, end)))

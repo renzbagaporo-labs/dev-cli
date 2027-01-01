@@ -1,4 +1,4 @@
-"""Devices approved on the sign-in page, which are not asked for the password again: src/web/tailnet.py and dev login.
+"""Devices approved on the sign-in page, which are not asked for the password again: src/web/tailnet.py and dev web password.
 
 There is no Tailscale here: a stand-in answers for it, and the server under test is made to see the loopback addresses
 127.100.0.x, as Tailscale's 100.100.0.x. This PC is 100.100.0.1. Linux has all of 127 on its loopback; macOS only what is
@@ -273,7 +273,7 @@ class DeviceTests(DevCase):
         return self.cookie(got)
 
     def approved(self):
-        return [line.split()[0] for line in self.dev("login", "--devices").splitlines() if "since" in line]
+        return [line.split()[0] for line in self.dev("web", "devices").splitlines() if "since" in line]
 
     def terminal(self, cookie, peer=LAPTOP):
         """The socket of a terminal on proj/feat, or None when refused."""
@@ -289,11 +289,11 @@ class DeviceTests(DevCase):
 
     @real_server
     def test_an_approved_device_gets_in_by_opening_a_page_and_by_nothing_else(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         wt = self.wt("feat")
         (wt / "a.txt").write_text("a")
-        file = self.dev("share", "a.txt", cwd=wt).strip().rpartition("#")[2]
-        self.assertEqual("dev: no device is approved\n", self.dev("login", "--devices"))
+        file = self.dev("web", "share", "a.txt", cwd=wt).strip().rpartition("#")[2]
+        self.assertEqual("dev: no device is approved\n", self.dev("web", "devices"))
         self.login("correct horse")
         status, got, body = self.ask("GET", "/proj/feat/", self.PAGE)
         self.assertEqual((401, None), (status, got["Set-Cookie"]))
@@ -331,7 +331,7 @@ class DeviceTests(DevCase):
 
     @real_server
     def test_a_name_a_proxy_and_an_address_that_is_not_tailscales_get_neither_tick_nor_pass(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.login("correct horse")
         signed = self.sign_in()
         # A site that has its name lead here, once its page is open on the device, asks as that site: DNS rebinding.
@@ -359,7 +359,7 @@ class DeviceTests(DevCase):
 
     @real_server
     def test_a_device_in_doubt_is_asked_and_not_approved(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.login("correct horse")
         self.sign_in()
         good = whois(LAPTOP, "laptop")
@@ -386,7 +386,7 @@ class DeviceTests(DevCase):
 
     @real_server
     def test_a_device_that_is_no_longer_the_one_approved_is_out_and_one_in_doubt_stays(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.login("correct horse")
         signed, by_password = self.sign_in(), self.sign_in(tick=False)
         state = lambda: self.ask("GET", "/state", signed)[0]
@@ -444,11 +444,11 @@ class DeviceTests(DevCase):
 
     def restart(self):
         self.stop_server()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
 
     @real_server
     def test_a_silent_tailscale_holds_nobody_up_and_visitors_start_few_of_it(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.login("correct horse")
         (self.root / "silent").touch()
         with concurrent.futures.ThreadPoolExecutor(13) as pool:
@@ -472,17 +472,17 @@ class DeviceTests(DevCase):
 
     @real_server
     def test_forgetting_a_device_ends_its_terminals_and_the_other_stays(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.login("correct horse")
         laptop, phone = self.sign_in(), self.sign_in(peer=PHONE)
         plain = self.sign_in(tick=False)
         self.assertEqual(["laptop", "phone"], self.approved())
-        self.assertEqual("laptop\nphone\n", self.dev("__complete", "login", "--forget", ""))
+        self.assertEqual("laptop\nphone\n", self.dev("__complete", "web", "devices", "forget", ""))
         open_ = [self.terminal(laptop), self.terminal(phone, PHONE), self.terminal(plain)]
         self.assertNotIn(None, open_)
         self.wait_for(lambda: len(self.web_sessions()) == 3, "the terminals")
-        self.assertIn("no approved device is called desk", self.dev("login", "--forget", "desk", ok=False))
-        self.assertIn("laptop is forgotten", self.dev("login", "--forget", "Laptop"))
+        self.assertIn("no approved device is called desk", self.dev("web", "devices", "forget", "desk", ok=False))
+        self.assertIn("laptop is forgotten", self.dev("web", "devices", "forget", "Laptop"))
         self.wait_for(lambda: len(self.web_sessions()) == 2, "its terminal to end")
         self.assertEqual(401, self.ask("GET", "/state", laptop)[0])
         self.assertIsNone(self.terminal(laptop))
@@ -494,8 +494,8 @@ class DeviceTests(DevCase):
         # Two of one name are told apart by their ids.
         self.say("100.100.0.7", whois("100.100.0.7", "laptop", StableID="nOther"))
         self.sign_in(peer="100.100.0.7")
-        self.assertIn("nOther", self.dev("login", "--forget", "laptop", ok=False))
-        self.dev("login", "--forget", "nOther")
+        self.assertIn("nOther", self.dev("web", "devices", "forget", "laptop", ok=False))
+        self.dev("web", "devices", "forget", "nOther")
         self.assertEqual(["laptop", "phone"], self.approved())
         # Whoever names a device writes no HTML, and nothing a terminal acts on.
         self.say("100.100.0.8", whois("100.100.0.8", "x", ComputedName="<b>\x1b[2J{{nonce}}"))
@@ -503,12 +503,12 @@ class DeviceTests(DevCase):
 
     @real_server
     def test_a_restart_keeps_the_devices_and_another_password_clears_them(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.login("correct horse")
         signed = self.sign_in()
         os.kill(self.server_pid(), signal.SIGKILL)
         self.wait_for(lambda: self.server_pid() is None, "the server to be gone")
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.assertEqual(200, self.ask("GET", "/state", signed)[0])
         self.assertEqual(200, self.ask("GET", "/", self.PAGE)[0])
         self.login("correct horse")
@@ -528,16 +528,16 @@ class DeviceTests(DevCase):
         for broken in ("", "[]", json.dumps({**json.loads(self.file.read_text()), "devices": [{"id": "nlaptopCNTRL"}]})):
             self.file.write_text(broken)
             self.assertEqual(401, self.ask("GET", "/", self.PAGE)[0])
-            self.assertIn("cannot be read", self.dev("login", "--devices", ok=False))
+            self.assertIn("cannot be read", self.dev("web", "devices", ok=False))
         self.sign_in(password="another one")
-        self.dev("login", "--off")
+        self.dev("web", "password", "--off")
         self.assertFalse(self.file.exists())
-        self.assertIn("no device", self.dev("login", "--devices"))
+        self.assertIn("no device", self.dev("web", "devices"))
         self.assertEqual(200, self.ask("GET", "/state")[0])
 
     @real_server
     def test_devices_approved_at_once_are_all_kept(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.login("correct horse")
         many = [f"100.100.0.{n}" for n in range(20, 28)]
         for address in many:
@@ -550,7 +550,7 @@ class DeviceTests(DevCase):
     @real_server
     def test_the_tick_in_a_browser_and_then_another_browser_on_the_device(self):
         self.env["DEV_TEST_BROWSER_LAPTOP"] = "1"
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.login("correct horse")
         browsers = []
         for n in range(2):
@@ -579,7 +579,7 @@ class DeviceTests(DevCase):
         other.call("Page.navigate", url=url)
         other.until(there)
         # Forgotten, both are asked.
-        self.dev("login", "--forget", "nlaptopCNTRL")
+        self.dev("web", "devices", "forget", "nlaptopCNTRL")
         for one in (window, other):
             one.until("!!document.querySelector('[name=password]')")
 

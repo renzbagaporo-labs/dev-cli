@@ -66,12 +66,12 @@ def named(entries, name):
 
 
 def called(main, entries, name, command, more=""):
-    """named, for dev close, dev rm and dev rename, the command, with more after the name, which go by what you see: the branch,
+    """named, for dev wt close, dev wt rm and dev wt rename, the command, with more after the name, which go by what you see: the branch,
     or the folder's name. None without one; Fail for one that has another branch checked out than name says."""
     entry = named(entries, name)
     if not entry or "branch" not in entry or entry["branch"] == f"refs/heads/{name}":
         return entry
-    # Several names share one C identifier; as for dev <branch>, the worktree found by folder must have this branch
+    # Several names share one C identifier; as for dev wt open <branch>, the worktree found by folder must have this branch
     # checked out, unless the name is the folder itself and no branch of its own, which is how a worktree with another
     # branch checked out since is addressed.
     folder = Path(entry["worktree"]).name
@@ -79,7 +79,7 @@ def called(main, entries, name, command, more=""):
         return entry
     other = label(entry) if ident(label(entry)) == folder else folder
     # The folder's own name, a branch still, is what was typed: switching back is the way.
-    hint = f"git -C {entry['worktree']} switch {name} first" if other == name else f"dev {command} {other}{more}"
+    hint = f"git -C {entry['worktree']} switch {name} first" if other == name else f"dev wt {command} {other}{more}"
     raise Fail(f"{entry['worktree']} has {label(entry)} checked out, not {name}; {hint}")
 
 
@@ -99,18 +99,18 @@ def owner(name):
 
 
 def repo_key(main):
-    """The repository's own folder, hashed: a name for its locks that dev name does not change."""
+    """The repository's own folder, hashed: a name for its locks that dev repo name does not change."""
     common = git(main, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
     return hashlib.sha1(os.path.realpath(common).encode()).hexdigest()[:12]
 
 
 def repo_lock(main):
-    """Held for the short writes to the repository's worktrees and config, and for dev name."""
+    """Held for the short writes to the repository's worktrees and config, and for dev repo name."""
     return held(f"repo-{repo_key(main)}", f"another dev in {main}")
 
 
 def worktree_lock(main, folder):
-    """Held for all of a dev <branch> or dev rm of the worktree whose folder is folder, hook, picker,
+    """Held for all of a dev wt open <branch> or dev wt rm of the worktree whose folder is folder, hook, picker,
     fetches and archiving included; another dev of that worktree waits, others go on."""
     return held(f"worktree-{repo_key(main)}-{folder}", f"another dev of the worktree {folder}")
 
@@ -128,7 +128,7 @@ def record(main, name):
 
 
 def names_of(main):
-    """The names recorded for the checkout main: one, and those dev name has not moved everything from yet."""
+    """The names recorded for the checkout main: one, and those dev repo name has not moved everything from yet."""
     return [file.name for file in (sorted(NAMES.iterdir()) if NAMES.is_dir() else [])
             if (holder := owner(file.name)) and same(holder, main)]
 
@@ -136,7 +136,7 @@ def names_of(main):
 def claimed(main, name, unless_gone=False):
     """The other main checkout that holds name, or one its sessions would share their names with, as those of my.app and
     my-app; "" without one. A holder whose folder is gone keeps the name, since it may have moved and not yet run dev;
-    unless_gone lets dev name take it over."""
+    unless_gone lets dev repo name take it over."""
     for file in NAMES.iterdir() if NAMES.is_dir() else ():
         if slug(file.name) == slug(name) and (holder := owner(file.name)) and not same(holder, main) \
                 and not (unless_gone and not os.path.isdir(holder)):
@@ -160,7 +160,7 @@ def free_name(main):
             return name
     name = f"{main.name}@{hashlib.sha1(os.path.realpath(main).encode()).hexdigest()[:4]}"
     if claimed(main, name):
-        raise Fail(f"every name from {main.name} up is another checkout's; run dev name <name> here")
+        raise Fail(f"every name from {main.name} up is another checkout's; run dev repo name <name> here")
     return name
 
 
@@ -172,7 +172,7 @@ def repo(main):
     it the worktree and archive folders and session names, survives moving or
     renaming the main checkout. Which checkout holds a name is recorded under
     names/, so a second main checkout with the same folder name gets that name
-    @ as much of its path as tells the two apart, hello@work; dev name <name>
+    @ as much of its path as tells the two apart, hello@work; dev repo name <name>
     picks another.
     """
     name = configured_name(main)
@@ -190,7 +190,7 @@ def repo(main):
     valid_name(name, "git config dev.name is")
     holder = owner(name)
     if holder is not None and not same(holder, main) and os.path.isdir(holder):
-        raise Fail(f"git config dev.name {name} is also the name of {holder}; run dev name <name> here")
+        raise Fail(f"git config dev.name {name} is also the name of {holder}; run dev repo name <name> here")
     if owner(name) is None or not same(owner(name), main):
         record(main, name)  # First run after the name was set by hand, or after a move.
     return name
@@ -278,8 +278,8 @@ def lost_worktree():
     return False
 
 
-def require_repo(what="this"):
-    main = main_checkout()
+def require_repo(what="this", repair=True):
+    main = main_checkout(repair)
     if not main:
         raise Fail(f"not in a git repository, which {what} needs")
     return main
@@ -293,7 +293,7 @@ def registered():
         if os.path.isdir(holder) and git(holder, "rev-parse", "--show-toplevel", check=False).returncode == 0:
             found.append((file.name, Path(holder)))
         else:
-            print(f"dev: {file.name} is held by {holder}, which is gone; dev name <name> in a checkout takes it over",
+            print(f"dev: {file.name} is held by {holder}, which is gone; dev repo name <name> in a checkout takes it over",
                   file=sys.stderr)
     return found
 

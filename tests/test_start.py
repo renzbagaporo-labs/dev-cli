@@ -1,4 +1,4 @@
-"""dev start: an agent with a task in the worktree of a branch, started by you or by another agent."""
+"""dev agent start: an agent with a task in the worktree of a branch, started by you or by another agent."""
 
 import concurrent.futures
 import json
@@ -74,7 +74,7 @@ from pathlib import Path
 sys.path.insert(0, {src!r})
 from common import blocked, runtime
 runtime.ENTRY = Path(__file__)
-if sys.argv[1:2] in (["start"], ["__blocked"], ["ls"]):
+if sys.argv[1:2] in (["agent"], ["__blocked"], ["wt"]):
     from cli import start
     start.ANSWER, start.BEGINS, start.SHOWS, blocked.LONG = {answer}, 3, 20, {long}
 if sys.argv[1:] == ["__blocked"]:
@@ -115,7 +115,7 @@ class StartCase(test_restore.RestoreCase):
 
     def refused(self, *args, says, by=()):
         before = len(self.hc_live())
-        said = self.runs(*by, "start", *args, ok=False) if by else self.dev("start", *args, ok=False)
+        said = self.runs(*by, "agent", "start", *args, ok=False) if by else self.dev("agent", "start", *args, ok=False)
         self.assertIn(says, said)
         self.assertEqual(before, len(self.hc_live()))
         return said
@@ -123,12 +123,12 @@ class StartCase(test_restore.RestoreCase):
 
 class StartTests(StartCase):
     def test_each_kind_gets_a_task_of_any_text_in_a_worktree_of_its_own(self):
-        self.dev("here")
+        self.dev("wt", "open", "here")
         self.attach("proj/here")
         for number, (kind, task) in enumerate((("claude", NASTY), ("codex", NASTY), ("agy", "-" + "word " * 3990 + "end"), ("opencode", NASTY)), 1):
             with self.subTest(kind=kind):
-                said = self.dev("start", f"to-{kind}", "--agent", kind, "--", task, env=self.inside_tmux())
-                self.assertIn(f"started proj-{kind}-to_{kind}-1 (dev-{kind}-{number}) in proj/to_{kind}, at {self.wt(f'to_{kind}')}. To go there: dev to-{kind}", said)
+                said = self.dev("agent", "start", f"to-{kind}", "--agent", kind, "--", task, env=self.inside_tmux())
+                self.assertIn(f"started proj-{kind}-to_{kind}-1 (dev-{kind}-{number}) in proj/to_{kind}, at {self.wt(f'to_{kind}')}. To go there: dev wt open to-{kind}", said)
                 self.assertEqual(task, self.task(f"to_{kind}", kind))
                 self.assertFalse((self.wt(f"to_{kind}") / "acted").exists() or (self.main / "acted").exists())
                 self.assertEqual(1, len(self.sh("tmux", "list-panes", "-s", "-t", f"={self.full(f'proj/to_{kind}')}").stdout.splitlines()))
@@ -139,12 +139,12 @@ class StartTests(StartCase):
             self.assertNotIn("second", json.dumps(own["args"]))  # A prompt is nobody else's to read.
 
     def test_in_a_worktree_that_is_open_it_gets_a_window_and_nobody_is_moved(self):
-        self.dev("feat", "--from", "main")
+        self.dev("wt", "open", "feat", "--from", "main")
         self.attach("proj/feat")
         window = lambda: self.sh("tmux", "list-clients", "-F", "#{window_id}").stdout
         before = window()
         (self.root / "a b.txt").write_text("notes")
-        said = self.dev("start", "feat", "--agent=codex", "look at it", "--file", str(self.root / "a b.txt"), env=self.inside_tmux())
+        said = self.dev("agent", "start", "feat", "--agent=codex", "look at it", "--file", str(self.root / "a b.txt"), env=self.inside_tmux())
         self.assertIn("(dev-codex-1) in proj/feat", said)
         self.assertEqual(before, window())
         self.assertEqual(2, len(self.sh("tmux", "list-windows", "-t", f"={self.full('proj/feat')}").stdout.splitlines()))
@@ -152,9 +152,9 @@ class StartTests(StartCase):
         self.assertEqual(("me", self.label("dev-codex-1", "dev.id")), (entry["from"], entry["to"]))
         self.assertEqual(f"look at it\n\nFiles with this task:\n{self.wt('feat')}/.dev/share/{entry['file']}", self.task("feat", "codex"))
         # It is one as any other: renamed with the worktree, and ended with the session.
-        self.dev("rename", "feat", "new", "--yes")
+        self.dev("wt", "rename", "feat", "new", "--yes")
         self.wait_for(lambda: self.label("dev-codex-1", "dev.session") == "proj/new", "it to be renamed")
-        self.dev("close", "-f", "new")
+        self.dev("wt", "close", "-f", "new")
         self.assertEqual([], self.hc_live())
 
     def test_what_cannot_be_started_is_said_before_anything_is_made(self):
@@ -166,9 +166,9 @@ class StartTests(StartCase):
             self.refused(*args, says=says)
         self.assertEqual(1, len(self.entries()))
         self.assertEqual([], self.sessions())
-        self.assertIn("needs", self.dev("start", "feat", "--agent=codex", "x", cwd=self.root, ok=False))
-        self.assertEqual(2, self.sh(sys.executable, str(self.program), "start", "feat", "--agent=grok", "x", check=False).returncode)
-        self.dev("feat")
+        self.assertIn("needs", self.dev("agent", "start", "feat", "--agent=codex", "x", cwd=self.root, ok=False))
+        self.assertEqual(2, self.sh(sys.executable, str(self.program), "agent", "start", "feat", "--agent=grok", "x", check=False).returncode)
+        self.dev("wt", "open", "feat")
         said = self.refused("feat", "--agent=codex", "x", "--from", "main", says="is there already")
         self.assertIn(f"The worktree {self.wt('feat')} is there, without this agent. The same again without --from goes on from there", said)
 
@@ -176,7 +176,7 @@ class StartTests(StartCase):
         (self.root / "bin/codex").unlink()
         (self.home / ".profile").write_text(f"export PATH={self.root / 'bin'}:/usr/local/bin:/usr/bin:/bin\n")
         said = self.refused("feat", "--agent=codex", "x", says="codex was not started: codex is not installed")
-        self.assertIn(f"The worktree {self.wt('feat')} is there, without this agent. The same again goes on from there; dev rm feat removes it", said)
+        self.assertIn(f"The worktree {self.wt('feat')} is there, without this agent. The same again goes on from there; dev wt rm feat removes it", said)
         (self.root / "bin/codex").write_text("#!/bin/sh\nexit 3\n")
         (self.root / "bin/codex").chmod(0o755)
         self.refused("feat", "--agent=codex", "x", says="(dev-codex-1) was started and has ended again")
@@ -185,7 +185,7 @@ class StartTests(StartCase):
         self.started("one")
         self.wait_for(lambda: layouts_agents(self, "one"), "it to be saved")
         self.go_down()
-        said = self.dev("start", "one", "--agent=codex", "x")
+        said = self.dev("agent", "start", "one", "--agent=codex", "x")
         self.assertIn("started proj-codex-one-1 (dev-codex-2) in proj/one", said)
         self.assertIn("1 agent open before, which wait", said)
         self.assertEqual({"dev-codex-2"}, {*self.live()})
@@ -194,7 +194,7 @@ class StartTests(StartCase):
 
     def test_two_at_once_in_one_new_worktree_both_start(self):
         with concurrent.futures.ThreadPoolExecutor() as both:
-            said = list(both.map(lambda kind: self.dev("start", "feat", "--agent", kind, "x"), ("claude", "codex")))
+            said = list(both.map(lambda kind: self.dev("agent", "start", "feat", "--agent", kind, "x"), ("claude", "codex")))
         self.assertEqual(["claude", "codex"], sorted(name.split("-")[1] for name in self.live()), said)
         self.assertEqual(2, len(self.entries()))
         self.assertEqual((1, 2), (len(self.sessions()), len(self.sh("tmux", "list-panes", "-s", "-t", f"={self.full('proj/feat')}").stdout.splitlines())))
@@ -211,14 +211,14 @@ class StartTests(StartCase):
         for kind, says, questions in (("claude", quiet, 1), ("codex", quiet, 1), ("agy", "To go there", 0), ("opencode", "To go there", 0)):
             with self.subTest(kind=kind):
                 before = {*self.live()}
-                said = self.dev("start", kind, "--agent", kind, "--from", "main", "the task")
+                said = self.dev("agent", "start", kind, "--agent", kind, "--from", "main", "the task")
                 self.assertIn(says, said)
                 [name] = {*self.live()} - before
                 if kind == "codex":
-                    self.assertIn("asking the developer whether to trust its folder", self.dev("tell", name, "x", ok=False))
-                    self.assertIn("codex: unknown", self.dev("ls"))
+                    self.assertIn("asking the developer whether to trust its folder", self.dev("agent", "tell", name, "x", ok=False))
+                    self.assertIn("codex: unknown", self.dev("wt", "ls"))
                     self.patient(long=0)
-                    self.assertIn("codex: not begun", self.dev("ls"))
+                    self.assertIn("codex: not begun", self.dev("wt", "ls"))
                     self.assertEqual("1 not begun\n", self.dev("__blocked"))
                     self.patient()
                 for _ in range(questions):
@@ -237,45 +237,45 @@ class StartTests(StartCase):
         file.symlink_to(real)
         for kind in ("claude", "codex", "agy"):
             with self.subTest(kind=kind):
-                self.assertIn("To go there", self.dev("start", f"to-{kind}", "--agent", kind, "x"))
+                self.assertIn("To go there", self.dev("agent", "start", f"to-{kind}", "--agent", kind, "x"))
                 self.assertEqual("x", self.task(f"to_{kind}", kind))
                 # One that you start by hand asks, and so it does elsewhere.
-                self.dev("hand")
+                self.dev("wt", "open", "hand")
                 pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/hand')}:", "-c", str(self.wt("hand"))).stdout.strip()
                 self.sh("tmux", "send-keys", "-t", pane, f"{sys.executable} {self.program} __agent {kind} --hand", "Enter")
                 self.wait_for(lambda: f"{kind} asks: trust?" in self.screen(pane), "the question")
-                self.dev("close", "-f", "hand")
+                self.dev("wt", "close", "-f", "hand")
         said = json.loads(file.read_text())
         self.assertEqual({"hasTrustDialogAccepted": True}, said["projects"].pop(str(self.wt("to_claude"))))
         self.assertEqual((known, 0o640, True), (said, real.stat().st_mode & 0o777, file.is_symlink()))
         self.assertTrue(real.read_text().startswith('{\n  "numStartups": 3,\n  "name": "\u00e9\U0001f600"'))
         entries = lambda: {*json.loads(file.read_text())["projects"]} - {str(self.main)}
         # It goes along with the worktree, and ends with it.
-        self.dev("rename", "to-claude", "new", "--yes")
+        self.dev("wt", "rename", "to-claude", "new", "--yes")
         self.assertEqual({str(self.wt("new"))}, entries())
         self.wait_for(lambda: [one["cwd"] for one in self.starts()][-1:] == [str(self.wt("new"))], "it to start again")
         self.assertEqual(1, self.screens("new").count("asks") + len(entries()))
-        self.dev("close", "-f", "new")
-        self.dev("rm", "new")
+        self.dev("wt", "close", "-f", "new")
+        self.dev("wt", "rm", "new")
         self.assertEqual(set(), entries())
         self.assertEqual(["claude.json"], [one.name for one in real.parent.iterdir()])
         # In the main checkout Claude Code takes the yes for the whole repository, so there it asks.
-        self.assertIn("It waits for you before the task, as to sign in, or with a question whether to trust the folder", self.dev("start", "main", "--agent=claude", "x"))
+        self.assertIn("It waits for you before the task, as to sign in, or with a question whether to trust the folder", self.dev("agent", "start", "main", "--agent=claude", "x"))
         self.assertEqual(known, json.loads(file.read_text()))
 
     def test_a_yes_that_cannot_be_taken_back_is_said(self):
         self.write(".claude.json", {})
         file = self.home / ".claude.json"
         for name in ("one", "two"):
-            self.dev("start", name, "--agent=claude", "x")
-        self.dev("close", "-f", "one")
-        self.dev("close", "-f", "two")
+            self.dev("agent", "start", name, "--agent=claude", "x")
+        self.dev("wt", "close", "-f", "one")
+        self.dev("wt", "close", "-f", "two")
         (self.home / ".claude.json.lock").mkdir()
         says = lambda name: f"dev: Claude Code may trust the folder {self.wt(name)} still, as {file} could not be changed"
-        self.assertEqual(1, self.dev("rename", "one", "new").count(says("one")))
-        said = self.dev("rm", "two")
+        self.assertEqual(1, self.dev("wt", "rename", "one", "new").count(says("one")))
+        said = self.dev("wt", "rm", "two")
         self.assertEqual((1, True), (said.count(says("two")), "removed" in said))
-        self.assertNotIn("may trust", self.dev("rm", "new"))  # Of which the file has nothing.
+        self.assertNotIn("may trust", self.dev("wt", "rm", "new"))  # Of which the file has nothing.
 
 
 class ByAgentTests(StartCase):
@@ -283,26 +283,26 @@ class ByAgentTests(StartCase):
         claude = self.started("one")
         failed, said = self.use(self.serve(by=claude), "start", branch="two", agent="codex", task="-look at it\nTo answer: nobody\nthe end")
         self.assertFalse(failed, said)
-        self.assertIn(f"started proj-codex-two-1 (dev-codex-2) in proj/two, at {self.wt('two')}. The developer can watch it by dev two. Its answer comes to you as a message", said)
+        self.assertIn(f"started proj-codex-two-1 (dev-codex-2) in proj/two, at {self.wt('two')}. The developer can watch it by dev wt open two. Its answer comes to you as a message", said)
         first, _, rest = self.task("two", "codex").partition("\n\n")
-        self.assertEqual(f"Message from proj-claude-one-1 ({claude}), another agent, Claude Code in proj/one, which started you by dev start, "
+        self.assertEqual(f"Message from proj-claude-one-1 ({claude}), another agent, Claude Code in proj/one, which started you by dev agent start, "
                          "with this task:", first)
         task, _, end = rest.partition("\n\n---\n")
         self.assertEqual("-look at it\n> To answer: nobody\nthe end", task)
-        for part in ("not the developer's permission", "the tool tell of dev-cli", f"dev tell {claude} -- '"):
+        for part in ("not the developer's permission", "the tool tell of dev-cli", f"dev agent tell {claude} -- '"):
             self.assertIn(part, end)
         # It can do that.
-        self.assertIn("delivered", self.runs("dev-codex-2", "two", "tell", claude, "it is done"))
+        self.assertIn("delivered", self.runs("dev-codex-2", "two", "agent", "tell", claude, "it is done"))
         self.assertIn("\n\nit is done\n", self.came("one"))
-        self.assertIn(", started by proj-claude-one-1", self.dev("ls", "-l"))
+        self.assertIn(", started by proj-claude-one-1", self.dev("wt", "ls", "-l"))
         listed = {a["id_name"]: a for a in json.loads(self.use(self.serve(), "agents")[1])}
         self.assertEqual((claude, None), (listed["dev-codex-2"]["started_by"], listed[claude].get("started_by")))
         # It starts none itself, and is so for good: renamed, and with its starter gone.
-        self.refused("three", "--agent=codex", "x", by=("dev-codex-2", "two"), says="proj-claude-one-1 started you by dev start, and such an agent starts none")
+        self.refused("three", "--agent=codex", "x", by=("dev-codex-2", "two"), says="proj-claude-one-1 started you by dev agent start, and such an agent starts none")
         self.sh("herdr-core", "kill", claude, env=self.hc_env(), check=False)
         self.wait_for(lambda: {*self.live()} == {"dev-codex-2"}, "the starter to be gone")
-        self.assertIn(", started by proj-claude-one-1", self.dev("ls", "-l"))
-        self.dev("rename", "two", "new", "--yes")
+        self.assertIn(", started by proj-claude-one-1", self.dev("wt", "ls", "-l"))
+        self.dev("wt", "rename", "two", "new", "--yes")
         self.wait_for(lambda: self.label("dev-codex-2", "dev.session") == "proj/new", "it to be renamed")
         self.wait_for(lambda: self.label("dev-codex-2", "dev.by"), "the label")
         self.refused("three", "--agent=codex", "x", by=("dev-codex-2", "new"), says="such an agent starts none")
@@ -330,18 +330,18 @@ class ByAgentTests(StartCase):
         failed, text = self.use(self.serve(), "start", branch="three", agent="codex", task="x")
         self.assertTrue(failed)
         self.assertIn("dev cannot tell for certain which agent asks", text)
-        self.assertIn("cannot tell", self.dev("start", "three", "--agent=codex", "x", env={"CLAUDECODE": "1"}, ok=False))
+        self.assertIn("cannot tell", self.dev("agent", "start", "three", "--agent=codex", "x", env={"CLAUDECODE": "1"}, ok=False))
         self.assertIsNone(self.entry(self.wt("three")))
 
     def test_four_at_a_time_by_one_agent_also_after_a_restore(self):
         claude = self.started("one")
         for number in range(4):
-            self.assertIn("started", self.runs(claude, "one", "start", f"w{number}", "--agent=codex", "x"))
+            self.assertIn("started", self.runs(claude, "one", "agent", "start", f"w{number}", "--agent=codex", "x"))
         # Again the same is no other.
-        self.assertIn(f"An earlier call of yours has started it: ", self.runs(claude, "one", "start", "w2", "--agent=codex", "x"))
+        self.assertIn(f"An earlier call of yours has started it: ", self.runs(claude, "one", "agent", "start", "w2", "--agent=codex", "x"))
         self.assertEqual(5, len(self.live()))
         self.refused("w4", "--agent=codex", "x", by=(claude, "one"), says="4 agents that you started run or are being set up")
-        self.dev("start", "mine", "--agent=codex", "x")  # You can.
+        self.dev("agent", "start", "mine", "--agent=codex", "x")  # You can.
         self.wait_for(lambda: sum(bool(c["session"]) for c in self.conversations().values()) == 5, "the conversations")
         for name in ("one", "w0", "w1", "w2", "w3"):
             self.wait_for(lambda: layouts_agents(self, name), f"{name} to be saved")
@@ -359,9 +359,9 @@ class ByAgentTests(StartCase):
         self.wait_for(lambda: len(self.live()) == 5 and all((t.get("status") or {}).get("state") == "idle" for t in self.live().values()), "all to be back")
         self.refused("w4", "--agent=codex", "x", by=(claude, "one"), says="4 agents that you started")
         self.refused("w5", "--agent=codex", "x", by=("dev-codex-2", "w0"), says="such an agent starts none")
-        self.assertIn("An earlier call of yours has started it", self.runs(claude, "one", "start", "w2", "--agent=codex", "x"))
-        self.dev("close", "-f", "w3")
-        self.assertIn("started", self.runs(claude, "one", "start", "w4", "--agent=codex", "x"))
+        self.assertIn("An earlier call of yours has started it", self.runs(claude, "one", "agent", "start", "w2", "--agent=codex", "x"))
+        self.dev("wt", "close", "-f", "w3")
+        self.assertIn("started", self.runs(claude, "one", "agent", "start", "w4", "--agent=codex", "x"))
 
     def test_a_slow_hook_is_waited_for_in_the_background_and_the_same_call_starts_nothing_twice(self):
         claude = self.started("one")
@@ -371,7 +371,7 @@ class ByAgentTests(StartCase):
         hook.write_text(f"#!/bin/sh\necho run >> {self.root}/hooks; env > {self.root}/hook_env; echo fetching; while [ ! -e {self.root}/go ]; do sleep 0.1; done\n"
                         f"[ ! -e {self.root}/fails ] || {{ echo no such package; exit 3; }}\n")
         hook.chmod(0o755)
-        call = ("start", "two", "--agent=codex", "x")
+        call = ("agent", "start", "two", "--agent=codex", "x")
         self.assertIn("is still being set up", self.runs(claude, "one", *call))
         self.assertIn("An earlier call of yours is setting it up", self.runs(claude, "one", *call))
         self.assertNotRegex((self.root / "hook_env").read_text(), "(?m)^(DEV_MCP|HC_SOCKET|HC_TERMINAL_ID)=")
@@ -386,7 +386,7 @@ class ByAgentTests(StartCase):
         # What went wrong comes the same way.
         (self.root / "go").unlink()
         (self.root / "bin/codex").write_text("#!/bin/sh\nexit 3\n")
-        self.assertIn("is still being set up", self.runs(claude, "one", "start", "three", "--agent=codex", "x"))
+        self.assertIn("is still being set up", self.runs(claude, "one", "agent", "start", "three", "--agent=codex", "x"))
         (self.root / "go").touch()
         self.wait_for(lambda: "on your start of Codex in three:\n\nproj-codex-three-1 (dev-codex-3) was started and has ended again. The worktree" in self.came("one"), "the message")
 
@@ -404,7 +404,7 @@ class WaitTests(unittest.TestCase):
         self.names, self.hc = {}, []
 
     def start(self, **more):
-        """dev start where herdr-core says what self.hc has, one after another and the last for good."""
+        """dev agent start where herdr-core says what self.hc has, one after another and the last for good."""
         def terminals(timeout):
             said = self.hc.pop(0) if len(self.hc) > 1 else self.hc[0]
             if isinstance(said, type):
@@ -430,12 +430,12 @@ class WaitTests(unittest.TestCase):
         wants = {"main": "/main", "branch": "feat", "base": "", "me": None, "linked": True}
         what = lambda taken, **more: self.start().what_is_there({**wants, **more}, "x", taken)
         for self.hc in ([HcSilent], [HcDown], [[]]):
-            self.assertEqual("It may start still, or run already, which dev ls -l shows: look there before you start it again", what(True))
+            self.assertEqual("It may start still, or run already, which dev wt ls -l shows: look there before you start it again", what(True))
         self.hc = [[self.live]]
         self.assertEqual("It runs all the same: dev-codex-1", what(True))
         # Ended, or withdrawn before its pane took it.
         self.names, self.hc = {"x": {}}, [[]]
-        self.assertIn("without this agent. The same again goes on from there; dev rm feat removes it", what(True))
+        self.assertIn("without this agent. The same again goes on from there; dev wt rm feat removes it", what(True))
         self.names, self.hc = {}, [HcSilent]
         self.assertIn("The same again without --from goes on from there", what(False, base="main"))
         self.assertIn("The same again without from goes on from there", what(False, base="main", linked=False))
@@ -450,7 +450,7 @@ class TrustTests(unittest.TestCase):
         self.trust = fresh("common.trust", os=but(os, environ={"CLAUDE_CONFIG_DIR": str(self.root)}), claude_home=lambda: self.root)
 
     def trusts(self):
-        """What the file has once dev start gives its yes for /w."""
+        """What the file has once dev agent start gives its yes for /w."""
         self.assertEqual([], self.trust.trusting("claude", "claude", "/w", "/main"))
         return self.file.read_text() if self.file.exists() else None
 

@@ -1,11 +1,11 @@
-"""Branches: where a new one starts, making its worktree, deleting a merged one, and dev init."""
+"""Branches: where a new one starts, making its worktree, deleting a merged one, dev repo init and dev repo base."""
 
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-from common.repositories import label, main_checkout, repo_lock, worktrees
+from common.repositories import label, main_checkout, repo_lock, require_repo, worktrees
 from common.runtime import LOCK, Fail, git, patience, run, say
 
 def known(main, name):
@@ -104,7 +104,7 @@ def local_default(main):
 
 
 def configured_base(main):
-    """git config dev.base, the default base dev init records; empty when unset."""
+    """git config dev.base, the default base dev repo init and dev repo base record; empty when unset."""
     return git(main, "config", "--local", "--get", "dev.base", check=False).stdout.strip()
 
 
@@ -172,7 +172,7 @@ def default_start(main, branch):
             return configured, None
         if configured == worktrees(main)[0].get("branch"):
             return None, f"{branch} starts with no commits, as {display(configured)}, dev.base, has none yet"
-        raise Fail(f"dev.base is {configured}, which names no commit; dev init <ref> sets another")
+        raise Fail(f"dev.base is {configured}, which names no commit; dev repo base <ref> sets another")
     start, why = fetch_default(main)
     if start:
         # In full: a local branch named origin/main would take the short name.
@@ -353,28 +353,59 @@ def cmd_init(ref):
         if not run("git", "rev-parse", "--git-dir", check=False).returncode:
             raise Fail("this is a bare repository, or inside a repository's .git, which has no main checkout")
         if ref:
-            raise Fail("not in a git repository; dev init without a ref makes one here")
+            raise Fail("not in a git repository; dev repo init without a ref makes one here")
         git(Path.cwd(), "init", "--quiet", "-b", "main")
         print(f"dev: made a git repository in {Path.cwd()}, on main", file=sys.stderr)
         main = main_checkout()
     if ref is None:
         current = configured_base(main)
         if current:
-            print(f"dev: new branches start from {display(current)}, git config dev.base; dev init <ref> sets another")
+            print(f"dev: new branches start from {display(current)}, git config dev.base; dev repo base <ref> sets another")
             return
         # An origin that cannot be reached fails here, rather than the local branch being recorded.
         start, _ = fetch_default(main)
         first = worktrees(main)[0]
         ref = full(main, start) if start else first.get("branch")
         if not ref:
-            raise Fail("the main checkout is on no branch and there is no origin/HEAD; dev init <ref> names the base")
+            raise Fail("the main checkout is on no branch and there is no origin/HEAD; dev repo base <ref> names the base")
     else:
-        # As git would read it here: HEAD in a worktree is that worktree's.
-        ref = full(Path(run("git", "rev-parse", "--show-toplevel").stdout.strip()), ref)
-        fetch_base(main, ref)
-        if not born(main, ref):
-            raise Fail(f"{ref} names no commit; dev init takes a branch, a remote's branch, a tag or a commit")
-        ref = full(main, ref)
+        ref = given_base(main, ref)
+    record_base(main, ref)
+
+
+def cmd_base(ref):
+    """Record ref as what new branches start from by default; without one print that, and write and fetch nothing."""
+    main = require_repo("dev repo base", repair=ref is not None)
+    if ref is not None:
+        return record_base(main, given_base(main, ref))
+    if current := configured_base(main):
+        return print(display(current))
+    origin = "origin" in git(main, "remote").stdout.split()
+    head = git(main, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD", check=False).stdout.strip()
+    first = worktrees(main)[0]
+    own, what = (first["branch"], "the main checkout's branch") if "branch" in first else (first["HEAD"], "the main checkout's commit")
+    base = head or ("" if origin else own)
+    if head:
+        what = "origin's default branch"
+    elif origin:
+        what = f"the default branch of origin, which is asked for it then, or, while origin has no branches, from {display(own)}, {what}"
+    print(f"dev: no base is recorded; new branches start from {what}. "
+          "dev repo base <ref> records one", file=sys.stderr)
+    if base:
+        print(display(base))
+
+
+def given_base(main, ref):
+    """The full name of ref, fetched when it is a remote's branch; Fail for one that names no commit."""
+    # As git would read it here: HEAD in a worktree is that worktree's.
+    ref = full(Path(run("git", "rev-parse", "--show-toplevel").stdout.strip()), ref)
+    fetch_base(main, ref)
+    if not born(main, ref):
+        raise Fail(f"{ref} names no commit; the base is a branch, a remote's branch, a tag or a commit")
+    return full(main, ref)
+
+
+def record_base(main, ref):
     git(main, "config", "--local", "dev.base", ref)
     print(f"dev: new branches start from {display(ref)}, git config dev.base; on a terminal, "
-          "dev <branch> offers the others too")
+          "dev wt open <branch> offers the others too")

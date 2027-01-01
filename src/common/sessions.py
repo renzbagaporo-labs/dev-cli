@@ -130,7 +130,7 @@ def one_name(name, main):
     if (full := keyed(name)) and not keyed(name, main):
         other = next(at for one, _, at in dev_sessions() if one == full)
         raise Fail(f"tmux session {full} is that of {other}, whose repository gives its sessions the same names; close it first, "
-                   "or run dev name <name> in one of the two")
+                   "or run dev repo name <name> in one of the two")
 
 
 def free_key():

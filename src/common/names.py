@@ -557,13 +557,13 @@ def cmd_attach(name):
     """dev __attach <name>: this terminal on the running agent of this name, the one shown or the one in herdr-core."""
     refs = {shown: ref for ref, shown in names_now().items()}
     if name not in refs and name not in refs.values():
-        raise Fail(f"no running agent has the name {name}; dev ls -l lists them")
+        raise Fail(f"no running agent has the name {name}; dev agent ls lists them")
     attach(refs.get(name, name))
 
 
 def what_runs(full, agents, more=lambda agent: ""):
     """A line for each program in the panes of the open session full, None without one, that is none of agents, the
-    session's by live_agents, and one for each of those, with more of it: for dev ls -l and refusals."""
+    session's by live_agents, and one for each of those, with more of it: for dev wt ls -l and refusals."""
     return (busy_lines(full, besides=shown_by(agents)) if full else []) + [
         f"{agent['pane'] or 'no pane'}  {agent['name'] or agent['kind']}  {agent['state']}{started_by(agent)}{more(agent)}" for agent in agents]
 
@@ -592,7 +592,7 @@ def refuse_running(name, wanted, full, message="", more=lambda agent: ""):
     lines = still_running(name, full, more)[1]
     refuse("\n".join(lines), message if full else
            f"{name} has no open session, but these agents run on there; dev __attach <the agent's name> puts this terminal on "
-           f"one, and dev close -f {wanted} ends them:")
+           f"one, and dev wt close -f {wanted} ends them:")
 
 
 def unseen(name):
@@ -604,7 +604,7 @@ def unseen(name):
                      "in a shell shows it")
 
 
-def live_agents(titles, timeout=5):
+def live_agents(titles, timeout=5, looks=False):
     """{session name: its agents}, those in the panes of the open sessions first, in the order of the panes, then those in
     herdr-core that none shows, whose session may be closed. An agent is one you open to work with: neither what an agent
     itself runs nor a headless run is one.
@@ -613,10 +613,10 @@ def live_agents(titles, timeout=5):
     what its session is about, session its id and pane the tmux window.pane, each "" when nothing tells it for certain. at is
     that window and pane by their tmux ids, which stay theirs, and state as state_of has it. name is the one shown, by
     shown_names, short that by short_name, ref the one in herdr-core, id what tells it from any other for good and first its
-    name until it has a title; all are "" for an agent outside herdr-core. by is the agent that started it by dev start, {id,
+    name until it has a title; all are "" for an agent outside herdr-core. by is the agent that started it by dev agent start, {id,
     call, name, ref}, {} without one. pid is its process's, under has those of the
     panes that show it, worktree is the session's name, folder where that works, terminal what herdr-core has of the agent,
-    {} outside."""
+    {} outside. Names that are new are recorded, unless it only looks."""
     hc = {t["name"]: t for t in hc_agents(timeout)}
     children, commands = {}, {}
     for pid, (parent, words) in processes().items():
@@ -689,8 +689,8 @@ def live_agents(titles, timeout=5):
     for agent in ours:
         if by := agent["by"]:  # One that has ended goes by its last name.
             by.update({key: (running.get(by["id"]) or known.get(by["id"]) or {}).get(key, "") for key in ("name", "ref")})
-    if fresh := [{**{key: agent[key] for key in ("id", "name", "ref", "kind", "worktree", "title")},
+    if not looks and (fresh := [{**{key: agent[key] for key in ("id", "name", "ref", "kind", "worktree", "title")},
                   **({"by": {key: agent["by"][key] for key in ("id", "call")}} if agent["by"] else {})}
-                 for agent in ours if agent["id"] and to_record(agent, known.get(agent["id"], {}))]:
+                 for agent in ours if agent["id"] and to_record(agent, known.get(agent["id"], {}))]):
         record(fresh)
     return found

@@ -16,6 +16,7 @@ from pathlib import Path
 # The folder of the release or checkout this dev is in, and dev itself there, which whatever runs dev again runs.
 HERE = Path(__file__).resolve().parent.parent
 ENTRY = HERE / "dev"
+# The reason git keeps with each worktree dev made, by which dev knows it: other words here, and it knows none of those there are.
 LOCK = "use dev rm, which archives .dev"
 WEB = "web-"  # What the tmux sessions of browsers' terminals are called, before a random part.
 BROWSER = "@dev-browser"  # And the option such a one has: you may call one of yours the same.
@@ -94,7 +95,7 @@ def parents():
         pid = parent
 
 
-# Every git command names its repository: dev rm may delete the directory
+# Every git command names its repository: dev wt rm may delete the directory
 # dev was started in, after which git run from there fails.
 def git(where, *args, check=True, timeout=None):
     return run("git", "-C", str(where), *args, check=check, timeout=timeout)

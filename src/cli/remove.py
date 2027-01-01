@@ -1,4 +1,4 @@
-"""dev rm and dev close: removing a worktree once its .dev/ is archived, and ending a session."""
+"""dev wt rm and dev wt close: removing a worktree once its .dev/ is archived, and ending a session."""
 
 import contextlib
 import os
@@ -36,12 +36,12 @@ def rm_outside(name):
     else:
         path = next((p for _, n, p in candidates if n == name), None)
         if not path:
-            raise Fail(f"no open session {name} of a worktree dev made; dev ls lists the open ones, "
-                       "and in the repository dev rm <branch> removes a closed one")
+            raise Fail(f"no open session {name} of a worktree dev made; dev wt ls lists the open ones, "
+                       "and in the repository dev wt rm <branch> removes a closed one")
     main = Path(worktrees(path)[0]["worktree"])
     entry = find(dev_worktrees(main)[1:], path)
     if not entry:
-        raise Fail(f"{path} is a worktree dev did not make; dev rm leaves it alone")
+        raise Fail(f"{path} is a worktree dev did not make; dev wt rm leaves it alone")
     return main, entry
 
 
@@ -51,7 +51,7 @@ def not_for_agents(command):
 
 
 def cmd_rm(name, delete_branch, keep_tmp):
-    not_for_agents("dev rm")
+    not_for_agents("dev wt rm")
     main = main_checkout()
     if not main:
         main, entry = rm_outside(name)
@@ -74,16 +74,16 @@ def cmd_rm(name, delete_branch, keep_tmp):
                 gone = session_for(main, None, name)
                 stale = keyed(gone, main)
                 refuse_running(gone, name, stale, f"{gone} is open still, and this runs there, each after its window.pane. "
-                                                  f"Quit it first, or dev close -f {name} ends it all:")
+                                                  f"Quit it first, or dev wt close -f {name} ends it all:")
                 if not stale:
                     now = since_rename(main, name)
-                    raise Fail(f"no worktree for {name}" + (f", which is {typed(now)} since a dev rename; dev rm {typed(now)} removes that" if now else ""))
+                    raise Fail(f"no worktree for {name}" + (f", which is {typed(now)} since a dev wt rename; dev wt rm {typed(now)} removes that" if now else ""))
                 return end_session([], stale, main, f"ended session {stale}, whose worktree is gone")
     if entry.get("locked") != LOCK:
-        raise Fail(f"{entry['worktree']} is a worktree dev did not make; dev rm leaves it alone")
+        raise Fail(f"{entry['worktree']} is a worktree dev did not make; dev wt rm leaves it alone")
     if foreign(main, entry["worktree"]):
         raise Fail(f"{entry['worktree']} belongs to {foreign(main, entry['worktree'])}, of which this is a copy; "
-                   "dev rm it there")
+                   "dev wt rm it there")
     remove(main, entry, delete_branch, keep_tmp)
 
 
@@ -145,15 +145,15 @@ def locked_remove(main, entry, delete_branch, keep_tmp):
     # checkouts or lie in the worktree, gone with it: the sessions go straight into the archive.
     linked = has_dev and dev.is_symlink()
     real_dev = has_dev and dev.is_dir() and not linked
-    # The sessions go into .dev/ before anything else changes, in the pane dev rm runs in, so
-    # stopping dev rm here leaves the worktree, its session and the tmux client as they were, but
-    # for a sessions/ the next dev rm completes. Without a .dev/ folder, as a dev rm stopped right
-    # after the move leaves a worktree, they join the latest archive of the name, which dev <branch>
+    # The sessions go into .dev/ before anything else changes, in the pane dev wt rm runs in, so
+    # stopping dev wt rm here leaves the worktree, its session and the tmux client as they were, but
+    # for a sessions/ the next dev wt rm completes. Without a .dev/ folder, as a dev wt rm stopped right
+    # after the move leaves a worktree, they join the latest archive of the name, which dev wt open <branch>
     # restores, not a newer one hiding it; with no archive, one of their own beside where a .dev/
-    # that is a file goes, which dev <branch> leaves alone.
+    # that is a file goes, which dev wt open <branch> leaves alone.
     into = dev if real_dev else target if linked else target.with_name(f"{target.name}-sessions")
     if linked and (dev / "sessions").is_dir():
-        # Their only copy may be in the worktree, gone with it: copied whole, or dev rm stops here.
+        # Their only copy may be in the worktree, gone with it: copied whole, or dev wt rm stops here.
         try:
             shutil.copytree(dev / "sessions", target / "sessions", symlinks=True, dirs_exist_ok=True)
         except (OSError, shutil.Error) as error:
@@ -188,7 +188,7 @@ def finish_remove(main, entry, path, name, dev, target, into, of, real_dev, resu
     if linked:
         target.parent.mkdir(parents=True, exist_ok=True)
         if dev.is_dir():
-            # sessions/ is in the archive already, merged with what this dev rm archived.
+            # sessions/ is in the archive already, merged with what this dev wt rm archived.
             root = {"sessions"} | (set() if keep_tmp else {"tmp"})
             skip = lambda folder, names: [n for n in names if n in root] if folder == str(dev) else []
             shutil.copytree(dev, target, symlinks=True, ignore=skip, dirs_exist_ok=True)
@@ -238,7 +238,7 @@ def finish_remove(main, entry, path, name, dev, target, into, of, real_dev, resu
     for message in messages + kept:
         print(f"dev: {message}", file=sys.stderr if message is failed else sys.stdout, flush=True)
     tell(failed or f"removed {name}")
-    # Last: dev rm may be running in this very session.
+    # Last: dev wt rm may be running in this very session.
     if full:
         kill_session(full)
     if failed:
@@ -270,7 +270,7 @@ def end_session(agents, full, main, said):
 
 
 def cmd_close(name, force):
-    not_for_agents("dev close")
+    not_for_agents("dev wt close")
     main = main_checkout()
     if name is None:
         full = client_session()
@@ -314,7 +314,7 @@ def close(main, name, open_name, full, force):
     settle(open_name)
     if not force:
         refuse_running(open_name, name, full, f"{open_name} stays open, as this runs there, each after its window.pane. Quit it first, or "
-                                              f"dev close -f {name} ends it all, after which dev {name} offers to bring it back:", uncovered)
+                                              f"dev wt close -f {name} ends it all, after which dev wt open {name} offers to bring it back:", uncovered)
     # An agent outlives its pane in hc: ended with the session, not left running in the background.
     agents = still_running(open_name, full)[0] if force else []
     if full:
@@ -324,9 +324,9 @@ def close(main, name, open_name, full, force):
         gone = [f"{agent['name'] or agent['kind']}" for agent in agents if uncovered(agent)]
         kill_agents(agents)  # First, as Claude Code says only then what it leaves.
         on = left_running(path) if path else ""
-        return end_session([], full, main, f"closed session {full}; the worktree stays, dev opens it again" + (f"\ndev: {on}" if on else "") + (
+        return end_session([], full, main, f"closed session {full}; the worktree stays, dev wt open opens it again" + (f"\ndev: {on}" if on else "") + (
             f"\ndev: {len(gone)} of its agents dev cannot bring back, but its kind's own list has the conversation: {', '.join(gone)}" if gone else ""))
     if not agents:
-        raise Fail(f"no open session for {name}; dev ls lists the open ones")
+        raise Fail(f"no open session for {name}; dev wt ls lists the open ones")
     kill_agents(agents)
     print(f"dev: ended {', '.join(agent['name'] for agent in agents)}, which ran on without a session")

@@ -313,7 +313,7 @@ class List:
             self.draw_row(line, width, row, line - 1 + self.top == self.at)
         if not self.rows:
             self.put(1, 2, "looking for worktrees and agents" if worktrees is None else
-                     "nothing has these words" if self.typed.strip() else "no repository yet: dev <branch> in one names it", "dim")
+                     "nothing has these words" if self.typed.strip() else "no repository yet: dev wt open <branch> in one names it", "dim")
         if preview is not None:
             if side:
                 for line in range(1, height + 1):
@@ -383,7 +383,7 @@ class List:
         if one["open"]:
             return "It is in no window: Enter opens one for it."
         ours = one["repo"] == self.ours and not one["label"].startswith("detached ")
-        close = f"dev close -f {one['label']}" if ours else f"Outside a repository, dev close -f {one['name']}"
+        close = f"dev wt close -f {one['label']}" if ours else f"Outside a repository, dev wt close -f {one['name']}"
         way = "Enter shows it in this terminal" if one["gone"] else "Enter opens a session with a window for it"
         return f"{way}. {close} ends {'it' if len(one['agents']) == 1 else 'every agent there'}."
 
@@ -413,7 +413,7 @@ def choose(here, ours):
 
 
 def session_of(one):
-    """The session of the worktree one, opened as dev <branch> does."""
+    """The session of the worktree one, opened as dev wt open <branch> does."""
     main, folder = owner(one["repo"]), one["folder"]
     if main and one["listed"] and not one["main"] and not one["label"].startswith("detached "):
         said = asked(one["name"], folder)
@@ -430,11 +430,11 @@ def session_of(one):
 
 def cmd_overview():
     ours = ""
-    with contextlib.suppress(Fail, OSError):  # The list opens anywhere, also where dev <branch> would refuse.
+    with contextlib.suppress(Fail, OSError):  # The list opens anywhere, also where dev wt open <branch> would refuse.
         if (main := main_checkout(repair=False)) and configured_name(main):  # Looking names and repairs nothing.
             ours = repo(main)
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise Fail("dev -a needs a terminal; dev ls -a lists the same, and dev <repo>/<name> outside a repository opens one")
+        raise Fail("dev -a needs a terminal; dev wt ls -a lists the same, and dev wt open <repo>/<name> outside a repository opens one")
     here = client_session() or ""
     if not (choice := choose(here[3:] if is_dev_session(here) else "", ours)):
         return

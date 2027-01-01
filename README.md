@@ -8,10 +8,10 @@ It also helps when those agents run on another machine, over ssh. A terminal can
 
 ## A typical workflow
 
-[Install `dev`](#requirements-and-install) and set a password for its pages with `dev login`. Then start inside a git repository and open a worktree and tmux session for a branch:
+[Install `dev`](#requirements-and-install) and set a password for its pages with `dev web password`. Then start inside a git repository and open a worktree and tmux session for a branch:
 
 ```bash
-dev feat/login
+dev wt open feat/login
 ```
 
 `dev` creates the worktree outside your main checkout, sets up a `.dev/` directory, starts a tmux session named `<key> <repo>/feat_login`, and switches to it. A new branch starts from the repository's default branch; when there are other likely ones, `dev` asks with `fzf`, and `--from <ref>` names one beforehand. Run your editor or coding agent there (`claude`, `codex`, `agy`, `opencode`).
@@ -31,48 +31,48 @@ dev -a
 Check which worktrees are open, modified, ahead or behind, merged, or busy:
 
 ```bash
-dev ls
+dev wt ls
 ```
 
 To send the agent a screenshot or a file, print the link of the worktree's page and open it in your browser:
 
 ```bash
-dev share
+dev web url
 ```
 
 What you paste or drop there lands in the worktree's `.dev/share/`, and tmux names it in the session. The other way, you or an agent put a file on the page, and `dev` prints its link:
 
 ```bash
-dev share report.png -m "failing login screen"
+dev web share report.png -m "failing login screen"
 ```
 
-Send a message to the Codex in the same worktree, or to any agent by its name, or let one agent send it to another:
+Send a message to the Codex in the same worktree, or to any agent by its name, as `dev agent ls` has it, or let one agent send it to another:
 
 ```bash
-dev tell codex "the gauge connector moved, see the new drawing" --file drawing.svg
+dev agent tell codex "the gauge connector moved, see the new drawing" --file drawing.svg
 ```
 
 Give another agent a task in a worktree of its own, without going there:
 
 ```bash
-dev start feat/tests --agent codex "write tests for the parser"
+dev agent start feat/tests --agent codex "write tests for the parser"
 ```
 
-An agent can do the same, from any worktree: ask your Claude to have a Codex do a part of its work on a branch. Each knows the other's name and they send each other messages, while you look at either in its session and type there when you like. See [Starting an agent with a task](docs/reference.md#starting-an-agent-with-a-task-dev-start).
+An agent can do the same, from any worktree: ask your Claude to have a Codex do a part of its work on a branch. Each knows the other's name and they send each other messages, while you look at either in its session and type there when you like. See [Starting an agent with a task](docs/reference.md#starting-an-agent-with-a-task-dev-agent-start).
 
-After a reboot, a crash, or `dev close`, `dev <branch>` asks whether to bring back what the session had open: its windows and panes, and Claude Code, Codex, Antigravity and OpenCode with their conversations. Other programs are shown, not started. See [Bringing a session back](docs/reference.md#bringing-a-session-back).
+After a reboot, a crash, or `dev wt close`, `dev wt open <branch>` asks whether to bring back what the session had open: its windows and panes, and Claude Code, Codex, Antigravity and OpenCode with their conversations. Other programs are shown, not started. See [Bringing a session back](docs/reference.md#bringing-a-session-back).
 
 When the branch is finished, remove its worktree and session:
 
 ```bash
-dev rm feat/login
+dev wt rm feat/login
 ```
 
-`dev rm` archives `.dev/` and agent transcripts, removes the worktree and tmux session, and deletes the branch if it is merged into its base.
+`dev wt rm` archives `.dev/` and agent transcripts, removes the worktree and tmux session, and deletes the branch if it is merged into its base.
 
 ## Requirements and install
 
-`dev` runs on Linux and macOS. It requires `git`, `tmux`, and Python 3.9 or later (standard library only), plus `fzf` for interactive pickers (`dev`, base selection, and `dev rm` without a branch name). Shell integration and tab completion are for `bash`.
+`dev` runs on Linux and macOS. It requires `git`, `tmux`, and Python 3.9 or later (standard library only), plus `fzf` for interactive pickers (`dev`, base selection, and `dev wt rm` without a branch name). Shell integration and tab completion are for `bash`.
 
 Install for the current user from GitHub Releases:
 
@@ -129,7 +129,7 @@ export PATH="$HOME/.local/bin:$PATH"
 Before you open the first session, set a password:
 
 ```bash
-dev login
+dev web password
 ```
 
 Until then `dev` works, but its pages in the browser are closed: see [In the browser](#in-the-browser).
@@ -144,27 +144,37 @@ dev update
 
 ## Commands
 
+`dev` alone and `dev -a` let you pick where to go. Everything else is in four groups, and `dev update`; `dev --help` lists them, and `--help` after a command says all of it.
+
 | Command | Purpose |
 | --- | --- |
-| `dev <branch> [--from <ref>]` | Open or create a branch's worktree and switch to its tmux session |
 | `dev` | Pick one of the repository's worktrees with `fzf` |
-| `dev -a` | List every named repository's worktrees and agents, kept up to date, and go to one |
-| `dev ls [-l] [-a]` | Show worktrees, status, and busy sessions (`-l` adds disk usage, links, and commands) |
-| `dev close [<branch>] [-f]` | End the tmux session and keep the worktree (`-f` ends busy sessions) |
-| `dev rm [<branch>] [-D] [--keep-tmp]` | Archive `.dev/` and agent sessions, remove worktree, session, and merged branch |
-| `dev rename [<old>] <new> [--yes]` | Rename a worktree's folder, session, and branch together; idle Claude Code, Codex and OpenCode agents start again with their conversations |
-| `dev tell <agent> <message> [--file <path>]...` | Send a message, with copies of files, to a running Claude Code, Codex or OpenCode |
-| `dev start <branch> --agent <kind> <task> [--from <ref>] [--file <path>]...` | Start Claude Code, Codex, Antigravity or OpenCode with a task in the branch's worktree, made if need be, without going there |
-| `dev mcp` | Serve MCP for an agent: tools to list the agents, send one a message, start one with a task, and share a file with you |
-| `dev share [<file>] [-m <note>] [--curl]` | Print the page link, copy a file to `.dev/share/`, or print a `curl` upload command |
-| `dev login [--off]` | Set the password the pages ask for, or open them without one |
-| `dev login --devices`, `dev login --forget <device>` | List the devices that are not asked for it, or ask on one again |
-| `dev init [<ref>]` | Record or show the default base ref (`git config dev.base`), or initialize a repo if none |
-| `dev name [<name>]` | Print or set the repository's name (`git config dev.name`) |
+| `dev -a` | Go to a worktree or an agent of any named repository, from a list kept up to date |
 | `dev update` | Install the latest release unless pinned |
 | `dev --version` | Print the installed release tag |
+| **Worktrees** | |
+| `dev wt open <branch> [--from <ref>]` | Open or create a branch's worktree and switch to its tmux session |
+| `dev wt ls [-a] [-l]` | Print worktrees, status, and busy sessions as a table (`-a` for every named repository, `-l` adds disk usage, links, and commands) |
+| `dev wt close [<branch>] [-f]` | End the tmux session and keep the worktree (`-f` ends busy sessions) |
+| `dev wt rename [<old>] <new> [--yes]` | Rename a worktree's folder, session, and branch together; idle Claude Code, Codex and OpenCode agents start again with their conversations |
+| `dev wt rm [<branch>] [-D] [--keep-tmp]` | Archive `.dev/` and agent sessions, remove worktree, session, and merged branch |
+| **The repository** | |
+| `dev repo init [<ref>]` | Record the default base of new branches, in a new repository if there is none |
+| `dev repo base [<ref>]` | Print or set that base (`git config dev.base`) |
+| `dev repo name [<name>]` | Print or set the repository's name (`git config dev.name`) |
+| **Agents** | |
+| `dev agent ls` | List the running agents, with the names `dev agent tell` takes |
+| `dev agent start <branch> --agent <kind> <task> [--from <ref>] [--file <path>]...` | Start Claude Code, Codex, Antigravity or OpenCode with a task in the branch's worktree, made if need be, without going there |
+| `dev agent tell <agent> <message> [--file <path>]...` | Send a message, with copies of files, to a running Claude Code, Codex or OpenCode |
+| `dev agent mcp` | Serve MCP for an agent: tools to list the agents, send one a message, start one with a task, and share a file with you |
+| **The browser** | |
+| `dev web url` | Print the link of the worktree's page |
+| `dev web share <file> [-m <note>] [--from <sender>] [--session <id>]` | Copy a file to `.dev/share/` and print its link |
+| `dev web share --curl` | Print a `curl` command that uploads a file from another machine |
+| `dev web password [--off]` | Set the password the pages ask for, or open them without one |
+| `dev web devices [forget <device>]` | List the devices that are not asked for it, or have one asked again |
 
-Outside a repository, these commands work on open dev sessions; `dev -a`, `dev ls -a` and `dev <repo>/<name>` also reach the closed worktrees of named repositories. See [docs/reference.md](docs/reference.md) for all flags, branch resolution, hooks, and completion details.
+Outside a repository, the worktree commands and `dev` work on open dev sessions; `dev -a`, `dev wt ls -a` and `dev wt open <repo>/<name>` also reach the closed worktrees of named repositories. See [docs/reference.md](docs/reference.md) for all flags, branch resolution, hooks, and completion details.
 
 ## In the browser
 
@@ -178,7 +188,7 @@ When `dev` opens a session, it starts one background HTTP server per machine; th
 The server listens on every IPv4 interface, on port 8765 unless `~/.config/dev-cli/share.json` names another. Nobody gets in until you set a password:
 
 ```bash
-dev login
+dev web password
 ```
 
 Anyone who can reach that port and has the password can:
@@ -188,7 +198,7 @@ Anyone who can reach that port and has the password can:
 - send files to open sessions as you;
 - open the terminal of an open session and run commands there as you. `"terminal": false` in `share.json` turns the terminal off.
 
-`dev login --off` opens the pages without a password: anyone who can reach the port then has all of that, a terminal as you included.
+`dev web password --off` opens the pages without a password: anyone who can reach the port then has all of that, a terminal as you included.
 
 Each browser signs in once and stays signed in for a year. Over Tailscale, a tick on the sign-in page [approves the device](docs/reference.md#approved-devices), and no browser on it is asked again.
 
@@ -199,7 +209,7 @@ For reverse-proxy HTTPS setup, `curl` uploads, and `share.json` options, see [do
 `dev` keeps its files in folders of its own, which follow the XDG variables when you set them:
 
 - `~/.local/share/dev-cli/worktrees/<repo>/<name>/`: the worktrees, each with its `.dev/`
-- `~/.local/share/dev-cli/archive/<repo>/<name>/<time>/`: what `dev rm` archived
+- `~/.local/share/dev-cli/archive/<repo>/<name>/<time>/`: what `dev wt rm` archived
 - `~/.local/share/dev-cli/agents.jsonl`: the names each agent had
 - `~/.local/share/dev-cli/releases/<tag>/`: the installed releases
 - `~/.config/dev-cli/`: your settings, the GitHub token for `dev update` if you put one there, and a script per repository in `hooks/` that runs in each new worktree
@@ -208,7 +218,7 @@ For reverse-proxy HTTPS setup, `curl` uploads, and `share.json` options, see [do
 
 `.dev/` is for notes and scratch files. `dev` keeps it out of git through the repository's `info/exclude`.
 
-`dev rm` removes only worktrees `dev` made, and refuses while one has:
+`dev wt rm` removes only worktrees `dev` made, and refuses while one has:
 
 - uncommitted changes, untracked files included;
 - commits on no branch or tag, or submodule commits that are on no remote branch or tag;
@@ -216,7 +226,7 @@ For reverse-proxy HTTPS setup, `curl` uploads, and `share.json` options, see [do
 - a rebase, merge or the like under way;
 - something running in its session, an agent included, or an agent of another session started in the worktree.
 
-Then it copies the Claude Code, Codex, Grok, Antigravity and OpenCode sessions run in the worktree into `.dev/sessions/`, with the commands that resume them, and archives `.dev/` without its `tmp/`, which `--keep-tmp` keeps. A branch that is not merged stays, unless you pass `-D`. `dev <branch>` brings the latest archive back.
+Then it copies the Claude Code, Codex, Grok, Antigravity and OpenCode sessions run in the worktree into `.dev/sessions/`, with the commands that resume them, and archives `.dev/` without its `tmp/`, which `--keep-tmp` keeps. A branch that is not merged stays, unless you pass `-D`. `dev wt open <branch>` brings the latest archive back.
 
 ## Contributing
 

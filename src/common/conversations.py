@@ -23,7 +23,7 @@ id>.json, written by the dev that has a pane on the agent, each time it changes.
   last      for null, {session, time} of the one to offer, if any, not to take for the one it is in: the last that was certain,
             or for "background" the one that goes on there
   state     idle, working or blocked, as dev has an agent's, and as it was when it ended; unknown while nothing tells
-  ended     null, or {time, reason, exit_code, signal} as herdr-core has them, once it was ended: by dev close, a signal, the
+  ended     null, or {time, reason, exit_code, signal} as herdr-core has them, once it was ended: by dev wt close, a signal, the
             machine going down. One that you quit has no file any more, a few seconds later: Antigravity and OpenCode end in
             the same way when they get a signal, as when the machine goes down, and then herdr-core goes too.
 
@@ -347,7 +347,7 @@ def opencode_folder(session):
 
 
 def left_behind(kind, session, path):
-    """(the folder in which the agent would go on with the session, where the worktree at path was before a dev rename; the one
+    """(the folder in which the agent would go on with the session, where the worktree at path was before a dev wt rename; the one
     that is now), None when it goes on where it is started, as most do. Fail when that cannot be told."""
     was = read_notes(notes_of(path)).get("folders", []) if kind in ("agy", "opencode") and notes_of(path) else []
     if not [old for old in was if not same(old, path)]:
@@ -367,7 +367,7 @@ def since(folder, was, path):
 
 
 def take_along(kind, session, path):
-    """Have OpenCode go on with the session, and its agents with theirs, in the worktree at path also after a dev rename. Fail,
+    """Have OpenCode go on with the session, and its agents with theirs, in the worktree at path also after a dev wt rename. Fail,
     with what is left to do, when it would not. By OpenCode's own export and import, as the database is its own: that of a session
     it has gives it the folder it is run in, and leaves all else."""
     if kind != "opencode" or not (behind := left_behind(kind, session, path)):
@@ -539,7 +539,7 @@ def follow(name, args, stopped):
             entry = {"id": own, "ref": name, "kind": labels.get("dev.kind", ""), "worktree": labels.get("dev.session", ""),
                      "folder": terminal.get("cwd", ""), "args": args if args is not None else before.get("args")}
             kept = {key: before.get(key) for key in ("session", "why", "last", "ended", "turn", "state")}
-            if not before or before.get("ended"):  # Started just now, or again, by dev rename.
+            if not before or before.get("ended"):  # Started just now, or again, by dev wt rename.
                 kept = {"session": None, "why": "starting", "last": last_of(before), "ended": None, "turn": None, "state": agent_word(terminal)}
             look, judge = looks(entry["kind"], kept["session"]), Judge(kept)
         elif look is None:
@@ -661,7 +661,7 @@ def cmd_uncovered():
                *([f"{len(which) - before} that dev did not start in herdr-core"] if len(which) > before else [])]
         if which:
             print(f"dev: agents that cannot come back after a restart: {' and '.join(why)}. "
-                  "Quit each and start it again in a new window, and it can; dev ls -a -l shows which")
+                  "Quit each and start it again in a new window, and it can; dev wt ls -a -l shows which")
 
 
 def last_of(entry):

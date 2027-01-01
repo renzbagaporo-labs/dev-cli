@@ -1,4 +1,4 @@
-"""dev mcp: an MCP server on standard input and output, with what an agent does through dev as its tools.
+"""dev agent mcp: an MCP server on standard input and output, with what an agent does through dev as its tools.
 
 It speaks the protocol's revision 2026-07-28, in which each request says its version, and those before it, which begin
 with initialize: https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning
@@ -237,7 +237,7 @@ class Server:
             process.terminate()
 
     def dev(self, number, me, *args):
-        """(what dev says, whether it failed) of a dev command, run where the agent me works."""
+        """(what dev says, whether it failed) of a command, given as the words after dev, run where the agent me works."""
         own = (me or {}).get("terminal")
         process = subprocess.Popen([sys.executable, str(ENTRY), *args], cwd=own["cwd"] if own else None,
                                    env={**os.environ, "DEV_MCP": "1"}, text=True, stdin=subprocess.DEVNULL,
@@ -255,8 +255,8 @@ class Server:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.communicate()
-            return (f"dev {args[0]} took more than {PATIENCE} seconds and was stopped. " + (
-                MAYBE if args[0] == "tell" else "It may have started the agent or not; the tool agents shows it" if args[0] == "start" else "The file may be on the page or not; the developer can look"), True)
+            return (f"dev {args[0]} {args[1]} took more than {PATIENCE} seconds and was stopped. " + (
+                MAYBE if args[1] == "tell" else "It may have started the agent or not; the tool agents shows it" if args[1] == "start" else "The file may be on the page or not; the developer can look"), True)
         return (err if process.returncode else out).strip().removeprefix("dev: "), process.returncode != 0
 
     def agents(self, number):
@@ -269,16 +269,16 @@ class Server:
 
     def tell(self, number, agent, message, files=()):
         message = checked(message)  # As it came it may not fit in a command line.
-        return self.dev(number, caller(agents()), "tell", *(f"--file={file}" for file in files), "--",
+        return self.dev(number, caller(agents()), "agent", "tell", *(f"--file={file}" for file in files), "--",
                         agent, message)
 
     def start(self, number, branch, agent, task, files=(), **more):
         task = checked(task, "task", "started")
-        return self.dev(number, caller(), "start", f"--agent={agent}", *(f"--file={file}" for file in files),
+        return self.dev(number, caller(), "agent", "start", f"--agent={agent}", *(f"--file={file}" for file in files),
                         *(f"--from={base}" for base in more.values()), "--", branch, task)
 
     def share(self, number, file, note=""):
-        return self.dev(number, caller(), "share", f"-m={note}", "--", file)
+        return self.dev(number, caller(), "web", "share", f"-m={note}", "--", file)
 
 
 def cmd_mcp():

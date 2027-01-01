@@ -26,9 +26,9 @@ class ServerTests(DevCase):
 
     @real_server
     def test_a_terminal_opens_only_for_the_page_on_an_open_session_and_unless_turned_off(self):
-        self.dev("feat")
-        self.dev("shut")
-        self.dev("close", "shut")
+        self.dev("wt", "open", "feat")
+        self.dev("wt", "open", "shut")
+        self.dev("wt", "close", "shut")
         own = f"http://127.0.0.1:{self.port}"
         for headers in ({"Origin": "https://evil.example"}, {"Origin": "null"}, {"Origin": own, "Sec_Fetch_Site": "cross-site"}):
             with self.subTest(headers=headers):
@@ -51,7 +51,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_a_browsers_session_that_a_killed_server_left_ends_and_none_destroys_itself(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.terminal("/proj/feat/terminal")
         self.wait_for(self.web_sessions, "the terminal")
         # tmux 3.5a can crash on destroy-unattached as a client detaches.
@@ -62,23 +62,23 @@ class ServerTests(DevCase):
                 "set-option", "-t", "web-000000 proj/feat", "@dev-browser", "1")
         self.sh("tmux", "new-session", "-d", "-s", "yours", ";", "rename-session", "-t", "yours", "web-build")  # One of your own.
         self.wait_for(lambda: self.server_pid() is None, "the server to be gone")
-        self.dev("other")
+        self.dev("wt", "open", "other")
         self.wait_for(lambda: self.web_sessions() == ["web-build"], "what it left to end, and nothing else")
         self.assertTrue(self.has_session("proj/feat"))
 
     @real_server
     def test_a_session_ends_with_the_browsers_on_it_and_a_client_that_talks_nonsense_is_dropped(self):
-        self.dev("feat")
-        self.dev("other")
+        self.dev("wt", "open", "feat")
+        self.dev("wt", "open", "other")
         for name in ("feat", "feat", "other"):
             self.terminal(f"/proj/{name}/terminal?size=90x30&at=0.0")
         self.wait_for(lambda: len(self.web_sessions()) == 3, "the terminals")
         self.sh("tmux", "kill-session", "-t", f"={self.full('proj/other')}")  # By hand: the server ends the browser's.
-        self.dev("close", "feat")
+        self.dev("wt", "close", "feat")
         self.assertEqual([], [s for s in self.web_sessions() if "feat" in s])
         self.wait_for(lambda: not self.web_sessions(), "the other terminal to end")
         self.wait_for(lambda: self.server_pid() is None, "the server to end")  # Else what connects may be cut off.
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         for nonsense in (b"\x82\x05hello", b"\x81\x82\0\0\0\0[]", b"\x81\x82\0\0\0\0{x", b"\x82\xff\x7f" + b"\xff" * 7):
             _, conn = self.terminal("/proj/feat/terminal")
             self.wait_for(self.web_sessions, "the terminal")
@@ -88,7 +88,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_a_server_starting_while_a_probe_holds_the_lock_still_starts(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.stop_server()
         self.wait_for(lambda: self.server_pid() is None, "the server to stop")
         state = self.home / ".local/share/dev-cli/share/server.json"
@@ -103,7 +103,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_share_follows_no_link(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         share = self.wt("feat") / ".dev/share"
         share.mkdir()
         secret = self.root / "secret"
@@ -121,7 +121,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_share_answers_every_other_method_as_a_page_not_there(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         for method in ("HEAD", "PUT", "OPTIONS", "DELETE", "FOO"):
             with self.subTest(method=method):
                 status, headers, _ = self.request(method, "/proj/feat/")
@@ -130,7 +130,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_share_serves_no_hidden_or_unsafe_name_and_limits_uploads(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         share = self.wt("feat") / ".dev/share"
         share.mkdir()
         (share / ".secret").write_text("s")
@@ -144,39 +144,39 @@ class ServerTests(DevCase):
 
     @real_server
     def test_an_upload_after_dev_rm_took_dev_is_refused_and_makes_no_folder(self):
-        self.dev("feat")
-        # As dev rm leaves it, between moving .dev to the archive and removing the worktree.
+        self.dev("wt", "open", "feat")
+        # As dev wt rm leaves it, between moving .dev to the archive and removing the worktree.
         shutil.move(str(self.wt("feat") / ".dev"), self.root / "archived")
         self.assertEqual(409, self.request("POST", "/proj/feat/upload?name=x.txt", body=b"x")[0])
         self.assertFalse((self.wt("feat") / ".dev").exists())
         # In the main checkout, whose .dev dev never makes, sharing makes it.
-        self.dev("main")
+        self.dev("wt", "open", "main")
         (self.root / "note.txt").write_text("x")
         self.assertFalse((self.main / ".dev").exists())
-        self.dev("share", str(self.root / "note.txt"), env=self.SSH)
+        self.dev("web", "share", str(self.root / "note.txt"), env=self.SSH)
         self.assertEqual(1, len(list((self.main / ".dev/share").glob("*-note.txt"))))
 
     @real_server
     def test_the_share_server_starts_with_a_session_and_ends_with_the_last(self):
         self.assertIsNone(self.server_pid())
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         pid = self.server_pid()
         self.assertIsNotNone(pid)
         state = json.loads((self.home / ".local/share/dev-cli/share/server.json").read_text())
         self.assertEqual({"pid": pid, "port": self.port}, state)
         self.assertEqual(200, self.request("GET", "/")[0])
-        # Outside any tmux session: no pane of dev's counts it busy, and dev close needs no -f.
+        # Outside any tmux session: no pane of dev's counts it busy, and dev wt close needs no -f.
         self.assertNotEqual(os.getpgid(0), os.getpgid(pid))
         self.assertNotEqual(os.getsid(0), os.getsid(pid))
         self.assertEqual("", self.ls()["proj/feat"]["state"])
         # One server however many sessions open.
-        self.dev("other")
-        self.dev("feat")
+        self.dev("wt", "open", "other")
+        self.dev("wt", "open", "feat")
         self.assertEqual(pid, self.server_pid())
-        self.dev("close", "feat")
+        self.dev("wt", "close", "feat")
         time.sleep(4)  # A look or more at the open sessions.
         self.assertEqual(pid, self.server_pid())
-        self.dev("close", "other")
+        self.dev("wt", "close", "other")
         self.wait_for(lambda: self.server_pid() is None, "the share server to end")
         self.wait_for(lambda: self.sh("ps", "-p", str(pid), check=False).returncode, "its process to end")
 
@@ -185,7 +185,7 @@ class ServerTests(DevCase):
         state = self.home / ".local/share/dev-cli/share/server.json"
         state.parent.mkdir(parents=True)
         state.write_text(json.dumps({"pid": 999999, "port": self.port}))
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         pid = self.server_pid()
         self.assertNotIn(pid, (None, 999999))
         self.stop_server()
@@ -193,18 +193,18 @@ class ServerTests(DevCase):
         with socket.socket() as taken:
             taken.bind(("0.0.0.0", self.port))
             taken.listen()
-            out = self.dev("other")
+            out = self.dev("wt", "open", "other")
             self.assertIn(f"dev: the share server did not start: dev: cannot listen on port {self.port}", out)
             self.assertTrue(self.has_session("proj/other"))
             self.assertIsNone(self.server_pid())
-        # dev share starts it for an open session, as for one opened before dev had share.
-        self.dev("share", cwd=self.wt("other"))
+        # dev web share starts it for an open session, as for one opened before dev had share.
+        self.dev("web", "url", cwd=self.wt("other"))
         self.assertIsNotNone(self.server_pid())
 
     @real_server
     def test_an_upload_is_taken_from_the_page_and_curl_and_from_no_other_web_page(self):
         self.configure("https://share.example.test/dev")
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         own = f"127.0.0.1:{self.port}"
         for headers in ({"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}, {"Origin": "null"},
                         {"Origin": "https://evil.example"}, {"Origin": f"http://127.0.0.1:{self.port + 1}"},
@@ -219,7 +219,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_a_file_sent_again_is_kept_once_and_a_killed_servers_part_goes(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         share = self.wt("feat") / ".dev/share"
         first = self.request("POST", "/proj/feat/upload?name=x.txt&id=abc", body=b"one")
         self.assertEqual(first[2], self.request("POST", "/proj/feat/upload?name=x.txt&id=abc", body=b"one")[2])
@@ -237,14 +237,14 @@ class ServerTests(DevCase):
             self.wait_for(lambda: self.server_pid() is None, "the server to end")
         self.assertTrue(part.exists())
         os.utime(part, (1, 1))
-        self.dev("share", cwd=self.wt("feat"))
+        self.dev("web", "url", cwd=self.wt("feat"))
         self.request("POST", "/proj/feat/upload?name=z.txt", body=b"z")
         self.assertEqual([], list(share.glob(".*.part")))
         self.assertEqual(5, len(list(share.iterdir())))  # The four and the log.
 
     @real_server
     def test_an_answer_not_changed_is_not_sent_again_and_a_file_can_be_had_in_part(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         file = json.loads(self.request("POST", "/proj/feat/upload?name=a.mp4", body=b"0123456789")[2])["file"]
         for path in ("/state", "/proj/feat/log"):
             tag = self.request("GET", path)[1]["ETag"]
@@ -265,7 +265,7 @@ class ServerTests(DevCase):
     @real_server
     def test_behind_a_reverse_proxy_the_configured_url_is_the_page_whatever_host_is_sent(self):
         self.configure("https://share.example.test")
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         name, upstream, upload = "share.example.test", f"127.0.0.1:{self.port}", "/proj/feat/upload?name=x"
         page = f"https://{name}"
         for headers, status in (
@@ -287,12 +287,12 @@ class ServerTests(DevCase):
                 self.assertEqual(status, self.request("POST", upload, headers=headers, body=b"x")[0])
         self.assertEqual(200, self.request("GET", "/state", headers={"Host": name})[0])
         self.assertEqual(421, self.request("GET", "/state", headers={"Host": "other.example.test"})[0])
-        self.assertTrue(self.dev("share", cwd=self.wt("feat")).startswith(page + "/proj/feat/"))
+        self.assertTrue(self.dev("web", "url", cwd=self.wt("feat")).startswith(page + "/proj/feat/"))
 
     @real_server
     def test_the_server_answers_only_as_an_address_or_a_name_of_its_own(self):
         self.configure("https://share.example.test")
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         config = self.home / ".config/dev-cli/share.json"
         config.write_text(json.dumps({**json.loads(config.read_text()), "hosts": ["Dev.Example.org"]}))
         for host in ("evil.example", f"evil.example:{self.port}", "127.0.0.1.evil.example", "share.example.test.evil.example",
@@ -313,8 +313,8 @@ class ServerTests(DevCase):
 
     @real_server
     def test_a_worktrees_page_is_there_while_its_folder_is_and_takes_files_while_its_session_is_open(self):
-        self.dev("feat")
-        self.dev("main")
+        self.dev("wt", "open", "feat")
+        self.dev("wt", "open", "main")
         status, headers, body = self.request("GET", "/")
         self.assertEqual((200, "text/html; charset=utf-8"), (status, headers["Content-Type"]))
         nonce = re.search(r"script-src 'nonce-([\w-]+)';", headers["Content-Security-Policy"])[1]
@@ -334,7 +334,7 @@ class ServerTests(DevCase):
         self.assertEqual({"name": "proj/feat", "label": "feat", "main": False, "open": True, "agents": []}, self.tree()["proj/feat"])
         self.assertEqual(["proj", "proj/feat"], list(self.tree()))
         self.assertEqual(("main", True), (self.tree()["proj"]["label"], self.tree()["proj"]["main"]))
-        self.dev("close", "feat")
+        self.dev("wt", "close", "feat")
         self.wait_for(lambda: not self.tree()["proj/feat"]["open"], "the session to show closed")
         self.assertEqual(200, self.request("GET", "/proj/feat/")[0])
         self.assertEqual([entry], json.loads(self.request("GET", "/proj/feat/log")[2]))
@@ -342,7 +342,7 @@ class ServerTests(DevCase):
         self.assertEqual((409, b"the session proj/feat is closed"),
                          self.request("POST", "/proj/feat/upload?name=b.txt", body=b"b")[::2])
         self.assertEqual(1, len(self.shared(self.wt("feat"))))
-        self.dev("rm", "-D", "feat")
+        self.dev("wt", "rm", "-D", "feat")
         self.wait_for(lambda: "proj/feat" not in self.tree(), "the worktree to go")
         for path in ("/proj/feat/", "/proj/feat/log", f"/proj/feat/files/{entry['file']}", "/proj/nope/", "/nope/"):
             with self.subTest(path=path):
@@ -350,10 +350,10 @@ class ServerTests(DevCase):
 
     @real_server
     def test_the_page_lists_every_named_repository_and_a_session_whose_worktree_went(self):
-        self.dev("feat/a-b")
+        self.dev("wt", "open", "feat/a-b")
         self.sh("git", "clone", "-q", "origin.git", "zoo")
-        self.dev("other", cwd=self.root / "zoo")
-        self.dev("close", "other", cwd=self.root / "zoo")
+        self.dev("wt", "open", "other", cwd=self.root / "zoo")
+        self.dev("wt", "close", "other", cwd=self.root / "zoo")
         self.wait_for(lambda: "zoo" in self.tree(), "the other repository")
         self.assertEqual({"proj": ("main", False), "proj/feat_a_b": ("feat/a-b", True), "zoo": ("main", False),
                           "zoo/other": ("other", False)}, {n: (w["label"], w["open"]) for n, w in self.tree().items()})
@@ -364,7 +364,7 @@ class ServerTests(DevCase):
     @real_server
     def test_the_page_lists_a_worktrees_agents_with_what_each_is_about(self):
         self.agent_setup()
-        self.dev("feat1")
+        self.dev("wt", "open", "feat1")
         pane = self.pane_of("proj/feat1")
         self.start_agent(pane)
         agents = lambda: self.tree()["proj/feat1"]["agents"]
@@ -407,11 +407,11 @@ class ServerTests(DevCase):
 
     @real_server
     def test_an_agents_files_carry_the_title_its_session_has(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         wt = self.wt("feat")
         (wt / "a.txt").write_text("a")
         for who, session in (("codex", "aaaaaaaa-1"), ("claude", "bbbbbbbb-2"), ("codex", "../../x"), ("cursor", "cccccccc-3")):
-            self.dev("share", "a.txt", "--from", who, "--session", session, cwd=wt)
+            self.dev("web", "share", "a.txt", "--from", who, "--session", session, cwd=wt)
         titles = lambda: [e.get("title") for e in json.loads(self.request("GET", "/proj/feat/log")[2])]
         self.assertEqual([None] * 4, titles())
         self.write(".codex/session_index.jsonl", {"id": "aaaaaaaa-1", "thread_name": "old"}, {"id": "aaaaaaaa-1", "thread_name": "new\x1b\u202e name"})
@@ -424,12 +424,12 @@ class ServerTests(DevCase):
     @real_server
     def test_an_agents_files_carry_the_name_it_has_now_or_had_last(self):
         self.agent_setup()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         wt = self.wt("feat")
         (wt / "a.txt").write_text("a")
         name = self.start_agent(self.pane_of("proj/feat"))
         say = lambda text: self.sh("herdr-core", "send", name, text, env=self.hc_env())
-        share = f"{sys.executable} {DEV} share a.txt"
+        share = f"{sys.executable} {DEV} web share a.txt"
         say(f"run {share}; {share} --from reviewer")
         self.wait_for(lambda: (wt / ".dev/ran_0.txt").exists(), "both files")
         entry, other = self.shared(wt)
@@ -449,16 +449,16 @@ class ServerTests(DevCase):
 
     def test_a_file_has_the_name_its_agent_had_then_though_nothing_listed_the_agent(self):
         self.agent_setup()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         wt = self.wt("feat")
         (wt / "a.txt").write_text("a")
         name = self.start_agent(self.pane_of("proj/feat"))
-        for text in ("title Sort the parser", f"run {sys.executable} {DEV} share a.txt"):
+        for text in ("title Sort the parser", f"run {sys.executable} {DEV} web share a.txt"):
             self.sh("herdr-core", "send", name, text, env=self.hc_env())
         self.wait_for(lambda: (wt / ".dev/ran_0.txt").exists(), "the file")
         self.assertEqual("proj-claude-sort-the-parser", self.shared(wt)[0]["by"])
         self.sh("herdr-core", "kill", name, env=self.hc_env(), check=False)
-        self.dev("ls", "-l")
+        self.dev("wt", "ls", "-l")
         self.assertIn("proj-claude-sort-the-parser", (self.home / ".local/share/dev-cli/agents.jsonl").read_text())
 
     def test_a_terminal_title_is_read_for_the_task_it_names(self):
@@ -483,10 +483,10 @@ class ServerTests(DevCase):
 
     @real_server
     def test_a_shared_file_named_part_stays_and_one_being_written_is_not_served(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         share = self.wt("feat") / ".dev/share"
         (self.root / "data.part").write_text("precious")
-        self.dev("share", str(self.root / "data.part"), cwd=self.wt("feat"))
+        self.dev("web", "share", str(self.root / "data.part"), cwd=self.wt("feat"))
         [kept] = share.glob("*-data.part")
         os.utime(kept, (1, 1))
         left = share / f".{kept.name}.part"
@@ -500,7 +500,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_an_address_is_one_worktrees_whoever_else_has_its_folder_name(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         other = self.root / "elsewhere/feat"
         self.git("worktree", "add", "-q", "-b", "other", str(other))
         entry = lambda name: {"file": name, "time": "2026-01-01T00:00:00+0000"}
@@ -509,10 +509,10 @@ class ServerTests(DevCase):
         for name in ("my.app", "my-app"):
             self.sh("git", "clone", "-q", "origin.git", name)
             self.git("config", "dev.name", name, where=self.root / name)  # Which dev would not give the second.
-            self.dev("one", cwd=self.root / name)
+            self.dev("wt", "open", "one", cwd=self.root / name)
             if name == "my.app":
-                self.dev("close", "one", cwd=self.root / name)
-        self.dev("two", cwd=self.root / "my-app")
+                self.dev("wt", "close", "one", cwd=self.root / name)
+        self.dev("wt", "open", "two", cwd=self.root / "my-app")
         # Listed again since: my-app/one is one worktree's, the open session's.
         self.wait_for(lambda: {"my-app", "my-app/one", "my-app/two"} <= set(self.tree()), "the repositories")
 
@@ -527,7 +527,7 @@ class ServerTests(DevCase):
         self.assertNotIn("other", [label for _, label, _ in rows()])
         served = lambda: [e["file"] for e in json.loads(self.request("GET", "/proj/feat/log")[2])]
         self.assertEqual(["dev.txt"], served())
-        self.dev("close", "feat")
+        self.dev("wt", "close", "feat")
         self.wait_for(lambda: ("proj/feat", "feat", False) in rows(), "the session to show closed")
         self.assertEqual(["dev.txt"], served())
         # A session of that name in another folder has the address, and the closed worktree is not shown as open.
@@ -537,7 +537,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_odd_lines_in_a_log_are_left_out_of_every_answer(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         good = {"file": "good.txt", "time": "2026-01-01T00:00:00+0000", "from": "claude", "session": ["a"], "size": "x"}
 
         def strict(text):
@@ -555,7 +555,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_a_git_that_hangs_keeps_no_page_waiting(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.assertIn("proj/feat", self.tree())
         self.request("GET", "/proj/feat/log")
         git = self.root / "bin/git"
@@ -577,7 +577,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_a_share_folder_that_is_a_link_is_neither_served_nor_written(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         secret = self.root / "secret"
         secret.mkdir()
         (secret / "key").write_text("KEY")
@@ -586,12 +586,12 @@ class ServerTests(DevCase):
         self.assertEqual(404, self.request("GET", "/proj/feat/files/key")[0])
         self.assertEqual(b"[]", self.request("GET", "/proj/feat/log")[2])
         self.assertEqual(409, self.request("POST", "/proj/feat/upload?name=x", body=b"x")[0])
-        self.assertIn("is a link", self.dev("share", str(secret / "key"), cwd=self.wt("feat"), ok=False))
+        self.assertIn("is a link", self.dev("web", "share", str(secret / "key"), cwd=self.wt("feat"), ok=False))
         self.assertEqual({"key", "log.jsonl"}, {file.name for file in secret.iterdir()})
 
     @real_server
     def test_a_config_that_is_wrong_is_named_and_addresses_go_on_working(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         config = self.home / ".config/dev-cli/share.json"
         for wrong, said in (("[]", "not an object"), ('{"url": 5}', "url"), ('{"url": "share.example.test"}', "url"),
                             ('{"url": "https://[bad"}', "url"), ('{"port": "x"}', "port"), ('{"port": 99999}', "port"),
@@ -601,14 +601,14 @@ class ServerTests(DevCase):
                 self.assertEqual(200, self.request("GET", "/state")[0])
                 self.assertEqual(200, self.request("GET", "/state", headers={"Host": "laptop.local"})[0])
                 self.assertEqual(421, self.request("GET", "/state", headers={"Host": "a.example.test"})[0])
-                said_now = self.dev("share", cwd=self.wt("feat"), ok=False)
+                said_now = self.dev("web", "url", cwd=self.wt("feat"), ok=False)
                 self.assertIn(said, said_now)
                 self.assertIn("share.json", said_now)
 
     @real_server
     def test_a_dozen_pages_polling_at_once_are_answered_at_once(self):
         for name in ("a1", "b2", "c3"):
-            self.dev(name)
+            self.dev("wt", "open", name)
         took, stop = [], time.monotonic() + 4
 
         def page(name):
@@ -636,10 +636,10 @@ class ServerTests(DevCase):
 
     @real_server
     def test_with_a_password_nothing_is_had_without_signing_in(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         wt = self.wt("feat")
         (wt / "a.txt").write_text("a")
-        file = self.dev("share", "a.txt", cwd=wt).strip().rpartition("#")[2]
+        file = self.dev("web", "share", "a.txt", cwd=wt).strip().rpartition("#")[2]
         self.assertEqual(200, self.request("GET", "/state")[0])
         self.login("correct horse")
         paths = ("/", "/state", "/proj/feat/", "/proj/feat", "/proj/feat/log", f"/proj/feat/files/{file}", "/proj/feat/terminal",
@@ -695,7 +695,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_who_signs_in_through_a_proxy_here_is_told_apart_by_what_it_adds(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.login("correct horse")
 
         def flooded(header, me):
@@ -741,14 +741,14 @@ class ServerTests(DevCase):
         file = self.home / ".config/dev-cli/password"
         file.unlink()
         self.configure(f"http://127.0.0.1:{self.port}")
-        self.assertNotIn("login", self.dev("feat"))  # Nor does it ask for anything.
+        self.assertNotIn("login", self.dev("wt", "open", "feat"))  # Nor does it ask for anything.
         (self.wt("feat") / "a.txt").write_text("secret")
-        says = "the pages are closed until dev login, run in a terminal on this machine, sets a password; dev login --off opens them without one"
-        link, said = self.dev("share", "a.txt", cwd=self.wt("feat")).splitlines()
+        says = "the pages are closed until dev web password, run in a terminal on this machine, sets a password; dev web password --off opens them without one"
+        link, said = self.dev("web", "share", "a.txt", cwd=self.wt("feat")).splitlines()
         self.assertEqual(f"dev: {says}", said)
-        self.assertIn(says, self.dev("ls", "-l"))
-        self.assertIn(says, self.dev("share", "--curl", cwd=self.wt("feat"), ok=False))
-        self.assertEqual("dev: no device is approved\n", self.dev("login", "--devices"))
+        self.assertIn(says, self.dev("wt", "ls", "-l"))
+        self.assertIn(says, self.dev("web", "share", "--curl", cwd=self.wt("feat"), ok=False))
+        self.assertEqual("dev: no device is approved\n", self.dev("web", "devices"))
         asked = f"/proj/feat/files/{link.partition('#')[2]}"
         socket_ = {"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": "x", "Sec-WebSocket-Version": "13"}
 
@@ -768,11 +768,11 @@ class ServerTests(DevCase):
         self.assertEqual(401, self.request("GET", "/state")[0])
         signed = self.sign_in("correct horse")[1]
         self.assertEqual((200, b"secret"), self.request("GET", asked, headers=signed)[::2])
-        self.assertNotIn("closed until", self.dev("share", cwd=self.wt("feat")))
+        self.assertNotIn("closed until", self.dev("web", "url", cwd=self.wt("feat")))
         file.unlink()
         closed()
         self.assertEqual(401, self.request("GET", "/state", headers=signed)[0])
-        self.assertIn("anyone who can reach port", self.dev("login", "--off"))
+        self.assertIn("anyone who can reach port", self.dev("web", "password", "--off"))
         self.assertEqual((200, b"secret"), self.request("GET", asked)[::2])
         self.terminal("/proj/feat/terminal")
         self.wait_for(self.web_sessions, "the terminal")
@@ -783,7 +783,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_wrong_passwords_at_once_are_turned_away(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.login("correct horse")
         got = []
         many = [threading.Thread(target=lambda: got.append(self.request("POST", "/login", body=b"wrong horse"))) for _ in range(20)]
@@ -797,7 +797,7 @@ class ServerTests(DevCase):
 
     @real_server
     def test_another_password_signs_every_browser_out_and_the_same_none(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.terminal("/proj/feat/terminal")
         self.wait_for(self.web_sessions, "the terminal")
         self.login("correct horse")
@@ -812,18 +812,18 @@ class ServerTests(DevCase):
         (self.home / ".config/dev-cli/password").write_text("")
         self.assertEqual(401, self.request("GET", "/")[0])
         status, _, body = self.request("POST", "/login", body=b"another one")
-        self.assertEqual((409, True), (status, b"dev login sets the password again" in body))
-        self.dev("login", "--off")
+        self.assertEqual((409, True), (status, b"dev web password sets the password again" in body))
+        self.dev("web", "password", "--off")
         self.assertEqual(200, self.request("GET", "/")[0])
 
     @unittest.skipUnless(shutil.which("curl"), "needs curl")
     @real_server
     def test_with_a_password_share_curl_has_a_key_that_only_sends(self):
         self.configure(f"http://127.0.0.1:{self.port}")
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.login("correct horse")
         wt = self.wt("feat")
-        out = self.dev("share", "--curl", cwd=wt)
+        out = self.dev("web", "share", "--curl", cwd=wt)
         shot = self.root / "shot.png"
         shot.write_bytes(b"afar")
         self.sh("sh", "-c", out.replace("@FILE", f"@{shot}").replace("name=FILE", "name=shot.png"))
@@ -845,9 +845,9 @@ class ServerTests(DevCase):
     @real_server
     def test_share_curl_prints_a_command_that_sends_a_file_as_me(self):
         self.configure(f"http://127.0.0.1:{self.port}")
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         wt = self.wt("feat")
-        out = self.dev("share", "--curl", cwd=wt)
+        out = self.dev("web", "share", "--curl", cwd=wt)
         self.assertEqual("curl --data-binary @FILE \\\n"
                          f"  'http://127.0.0.1:{self.port}/proj/feat/upload?name=FILE'\n", out)
         laptop = self.root / "laptop shot.png"
@@ -859,8 +859,8 @@ class ServerTests(DevCase):
 
     @real_server
     def test_an_upload_lands_in_dev_share_and_tmux_names_it(self):
-        self.dev("main")
-        self.dev("feat")
+        self.dev("wt", "open", "main")
+        self.dev("wt", "open", "feat")
         self.attach("proj/feat")
         wt = self.wt("feat")
         status, headers, body = self.request("POST", "/proj/feat/upload?name=shot%20one.png&note=look%20here",
@@ -875,7 +875,7 @@ class ServerTests(DevCase):
         self.assertEqual([entry], json.loads(self.request("GET", "/proj/feat/log")[2]))
         # The client on the session is told where it went; one on another session would not be.
         client = self.sh("tmux", "list-clients", "-F", "#{client_name}").stdout.strip()
-        self.wait_for(lambda: f"{client} message: dev share: you sent .dev/share/{entry['file']}"
+        self.wait_for(lambda: f"{client} message: dev: you sent .dev/share/{entry['file']}"
                       in self.sh("tmux", "show-messages").stdout, "the message")
         self.request("POST", "/proj/upload?name=main.txt", body=b"m")
         time.sleep(0.5)

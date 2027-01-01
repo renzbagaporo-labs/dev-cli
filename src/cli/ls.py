@@ -1,4 +1,4 @@
-"""dev ls: the worktrees and sessions as a table."""
+"""dev wt ls and dev agent ls: the worktrees and sessions, and the agents, as tables."""
 
 import os
 import subprocess
@@ -9,10 +9,11 @@ from pathlib import Path
 
 from cli.branches import base_of, born, default_ref
 from cli.restore import described, size, when
+from common.caller import agents as running_agents
 from common.conversations import jobs_in, uncovered
 from common.layouts import pending
 from common.login import CLOSED, closed
-from common.names import Titles, live_agents, shown_by, what_runs
+from common.names import Titles, clean, live_agents, shown_by, what_runs
 from common.repositories import dev_worktrees, label, main_checkout, registered_mains, repo, worktrees
 from common.runtime import Fail, git, patience, same, slug
 from common.sessions import busy, dev_sessions, keyed, session
@@ -212,6 +213,17 @@ def cmd_ls(long=False, everything=False):
     with patience("asking git about each worktree"):
         header, rows, details, main = listing(long, everything)
     table(header, rows, details)
+
+
+def cmd_agents():
+    """Print the agents dev started in herdr-core, by which dev agent tell and the tools of dev agent mcp go; it writes nothing."""
+    found = running_agents(looks=True)
+    if not found:
+        return print("dev: no agent runs that dev started in herdr-core; dev wt ls shows any others")
+    header = ["WORKTREE", "NAME", "ID", "STATE", "TITLE"]
+    table(header, [[(agent["worktree"], None), (agent["name"], "bold"), (agent["ref"], "dim"),
+                    (agent["state"], "yellow" if agent["state"] in ("blocked", "not begun") else "cyan"), [(clean(agent["title"]), None)]]
+                   for agent in found], [])
 
 
 def listing(long, everything):

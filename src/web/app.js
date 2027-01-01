@@ -210,7 +210,7 @@ document.addEventListener('click', ev => {
 });
 addEventListener('popstate', route);
 
-// A window that starts at a worktree's address, as from a link dev share prints, shows it alone; one that starts at
+// A window that starts at a worktree's address, as from a link dev web share prints, shows it alone; one that starts at
 // the root has the sidebar. The buttons change that for this window, and the root always has it.
 let alone = (inWindow('side') || (here() ? 'hidden' : 'shown')) === 'hidden';
 const paintSide = () => { inWindow('side', alone ? 'hidden' : 'shown'); document.body.classList.toggle('alone', alone && !!here()); };
@@ -380,7 +380,7 @@ function sender(e) {
   return { kind, name: plain(name), tip: tipOf(name, e.session && 'session ' + e.session, e.pane && 'tmux pane ' + e.pane) };
 }
 const called = (kind, short, title, name) => ({ kind, name: parted(short), tip: tipOf(title, name), also: [title, name] });
-// The one agent a file is for, sent with dev tell, by the name it has now or had last, as sender has it; null for most.
+// The one agent a file is for, sent with dev agent tell, by the name it has now or had last, as sender has it; null for most.
 function receiver(e) {
   const to = e.to && current()?.agents.find(a => a.id === e.to), name = to?.name || e.to_name;
   return name ? called(to?.kind || e.to_kind, to?.short || e.to_short, to?.title || e.to_title, name) : null;

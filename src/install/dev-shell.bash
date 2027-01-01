@@ -6,7 +6,7 @@
 # $XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>, which it shortens to
 # dev:<repo>/<name>. Computed before each prompt into DEV_PROMPT_TAG, "dev:"
 # or empty, and DEV_PROMPT_PWD, for a PS1 to use, each in its own colour.
-# In a worktree that dev rename gave another folder, it first has the shell's
+# In a worktree that dev wt rename gave another folder, it first has the shell's
 # $PWD say so. The rest of PROMPT_COMMAND still sees the last command's exit status.
 __dev_prompt_pwd() {
   local status=$?

@@ -1,4 +1,4 @@
-"""The yes to whether an agent is to trust the folder of its worktree, which dev start gives for the one it opens: who asks for an
+"""The yes to whether an agent is to trust the folder of its worktree, which dev agent start gives for the one it opens: who asks for an
 agent there means it to run. It is for that folder alone, and for nothing else an agent asks: not about the repository's own MCP
 servers and hooks, not to sign in, and not for a permission."""
 

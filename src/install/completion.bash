@@ -8,8 +8,10 @@ _dev() {
   [[ $line == *[[:space:]] ]] && words+=("")
   local whole=${words[-1]} part=${COMP_WORDS[COMP_CWORD]}
   local strip=${whole%"$part"}
-  # dev share's file, and the word after -m, --from or --session, and the --file of dev tell and dev start: bash's own completion, of file names.
-  if [[ ${words[1]} == share && $whole != -* || ${words[1]} == @(tell|start) && ${words[-2]} == --file ]]; then
+  # Bash's own completion, of file names, for the file of dev web share and the word after its -m, --from or --session, and for the
+  # --file of dev agent tell and dev agent start.
+  if [[ ${#words[@]} -gt 3 && ( "${words[1]} ${words[2]}" == "web share" && $whole != -* ||
+        "${words[1]} ${words[2]}" == @(agent tell|agent start) && ${words[-2]} == --file ) ]]; then
     compopt -o default
     COMPREPLY=()
     return

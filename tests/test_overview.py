@@ -99,7 +99,7 @@ class Overview(DevCase):
         return self.sh(shutil.which("tmux"), "-S", str(self.root / "terminal.sock"), "-f", "/dev/null", *args, check=check).stdout
 
     def test_the_pane_it_runs_in_is_no_preview_of_itself(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         pane = self.pane_of("proj/feat")
         self.sh("tmux", "resize-window", "-t", pane, "-x", "160", "-y", "40")
         self.sh("tmux", "send-keys", "-t", pane, f"{sys.executable} {DEV} -a", "Enter")
@@ -161,9 +161,9 @@ class Overview(DevCase):
         self.agent_setup()
         self.sh("git", "clone", "-q", "origin.git", "another")
         for name in ("calm", "old", "wait"):
-            self.dev(name)
-        self.dev("close", "old")
-        self.dev("x", cwd=self.root / "another")
+            self.dev("wt", "open", name)
+        self.dev("wt", "close", "old")
+        self.dev("wt", "open", "x", cwd=self.root / "another")
         calm = self.agent("proj/calm", "title Tidy the kitchen drawer")
         wait = self.agent("proj/wait", "title Move the gauge", "block here")
         self.start()
@@ -190,10 +190,10 @@ class Overview(DevCase):
 
     def test_typing_searches_every_word_and_enter_goes_there(self):
         self.agent_setup()
-        self.dev("feat/login")
-        self.dev("other")
-        self.dev("old")
-        self.dev("close", "old")
+        self.dev("wt", "open", "feat/login")
+        self.dev("wt", "open", "other")
+        self.dev("wt", "open", "old")
+        self.dev("wt", "close", "old")
         self.agent("proj/feat_login", "title Mend the lamp")
         self.sh("tmux", "new-window", "-d", "-t", f"={self.full('proj/feat_login')}:")
         self.start()
@@ -207,7 +207,7 @@ class Overview(DevCase):
         self.press("Enter")  # Which goes nowhere.
         self.press("C-u")
         self.see("other")
-        # A closed worktree is opened as dev <branch> does it, its .dev/ made again.
+        # A closed worktree is opened as dev wt open <branch> does it, its .dev/ made again.
         shutil.rmtree(self.wt("old") / ".dev")
         self.press("closed old", "Enter")
         self.wait_for(lambda: self.client_window() == "proj/old:0", "the worktree")
@@ -217,8 +217,8 @@ class Overview(DevCase):
         if tuple(map(int, re.search(r"(\d+)\.(\d+)", self.sh("tmux", "-V").stdout).groups())) < (3, 3):
             self.skipTest("display-popup has -B and -e since tmux 3.3")
         self.agent_setup()
-        self.dev("feat")
-        self.dev("main")
+        self.dev("wt", "open", "feat")
+        self.dev("wt", "open", "main")
         self.agent("proj/feat")
         full = self.full("proj/feat")
         self.sh("tmux", "new-window", "-t", f"={full}:")
@@ -242,8 +242,8 @@ class Overview(DevCase):
 
     def test_agents_without_a_window_a_session_or_a_worktree_are_reached_too(self):
         self.agent_setup()
-        self.dev("feat")
-        self.dev("gone")
+        self.dev("wt", "open", "feat")
+        self.dev("wt", "open", "gone")
         for name in ("feat", "gone"):
             self.agent(f"proj/{name}", f"title Ask about {name}")
             self.sh("tmux", "kill-session", "-t", f"={self.full(f'proj/{name}')}")
@@ -251,7 +251,7 @@ class Overview(DevCase):
         self.start(cwd=self.main)
         self.see("ask-about-feat", "ask-about-gone", "no session", "no worktree")
         self.press("feat ask")
-        self.see("Enter opens a session with a window for it. dev close -f feat ends it.")
+        self.see("Enter opens a session with a window for it. dev wt close -f feat ends it.")
         self.press("Enter")
         self.wait_for(lambda: self.client_window() == "proj/feat:1", "a window of its own")
         self.see("got: title Ask about feat")
@@ -262,15 +262,15 @@ class Overview(DevCase):
         self.wait_for(lambda: self.client_window() == "proj/feat:1", "the same window")
         self.start()
         self.press("ask-about-gone")
-        self.see("Enter shows it in this terminal", "Outside a repository, dev close -f proj/gone ends it")
+        self.see("Enter shows it in this terminal", "Outside a repository, dev wt close -f proj/gone ends it")
         self.press("Enter")
         self.see("got: title Ask about gone")
         self.assertFalse(self.has_session("proj/gone"))
 
     def test_a_slow_link_gets_only_what_changed(self):
         self.agent_setup()
-        self.dev("feat")
-        self.dev("main")
+        self.dev("wt", "open", "feat")
+        self.dev("wt", "open", "main")
         agent = self.agent("proj/feat")
         self.start(size=(80, 24))
         self.see("idle")
@@ -289,7 +289,7 @@ class Overview(DevCase):
         for number in range(30):
             self.git("worktree", "add", "-q", "--lock", "--reason", "use dev rm, which archives .dev", "-b", f"w{number:02}",
                      str(self.wt(f"w{number:02}")))
-        self.dev("feature/with_a_name_that_is_far_too_long_for_a_telephone")
+        self.dev("wt", "open", "feature/with_a_name_that_is_far_too_long_for_a_telephone")
         self.start(size=(45, 20))
         self.see("…", "w05")
         self.press(*["Down"] * 25)
@@ -304,8 +304,8 @@ class Overview(DevCase):
 
     def test_a_silent_herdr_core_delays_neither_the_list_nor_the_status_line(self):
         self.agent_setup()
-        self.dev("feat")
-        self.dev("other")
+        self.dev("wt", "open", "feat")
+        self.dev("wt", "open", "other")
         blocked = lambda: self.dev("__blocked")
         self.assertEqual("", blocked())  # Without herdr-core, which it does not start.
         self.assertEqual([], self.hc_live())
@@ -330,9 +330,9 @@ class Overview(DevCase):
 
     def test_a_repository_that_cannot_be_listed_is_not_shown_as_one_without_worktrees(self):
         self.sh("git", "clone", "-q", "origin.git", "another")
-        self.dev("x", cwd=self.root / "another")
-        self.dev("close", "x", cwd=self.root / "another")
-        self.dev("feat")
+        self.dev("wt", "open", "x", cwd=self.root / "another")
+        self.dev("wt", "close", "x", cwd=self.root / "another")
+        self.dev("wt", "open", "feat")
         half = self.half_made(self.root / "another")
         self.start()
         self.see("feat", "worktrees not listed", "The worktrees of another could not be listed: ", "commondir")
@@ -358,19 +358,19 @@ class Overview(DevCase):
         self.assertEqual(["my-app"], [row["worktree"]["repo"] for row in rows() if row["agent"]])
 
     def test_a_worktree_removed_meanwhile_is_not_made_again(self):
-        self.dev("feat")
-        self.dev("close", "feat")
+        self.dev("wt", "open", "feat")
+        self.dev("wt", "close", "feat")
         one = {"repo": "proj", "name": "proj/feat", "label": "feat", "main": False, "folder": str(self.wt("feat")), "listed": True}
         opened = lambda **other: self.sh(sys.executable, "-c", f"from cli.overview import session_of; print(session_of({({**one, **other})!r}))",
                                          env={"PYTHONPATH": str(DEV.parent)}, check=False)
         self.assertIn("proj/feat", opened().stdout)
-        self.dev("rm", "feat")
+        self.dev("wt", "rm", "feat")
         for other in ({}, {"label": "detached 1234"}):
             self.assertIn("proj/feat is there no more", opened(**other).stderr)
         self.assertFalse(self.wt("feat").exists() or self.has_session("proj/feat"))
 
     def test_looking_repairs_no_worktree(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         moved = self.root / "moved"
         self.main.rename(moved)
         link = (self.wt("feat") / ".git").read_text()
@@ -381,7 +381,7 @@ class Overview(DevCase):
         self.assertEqual(link, (self.wt("feat") / ".git").read_text())
 
     def test_it_opens_anywhere_and_names_no_repository(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.sh("git", "clone", "-q", "origin.git", "fresh")
         self.sh("git", "clone", "-q", "origin.git", "no name")
         self.sh("git", "init", "-q", str(self.wt("feat") / ".dev"))
@@ -399,7 +399,7 @@ class Overview(DevCase):
 
     def test_without_a_terminal_or_with_a_branch_it_says_so(self):
         self.assertIn("needs a terminal", self.dev("-a", ok=False))
-        self.assertIn("takes no branch", self.sh(sys.executable, str(DEV), "-a", "feat", cwd=self.main, check=False).stderr)
+        self.assertIn("takes nothing more", self.sh(sys.executable, str(DEV), "-a", "feat", cwd=self.main, check=False).stderr)
 
 
 class StateTests(unittest.TestCase):

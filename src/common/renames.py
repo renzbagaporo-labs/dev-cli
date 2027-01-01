@@ -1,11 +1,11 @@
-"""What dev rename notes of a worktree, in git's own folder for it, .git/worktrees/<id>, which keeps its name and goes with the
+"""What dev wt rename notes of a worktree, in git's own folder for it, .git/worktrees/<id>, which keeps its name and goes with the
 worktree. JSON, each key only when there is something:
 
   conversations  the ids of those the worktree had by the time it was renamed. They are its own whatever folder they name, and
                  no other worktree's, also not one that has the old name since.
   folders        those the worktree had.
-  names          the branches it was, until dev rename gave them another name.
-  agents         {the id of an agent dev rename ends: its conversation, "" for none yet}, until its pane starts it again.
+  names          the branches it was, until dev wt rename gave them another name.
+  agents         {the id of an agent dev wt rename ends: its conversation, "" for none yet}, until its pane starts it again.
   panes          {the same id: the process of the dev in its pane, which does that}.
   doing          {from, to: the branch, old, new: the folder, commit: the branch's, "" for none yet} from before the folder
                  moves until all has the new name."""
@@ -70,7 +70,7 @@ def take_agent(file, own):
 
 
 def take_over(path):
-    """Put what the archive that .dev/ of the worktree at path was restored from has of dev rename in the worktree's own file."""
+    """Put what the archive that .dev/ of the worktree at path was restored from has of dev wt rename in the worktree's own file."""
     archived = Path(path) / ".dev/sessions" / FILE
     if archived.is_file() and not (Path(path) / ".dev").is_symlink():
         notes, more = read_notes(notes_of(path)), read_notes(archived)
@@ -79,33 +79,33 @@ def take_over(path):
 
 
 def since_rename(main, name):
-    """The worktree of the repository that dev rename gave another branch name than name, None without one."""
+    """The worktree of the repository that dev wt rename gave another branch name than name, None without one."""
     entries = worktrees(main)
     return next((entry for file, folder in reversed(all_notes(main)) if name in read_notes(file).get("names", [])
                  and (entry := find(entries, folder)) and entry.get("branch") != f"refs/heads/{name}"), None)
 
 
 def unfinished(main):
-    """[(the file, its doing)] of each dev rename in the repository that was stopped once the folder had the new name. One
+    """[(the file, its doing)] of each dev wt rename in the repository that was stopped once the folder had the new name. One
     stopped before has changed nothing."""
     return [(file, doing) for file, _ in all_notes(main) if (doing := read_notes(file).get("doing"))
             and same(notes_of(doing["new"]) or "", file)]
 
 
 def to_finish(doing):
-    return f"dev rename {shlex.quote(doing['from'])} {shlex.quote(doing['to'])}"
+    return f"dev wt rename {shlex.quote(doing['from'])} {shlex.quote(doing['to'])}"
 
 
 def refuse_unfinished(main, name):
-    """Fail while a dev rename from or to name, a branch or a worktree's folder, was stopped on the way."""
+    """Fail while a dev wt rename from or to name, a branch or a worktree's folder, was stopped on the way."""
     for _, doing in unfinished(main):
         if name in (doing["from"], doing["to"]) or ident(name) in (Path(doing["old"]).name, Path(doing["new"]).name):
-            raise Fail(f"dev rename was stopped on the way; this finishes it:\n\n  {to_finish(doing)}\n")
+            raise Fail(f"dev wt rename was stopped on the way; this finishes it:\n\n  {to_finish(doing)}\n")
 
 
 @contextlib.contextmanager
 def settled(main, name):
-    """The lock of the worktree called name, a branch or a worktree's folder, held for the with block; Fail while a dev rename
+    """The lock of the worktree called name, a branch or a worktree's folder, held for the with block; Fail while a dev wt rename
     of it was stopped on the way."""
     with worktree_lock(main, ident(name)):
         refuse_unfinished(main, name)

@@ -239,11 +239,11 @@ class PageTests(DevCase):
         return Window(self, self.url + path, **size)
 
     def share(self, wt, name, data, *args):
-        """dev share of a file outside the repository; its name in .dev/share/."""
+        """dev web share of a file outside the repository; its name in .dev/share/."""
         file = self.root / "out" / name
         file.parent.mkdir(exist_ok=True)
         file.write_bytes(data if isinstance(data, bytes) else data.encode())
-        return self.dev("share", str(file), *args, cwd=wt).strip().rpartition("#")[2]
+        return self.dev("web", "share", str(file), *args, cwd=wt).strip().rpartition("#")[2]
 
     def fake_program(self, name, session, title):
         """An agent dev did not start, named name and running in a window of session, title its terminal's."""
@@ -262,10 +262,10 @@ class PageTests(DevCase):
     @real_server
     def test_the_sidebar_shows_worktrees_and_every_agent_by_name_with_its_logo(self):
         self.agent_setup()
-        self.dev("one")
-        self.dev("two")
-        self.dev("shut")
-        self.dev("close", "shut")
+        self.dev("wt", "open", "one")
+        self.dev("wt", "open", "two")
+        self.dev("wt", "open", "shut")
+        self.dev("wt", "close", "shut")
         self.start_agent(self.pane_of("proj/one"))
         self.write(".codex/session_index.jsonl", {"id": "a", "thread_name": f"Sort the <i>parser</i> {LONG}"})
         self.fake_program("codex", "proj/two", "\u280b Sort the <i>parser</i> " + LONG)
@@ -317,7 +317,7 @@ class PageTests(DevCase):
     @real_server
     def test_the_number_agents_are_told_apart_by_stays_in_sight(self):
         self.agent_setup()
-        self.dev("a_worktree_with_a_long_name_of_its_own")
+        self.dev("wt", "open", "a_worktree_with_a_long_name_of_its_own")
         where = "proj/a_worktree_with_a_long_name_of_its_own"
         for n, title in enumerate(("title Fix the login", "title Fix the login", "", "title Something else entirely")):
             pane = self.pane_of(where) if not n else self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full(where)}:",
@@ -344,8 +344,8 @@ class PageTests(DevCase):
     @real_server
     def test_an_agent_goes_by_its_short_name_wherever_it_is_shown(self):
         self.agent_setup()
-        self.dev("rev3_layout")
-        self.dev("thermal")
+        self.dev("wt", "open", "rev3_layout")
+        self.dev("wt", "open", "thermal")
         where, wt, title = "proj/rev3_layout", self.wt("rev3_layout"), "Move the gauge connector to the left side"
         opened = lambda: self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full(where)}:", "-c", str(wt)).stdout.strip()
         say = lambda agent, text: self.sh("herdr-core", "send", agent, text, env=self.hc_env())
@@ -357,12 +357,12 @@ class PageTests(DevCase):
         for agent in (first, other):
             say(agent, "title " + title)
         full = "proj-claude-move-the-gauge-connector-to"
-        self.wait_for(lambda: self.dev("ls", "-l").count("-move-the-gauge-connector-to") == 2, "the names")
+        self.wait_for(lambda: self.dev("wt", "ls", "-l").count("-move-the-gauge-connector-to") == 2, "the names")
         # One shared before agents had names, and one for the other agent.
         self.write(".codex/session_index.jsonl", {"id": "aaaaaaaa-1", "thread_name": "An older session"})
         own = next(t for t in self.hc_live() if t["name"] == other)["labels"]["dev.id"]
         self.log_of(wt, ("01:00:00", "old.txt", "codex", "aaaaaaaa-1", {}), ("02:00:00", "asked.txt", "me", "", {"to": own, "to_name": "x"}))
-        say(first, f"run {sys.executable} {self.program} share plot.txt -m 'the gauge'")
+        say(first, f"run {sys.executable} {self.program} web share plot.txt -m 'the gauge'")
         self.wait_for(lambda: (wt / ".dev/ran_0.txt").exists(), "the file")
         shown = lambda at, window: window.js(f"[...document.querySelectorAll('{at} .named')].map(e => e.innerText.replace(/\\s+/g, ''))")
         named = ["move-the-gauge-connector-to", "move-the-gauge-connector-to", "rev3_layout2"]
@@ -392,12 +392,12 @@ class PageTests(DevCase):
     @real_server
     def test_the_files_of_a_worktree_are_searched_by_name_note_and_agent(self):
         self.agent_setup()
-        self.dev("feat")
-        self.dev("other")
+        self.dev("wt", "open", "feat")
+        self.dev("wt", "open", "other")
         wt = self.wt("feat")
         agent = self.start_agent(self.pane_of("proj/feat"))
         self.sh("herdr-core", "send", agent, "title Move the gauge connector to the left side", env=self.hc_env())
-        self.wait_for(lambda: "move-the-gauge" in self.dev("ls", "-l"), "the name")
+        self.wait_for(lambda: "move-the-gauge" in self.dev("wt", "ls", "-l"), "the name")
         own = self.hc_live()[0]["labels"]["dev.id"]
         self.write(".codex/session_index.jsonl", {"id": "aaaaaaaa-1", "thread_name": "Thermal survey"})
         self.log_of(wt, ("01:00:00", "plot.png", "claude", "", {"agent": own, "by": "x", "note": "First try"}),
@@ -473,7 +473,7 @@ class PageTests(DevCase):
 
     @real_server
     def test_a_search_goes_on_as_files_arrive_and_is_quick(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         wt = self.wt("feat")
         clock = lambda n: f"{n // 60:02}:{n % 60:02}:00"
         self.log_of(wt, *((clock(n * 4), f"{'plot' if n % 2 else 'table'}-{n:03}.txt", "claude", f"aaaaaaaa-{n % 5}", {"note": f"run {n}"}) for n in range(300)))
@@ -510,7 +510,7 @@ class PageTests(DevCase):
     @real_server
     def test_each_window_keeps_its_own_worktree_and_sidebar(self):
         for name in ("one", "two", "three"):
-            self.dev(name)
+            self.dev("wt", "open", name)
         kept = {name: self.share(self.wt(name), f"{name}.txt", name) for name in ("one", "two", "three")}
         overview = self.window()
         self.assertTrue(overview.sees("#side"))
@@ -521,7 +521,7 @@ class PageTests(DevCase):
             self.assertTrue(windows[name].js("document.title").startswith(f"proj/{name} "))
             self.assertEqual([name], windows[name].text("#title"))
 
-        for name in kept:  # A link dev share prints opens its worktree alone.
+        for name in kept:  # A link dev web share prints opens its worktree alone.
             shows(name)
             self.assertFalse(windows[name].sees("#side"))
         windows["two"].click("#show-side")
@@ -561,7 +561,7 @@ class PageTests(DevCase):
     @real_server
     def test_a_dozen_windows_do_not_starve_each_other(self):
         for name in ("one", "two", "three"):
-            self.dev(name)
+            self.dev("wt", "open", name)
         windows = [self.window(f"proj/{name}/") for name in ("one", "two", "three") * 4]
         for window in windows:
             window.js("""window.took = []; { const real = fetch; window.fetch = async (...a) => { const t = performance.now(); const r = await real(...a); took.push(performance.now() - t); return r; }; }""")
@@ -587,7 +587,7 @@ class PageTests(DevCase):
 
     @real_server
     def test_shared_files_of_every_kind_open_and_copies_and_sets_lead_on(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         wt = self.wt("feat")
         files = {"old.txt": "first", "plot.png": png(640, 400, (30, 90, 60)), "notes.md": "# Title\n\ntext\n", "table.csv": 'a,b\n"1,2",3\n',
                  "code.py": "print(1)\n" * 300, "page.html": "<h1>Report</h1>", "data.bin": b"\0\1", "doc.pdf": b"%PDF-1.4\n",
@@ -640,8 +640,8 @@ class PageTests(DevCase):
 
     @real_server
     def test_files_and_text_are_sent_and_a_failed_send_is_tried_again(self):
-        self.dev("feat")
-        self.dev("other")  # The server ends with the last session.
+        self.dev("wt", "open", "feat")
+        self.dev("wt", "open", "other")  # The server ends with the last session.
         window = self.window("proj/feat/")
         window.until("!!document.querySelector('.void')")
         drop = """{ const d = new DataTransfer(); for (const [n, t] of %s) d.items.add(new File([t], n));
@@ -655,7 +655,7 @@ class PageTests(DevCase):
         window.until("!$('failed').hidden && !sending")
         self.assertEqual(2, len(window.text(".item")))
         self.assertEqual(["Retry"], window.text("#send"))
-        self.dev("share", cwd=self.wt("feat"))
+        self.dev("web", "url", cwd=self.wt("feat"))
         window.click("#send")
         window.until("$('tray').hidden")
         self.assertEqual([("a_b.txt", "look at these"), ("c.txt", "look at these")],
@@ -685,7 +685,7 @@ class PageTests(DevCase):
         self.assertFalse(window.sees("#other"))
         # Closed, the worktree can still be read, and nothing sent to it.
         window.click(".item .square")
-        self.dev("close", "feat")
+        self.dev("wt", "close", "feat")
         window.until("!$('shut').hidden && $('open-tray').hidden")
         window.js("$('tray').hidden = true")
         window.js(drop % json.dumps([["d.txt", "x"]]))
@@ -697,7 +697,7 @@ class PageTests(DevCase):
 
     @real_server
     def test_copying_and_pasting_work_over_plain_http(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         file = self.share(self.wt("feat"), "log.txt", "the text\n")
         window = self.window(f"proj/feat/#{file}")
         self.assertEqual([False, "undefined"], window.js("[isSecureContext, typeof navigator.clipboard]"))
@@ -736,7 +736,7 @@ class PageTests(DevCase):
 
     @real_server
     def test_a_file_that_was_deleted_says_so(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         for name in ("kept.txt", "plan.txt"):
             self.share(self.wt("feat"), name, b"x")
         window = self.window("proj/feat/")
@@ -752,7 +752,7 @@ class PageTests(DevCase):
 
     @real_server
     def test_on_a_slow_link_a_sending_cut_off_is_sent_again_once(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         share = self.wt("feat") / ".dev/share"
         window = self.window("proj/feat/")
         window.until("!!document.querySelector('.void')")
@@ -770,7 +770,7 @@ class PageTests(DevCase):
         window.until("!$('failed').hidden && !sending")
         self.assertEqual(1, len(window.text(".item")))
         time.sleep(5)
-        self.dev("share", cwd=self.wt("feat"))
+        self.dev("web", "url", cwd=self.wt("feat"))
         window.until("document.querySelector('main .lost').hidden")  # By itself.
         window.click("#send")
         window.until("$('tray').hidden")
@@ -796,7 +796,7 @@ class PageTests(DevCase):
 
     @real_server
     def test_on_a_slow_link_only_what_is_in_view_is_fetched_and_polls_are_small(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         wt = self.wt("feat")
         noise = lambda size: png(8, 8, (9, 9, 9)) + os.urandom(size)
         self.share(wt, "huge.png", noise(4 << 20))
@@ -872,7 +872,7 @@ class PageTests(DevCase):
     @real_server
     def test_behind_an_https_proxy_the_page_works_and_copies_images(self):
         self.configure("https://share.example.test")
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         link = self.share(self.wt("feat"), "plot.png", png(40, 30, (9, 90, 40)))
         for keeps_host in (True, False):
             with self.subTest(keeps_host=keeps_host):
@@ -922,7 +922,7 @@ class PageTests(DevCase):
 
     @real_server
     def test_a_poll_whose_drawing_fails_is_not_the_last(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         window = self.window("proj/feat/")
         window.until("!!document.querySelector('.void')")
         window.js("window.drawn = renderTree; window.failed = 0; window.renderTree = () => { failed++; throw new Error('test'); }; 1")
@@ -934,7 +934,7 @@ class PageTests(DevCase):
     @unittest.skipUnless(CDN_HOSTS, "needs the CDN's files, in DEV_TEST_CDN")
     @real_server
     def test_shared_markdown_neither_runs_nor_leads_the_page_away(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         away = "https://cdn.jsdelivr.net/away"  # A name the browser finds, so that a click that led there would show.
         text = f"""<script>window.pwn = 1</script><img src=x onerror="window.pwn = 1"> [link]({away}) <a id=j href="javascript:pwn=1">j</a>
 <img src="data:," width=300 height=60 usemap="#user-content-m"><map name="m"><area shape="default" href="{away}" alt=a aria-label="Next in this set"></map>
@@ -984,7 +984,7 @@ x = 1
     @unittest.skipUnless(CDN_HOSTS, "needs the CDN's files, in DEV_TEST_CDN")
     @real_server
     def test_a_diagram_follows_the_pages_light_and_dark(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         file = self.share(self.wt("feat"), "a.md", "```mermaid\ngraph TD; A-->B\n```\n")
         window = self.window(f"proj/feat/#{file}")  # The system is light.
         drawn = "document.querySelector('.md .mermaid iframe')?.src"
@@ -997,7 +997,7 @@ x = 1
 
     @real_server
     def test_signing_in_goes_on_to_the_address_asked_for_also_by_a_link_from_another_site(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         file = self.share(self.wt("feat"), "a.txt", "the text")
         self.login("correct horse")
         link = f"{self.url}proj/feat/#{file}"
@@ -1028,7 +1028,7 @@ x = 1
 
     @real_server
     def test_a_log_of_two_thousand_files_is_drawn_at_once(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.log_of(self.wt("feat"), *((f"{n // 3600:02}:{n // 60 % 60:02}:{n % 60:02}", f"plot-{n:04}.txt", "claude", f"aaaaaaaa-{n % 5}", {}) for n in range(0, 80000, 40)))
         window = self.window()
         window.call("Performance.enable", timeDomain="threadTicks")  # Of the processor, which other tests leave alone.
@@ -1043,7 +1043,7 @@ x = 1
 
     @real_server
     def test_a_sender_is_named_only_by_what_is_known_of_it(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.fake_program("opencode", "proj/feat", "OC | Write the release notes")
         here = {"pane": "1.0"}
         self.log_of(self.wt("feat"), ("01:00:00", "a.txt", "opencode", "4242", here), ("02:00:00", "b.txt", "opencode", "4343", here),
@@ -1059,15 +1059,15 @@ x = 1
     @real_server
     def test_who_sent_a_file_follows_the_names_and_leaves_what_is_open_as_it_is(self):
         self.agent_setup()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         wt = self.wt("feat")
         (wt / "long.txt").write_text("line\n" * 300)
         agent = self.start_agent(self.pane_of("proj/feat"))
         say = lambda text: self.sh("herdr-core", "send", agent, text, env=self.hc_env())
-        say(f"run {sys.executable} {self.program} share long.txt")
+        say(f"run {sys.executable} {self.program} web share long.txt")
         self.wait_for(lambda: (wt / ".dev/ran_0.txt").exists(), "the file")
         for n in range(30):  # Of a Codex that no name tells, so many that the list is scrolled.
-            self.dev("share", "long.txt", "--from", "codex", "--session", f"0000000{n:02}", cwd=wt)
+            self.dev("web", "share", "long.txt", "--from", "codex", "--session", f"0000000{n:02}", cwd=wt)
         own = self.shared(wt)[0]["file"]
         opened, listed = self.window(f"proj/feat/#{own}"), self.window("proj/feat/")
         opened.until("!!document.querySelector('#stage .doc') && document.querySelector('.by .from').textContent === 'feat1'")
@@ -1101,7 +1101,7 @@ x = 1
     @real_server
     def test_a_file_shows_the_agent_it_is_for_by_the_name_it_has_now(self):
         self.agent_setup()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         agent = self.start_agent(self.pane_of("proj/feat"))
         own = self.hc_live()[0]["labels"]["dev.id"]
         self.log_of(self.wt("feat"), ("00:59:00", "d.txt", "claude", "", {"agent": own, "by": "x"}),
@@ -1117,8 +1117,8 @@ x = 1
         window.click(".card")
         window.until("document.querySelector('.by')?.innerText.replace(/\\s+/g, ' ').includes('old work')")
         window.click("#close-file")
-        self.dev("other")  # For which the pages are served on.
-        self.dev("close", "-f", "feat")  # Also once it ended it is found by its title, of which its name has the first words.
+        self.dev("wt", "open", "other")  # For which the pages are served on.
+        self.dev("wt", "close", "-f", "feat")  # Also once it ended it is found by its title, of which its name has the first words.
         window.until("!state.repos[0].worktrees.some(w => w.agents.length)")
         window.click("#open-sift")
         window.js("$('sought').value = 'web console'; $('sought').dispatchEvent(new Event('input'))")
@@ -1127,7 +1127,7 @@ x = 1
 
     @real_server
     def test_all_files_leaves_a_page_whatever_its_links_did(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.share(self.wt("feat"), "toc.html", "<body>hi<script>setTimeout(() => { for (let n = 0; n < 5; n++) location.hash = 'x' + n; document.title = 'done'; }, 300)</script>")
         window = self.window("proj/feat/")
         window.click(".card")
@@ -1140,7 +1140,7 @@ x = 1
 
     @real_server
     def test_sets_are_by_sender_and_copies_by_the_name_shared(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         one, two = "aaaaaaaa-1", "bbbbbbbb-1"
         self.log_of(self.wt("feat"), *((clock, name, "claude", session, {}) for clock, name, session in (
             ("10:00:00", "a.txt", one), ("10:00:10", "b.txt", two), ("10:00:20", "c.txt", one), ("10:00:30", "d.txt", two),
@@ -1155,7 +1155,7 @@ x = 1
 
     @real_server
     def test_the_focus_and_a_snippet_outlast_redraws_and_odd_addresses_say_so(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         files = [self.share(self.wt("feat"), f"{n}.txt", "x") for n in range(3)]
         window = self.window("proj/feat/")
         window.until("document.querySelectorAll('.card').length === 3")
@@ -1198,7 +1198,7 @@ x = 1
 
     @real_server
     def test_a_phone_says_on_the_list_too_that_the_server_is_gone(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         window = self.window(width=390, height=700)
         self.assertFalse(window.sees("#side .lost"))
         self.stop_server()
@@ -1206,7 +1206,7 @@ x = 1
 
     @real_server
     def test_the_header_stays_low_with_many_agents(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         for n, name in enumerate(("codex", "codex-b", "cursor-agent", "agy", "opencode", "grok", "codex-c")):
             self.fake_program(name, "proj/feat", f"A task with a rather long name, number {n}")
             if n < 4:  # A name is cut only where its row has no room left.
@@ -1237,8 +1237,8 @@ x = 1
     @real_server
     def test_an_agents_name_is_copied_from_the_header_and_the_sidebar(self):
         self.agent_setup()
-        self.dev("one")
-        self.dev("two")
+        self.dev("wt", "open", "one")
+        self.dev("wt", "open", "two")
         self.start_agent(self.pane_of("proj/one"))
         self.start_agent(self.pane_of("proj/two"))
         self.sh("tmux", "send-keys", "-t", self.pane_of("proj/two"), "title Move the gauge connector to the left side", "Enter")
@@ -1297,7 +1297,7 @@ x = 1
 
     @real_server
     def test_a_shared_page_reaches_neither_dev_nor_the_page_around_it(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         hostile = """<script>(async () => {
           const got = {}, tries = {
             parent: () => parent.document.title, top: () => { if (top === self) return 'alone'; top.location = 'about:blank'; return 'went'; },
@@ -1331,15 +1331,15 @@ x = 1
     def test_a_repository_with_nothing_open_is_folded_away_with_its_files(self):
         self.sh("git", "clone", "-q", "origin.git", "other")
         for name, cwd in (("feat", self.main), ("old", self.root / "other")):
-            self.dev(name, cwd=cwd)
+            self.dev("wt", "open", name, cwd=cwd)
         old = self.home / ".local/share/dev-cli/worktrees/other/old"
         self.share(self.wt("feat"), "new.txt", "new")
         self.share(old, "old.txt", "old")
         window = self.window()
         window.until("document.querySelectorAll('#tree .repo').length === 2")
-        self.dev("close", "old", cwd=self.root / "other")
+        self.dev("wt", "close", "old", cwd=self.root / "other")
         for name in [s[3:] for s in self.sessions() if s[3:] == "other"]:
-            self.dev("close", "main", cwd=self.root / "other")
+            self.dev("wt", "close", "main", cwd=self.root / "other")
         window.until("document.querySelectorAll('#tree .repo').length === 1")
         self.assertEqual(["proj"], window.text("#tree .repo .cut"))
         window.click("#tree > div:last-child > .more")
@@ -1393,7 +1393,7 @@ x = 1
     @real_server
     def test_the_terminal_types_goes_to_an_agent_and_leaves_your_own_terminal_alone(self):
         self.agent_setup()
-        self.dev("one")
+        self.dev("wt", "open", "one")
         pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/one')}:", "-c", str(self.wt("one"))).stdout.strip()
         self.start_agent(pane)
         self.my_terminal("proj/one", (150, 45))
@@ -1427,17 +1427,17 @@ x = 1
         self.wait_for(lambda: True not in self.clients("proj/one"), "the browser's terminal to end")
         window.click("#to-term")
         self.wait_for(lambda: True in self.clients("proj/one"), "the terminal again")
-        self.typed(window, f"cd {self.wt('one')}; PATH={self.root / 'bin'}:$PATH {sys.executable} {self.program} share\r")
+        self.typed(window, f"cd {self.wt('one')}; PATH={self.root / 'bin'}:$PATH {sys.executable} {self.program} web url\r")
         window.until(f"{self.ROWS}.includes('/proj/one/')")
         # Closing ends the browser's session too, and with it every window.
-        self.dev("close", "-f", "one")
+        self.dev("wt", "close", "-f", "one")
         window.until("!$('shut').hidden && !$('term')")
         self.assertFalse([s for s in self.sessions() if s.startswith("web-")])
         self.no_errors()
 
     @real_server
     def test_a_file_pasted_in_the_terminal_is_shared_and_its_path_typed(self):
-        self.dev("one")
+        self.dev("wt", "open", "one")
         window = self.window("proj/one/#/terminal")
         window.until(f"{self.ROWS}?.includes('$')")
         paste = """(() => { const d = new DataTransfer(); for (const [n, b, t] of %s) d.items.add(new File([b], n, { type: t })); if (%s) d.setData('text/plain', %s);
@@ -1465,7 +1465,7 @@ x = 1
 
     @real_server
     def test_on_a_phone_the_terminal_has_the_keys_its_keyboard_lacks(self):
-        self.dev("one")
+        self.dev("wt", "open", "one")
         window = self.window("proj/one/#/terminal", width=390, height=700)
         window.until(f"{self.ROWS}?.includes('$')")
         self.assertTrue(window.sees("#keys"))
@@ -1490,7 +1490,7 @@ x = 1
 
     @real_server
     def test_a_terminal_that_ends_opens_again_and_one_cut_off_does_by_itself(self):
-        self.dev("one")
+        self.dev("wt", "open", "one")
         window = self.window("proj/one/#/terminal")
         self.wait_for(lambda: True in self.clients("proj/one"), "the terminal")
         self.sh("tmux", "detach-client", "-s", next(s for s in self.sessions() if s.startswith("web-")))
@@ -1498,7 +1498,7 @@ x = 1
         self.wait_for(lambda: True in self.clients("proj/one"), "the terminal again")
         self.stop_server()
         window.until("document.querySelector('.say')?.checkVisibility()")
-        self.dev("two")
+        self.dev("wt", "open", "two")
         window.until("!document.querySelector('.say')?.checkVisibility()")
         self.typed(window, "echo back-$((1+1))\r")
         window.until(f"{self.ROWS}.includes('back-2')")
@@ -1506,8 +1506,8 @@ x = 1
     @real_server
     def test_the_search_finds_worktrees_closed_ones_too(self):
         for name in ("rev3_layout", "rev2", "thermal"):
-            self.dev(name)
-        self.dev("close", "rev2")
+            self.dev("wt", "open", name)
+        self.dev("wt", "close", "rev2")
         window = self.window()
         window.key("/")
         self.assertEqual("search", window.js("document.activeElement.id"))
@@ -1528,7 +1528,7 @@ x = 1
 
     @real_server
     def test_another_web_site_can_neither_send_nor_read_nor_frame(self):
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         site = self.root / "site"
         site.mkdir()
         (site / "index.html").write_text("<title>other</title>")
@@ -1559,7 +1559,7 @@ x = 1
     def test_the_page_fits_a_phone_a_tablet_and_a_desktop_in_light_and_dark(self):
         self.agent_setup()
         for name in ("checkout_flow", "search_index", "old_idea"):
-            self.dev(name)
+            self.dev("wt", "open", name)
         self.start_agent(self.pane_of("proj/checkout_flow"))
         self.fake_program("codex", "proj/search_index", "\u280b Compare the ranking functions")
         self.fake_program("cursor-agent", "proj/search_index", "Write the index tests for the long queries")
@@ -1570,7 +1570,7 @@ x = 1
         for name, data, note in (("recall.png", png(900, 560, (40, 70, 110)), "Recall per query length"), ("ranking.csv", "query,before,after\nshort,0.71,0.78\nlong,0.52,0.69\n", ""),
                                  ("recall.png", png(900, 560, (47, 93, 58)), "After the fix for long queries"), ("report.html", "<h1>Ranking report</h1><p>Two functions compared.</p>", "")):
             self.share(wt, name, data, *(["-m", note] if note else []), "--from", "codex", "--session", "aaaaaaaa-1")
-        self.dev("close", "old_idea")
+        self.dev("wt", "close", "old_idea")
         first = self.shared(wt)[0]["file"]
         for width, height in ((390, 844), (900, 1000), (1280, 800)):
             for dark in (False, True):

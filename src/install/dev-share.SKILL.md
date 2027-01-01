@@ -1,9 +1,9 @@
 ---
 name: dev-share
-description: "Pass files between the developer's browser and this dev worktree through its share page. Use when the developer says they shared, pasted, dropped, uploaded or sent something, mentions the share page, or refers to a screenshot or file they sent: read the end of .dev/share/log.jsonl and open the file by its path. Use too when you have something worth seeing rather than reading in the terminal, such as an image, a plot, a table, a report or a long log, or the developer asks to see a file: run dev share <file> -m <note> and put the link it prints in your reply."
+description: "Pass files between the developer's browser and this dev worktree through its share page. Use when the developer says they shared, pasted, dropped, uploaded or sent something, mentions the share page, or refers to a screenshot or file they sent: read the end of .dev/share/log.jsonl and open the file by its path. Use too when you have something worth seeing rather than reading in the terminal, such as an image, a plot, a table, a report or a long log, or the developer asks to see a file: run dev web share <file> -m <note> and put the link it prints in your reply."
 ---
 
-# dev share
+# Sharing files with the developer
 
 The developer works over ssh and cannot paste files into this terminal. Each
 `dev` session has a share page in their browser; files go both ways through
@@ -19,13 +19,13 @@ Each line is JSON: `time`, `from`, `file`, `name`, `size`, `note`. `"from": "me"
 the developer, and their latest such line is what they mean; `note` is their
 message. A line with `to_name` came with a message to that one agent, so pass over
 it unless you got that message. Open `.dev/share/<file>` by that path, an image with
-your image reader. When nothing is there, `dev share` prints the page's link to
+your image reader. When nothing is there, `dev web url` prints the page's link to
 give them.
 
 ## Showing them something
 
 ```bash
-dev share <file> -m "<what it is, in a line>"
+dev web share <file> -m "<what it is, in a line>"
 ```
 
 It copies the file into `.dev/share/` and prints its link on the page: put

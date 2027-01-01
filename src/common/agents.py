@@ -33,7 +33,7 @@ SOON = 5  # Seconds within which an agent that ends did not start as it should h
 # Agents in hc terminals. In a dev session the shell runs claude, codex, agy and opencode through
 # dev __agent, which starts each in a terminal of dev's own herdr-core (hc) server and puts the pane
 # on it. The agent reports its state to hc itself (OSC 7501); hc types into it only after a person's
-# draft and never into a dialog; and it keeps running if the pane goes, so dev ls, close and rm ask
+# draft and never into a dialog; and it keeps running if the pane goes, so dev wt ls, close and rm ask
 # hc about a session's agents as well as tmux.
 # Options and commands that run an agent without its interactive screen, or only print.
 HEADLESS = {kind: set(words.split()) for kind, words in {
@@ -67,7 +67,7 @@ MANY = {"claude": {"--add-dir", "--allowedTools", "--allowed-tools", "--betas", 
                    "--mcp-config", "--tools"}, "codex": {"-i", "--image"}, "opencode": {"--cors"}}
 MAYBE = {"claude": {"--cloud", "-d", "--debug", "--from-pr", "--prompt-suggestions", "--remote-control", "-r", "--resume",
                     "--teleport", "-w", "--worktree"}, "cursor": {"--resume"}}
-# For dev rename, which starts an agent again. What it leaves out of what the agent was started with, as it picks a session or
+# For dev wt rename, which starts an agent again. What it leaves out of what the agent was started with, as it picks a session or
 # a folder, or goes with the prompt; what it keeps besides the options with a value above; those of an agent that runs
 # elsewhere; and what goes on with a session in a folder.
 ONCE = {kind: set(words.split()) for kind, words in {
@@ -116,7 +116,7 @@ class HcBarred(Fail):
 
     def __init__(self):
         super().__init__("this process may not connect to herdr-core, as in Codex's sandbox: use the tools of the MCP server "
-                         "dev-cli, which dev mcp is, instead")
+                         "dev-cli, which dev agent mcp is, instead")
 
 
 class HcRefused(Fail):
@@ -179,7 +179,7 @@ def given_folder(words):
 
 def in_it(args, root):
     """What a codex is started with, with a folder of -C that is in the one it is started in, or beside that in root, a worktree, by a
-    relative path, so that dev rename can start it again."""
+    relative path, so that dev wt rename can start it again."""
     found, here = [], os.path.realpath(".")
     for names, words in (parts := parts_of("codex", args)):
         if names and names <= {"-C", "--cd"}:
@@ -205,8 +205,8 @@ def again(kind, args, session, folder):
 
 
 def returns(terminal):
-    """What dev rename goes by to end the agent in terminal and have the dev in its pane start it again, {pid: that dev's, args:
-    the options the agent was started with, notes: the file dev rename notes it in}; {} when it cannot."""
+    """What dev wt rename goes by to end the agent in terminal and have the dev in its pane start it again, {pid: that dev's, args:
+    the options the agent was started with, notes: the file dev wt rename notes it in}; {} when it cannot."""
     with contextlib.suppress(ValueError):
         said = json.loads(terminal["labels"].get("dev.again", ""))
         if isinstance(said, dict) and {key: type(value) for key, value in said.items()} == {"pid": int, "args": list, "notes": str}:
@@ -215,7 +215,7 @@ def returns(terminal):
 
 
 def by_of(terminal):
-    """Which agent started the one in terminal by dev start, {id: that one's, call: what it asked for}, {} for none."""
+    """Which agent started the one in terminal by dev agent start, {id: that one's, call: what it asked for}, {} for none."""
     with contextlib.suppress(ValueError):
         by = json.loads((terminal.get("labels") or {}).get("dev.by", ""))
         if isinstance(by, dict) and isinstance(by.get("id"), str) and isinstance(by.get("call"), str):
@@ -355,12 +355,12 @@ def move_agents(new_session):
 
 
 def kill_agents(agents):
-    """End those of agents, as live_agents has them, that run in hc, for good, also when dev rename noted one to start again;
+    """End those of agents, as live_agents has them, that run in hc, for good, also when dev wt rename noted one to start again;
     HcSilent when hc does not say that they ended."""
     for agent in agents:
         if agent["ref"]:
             if (back := returns(agent["terminal"])) and agent["id"] in read_notes(file := Path(back["notes"])).get("agents", {}):
-                with held("agents", "dev rename"):
+                with held("agents", "dev wt rename"):
                     take_agent(file, agent["id"])
             try:
                 hc_call("terminal.kill", terminal=agent["ref"])
@@ -371,7 +371,7 @@ def kill_agents(agents):
 
 
 def name_process(name):
-    """Show this process as name in ps and dev ls, rather than python3."""
+    """Show this process as name in ps and dev wt ls, rather than python3."""
     with contextlib.suppress(Exception):
         import ctypes
         ctypes.CDLL(None).prctl(15, name.encode()[:15], 0, 0, 0)  # PR_SET_NAME
@@ -447,12 +447,12 @@ def memory_limit():
 
 def cmd_agent(kind, args, back=None, new=None):
     """dev __agent <kind> [args]: the agent in an hc terminal, this pane on it; as it is outside a dev
-    session, off a terminal, for a headless run, or without herdr-core. When dev rename ends the agent, it starts it again
+    session, off a terminal, for a headless run, or without herdr-core. When dev wt rename ends the agent, it starts it again
     where the folder is then, with its session.
 
     back is the entry of common/conversations.py for an agent that was there before, which it then is again: under its id and
     name, with the session the entry has. One that runs still is only shown; Fail when its conversation is open elsewhere.
-    new is {id, by, main} of one that dev start starts: the id it is to have, by as by_of has it, and the main checkout."""
+    new is {id, by, main} of one that dev agent start starts: the id it is to have, by as by_of has it, and the main checkout."""
     real = shutil.which(kind)
     if not real:
         raise Fail(f"{kind} is not installed")
@@ -461,7 +461,7 @@ def cmd_agent(kind, args, back=None, new=None):
             and not headless(kind, args))
     if not wrap:
         if new:
-            raise Fail("dev start needs herdr-core, and a session of dev's own")
+            raise Fail("dev agent start needs herdr-core, and a session of dev's own")
         if back:
             raise Fail("dev starts it again only in herdr-core, and in a session of its own, on a terminal")
         signals_as_found()
@@ -494,14 +494,14 @@ def cmd_agent(kind, args, back=None, new=None):
     def start(words):
         """Start the agent with words, under its name when it has one; the lock is held."""
         nonlocal full, name, first, notes
-        full = client_session() or full  # dev name or dev rename can have renamed it while this waited.
+        full = client_session() or full  # dev repo name or dev wt rename can have renamed it while this waited.
         if not same(env.get("PWD", ""), os.getcwd()):
             env["PWD"] = os.getcwd()  # So it can the folder.
         if not name:
             name, first = names_for(kind, full[3:], hc_terminals())
         if kind in RESUMED and not notes:
             at = next((path for one, _, path in dev_sessions() if one == full), "")
-            here = [at] if os.path.isdir(at) else [Path.cwd(), *Path.cwd().parents]  # After a dev rename that was stopped.
+            here = [at] if os.path.isdir(at) else [Path.cwd(), *Path.cwd().parents]  # After a dev wt rename that was stopped.
             notes = next(filter(None, map(notes_of, here)), None)
         # As returns has it: ps would not tell all arguments apart on macOS.
         label = {"dev.again": json.dumps({"pid": os.getpid(), "args": options, "notes": str(notes)})} if notes else {}
@@ -546,11 +546,11 @@ def cmd_agent(kind, args, back=None, new=None):
             "git", "rev-parse", "--show-toplevel").stdout.strip()
 
     def noted():
-        """The conversation dev rename noted for the agent, None without one."""
+        """The conversation dev wt rename noted for the agent, None without one."""
         return read_notes(notes).get("agents", {}).get(own) if notes else None
 
     def stopped():
-        """Take along what OpenCode was to go on with here after a dev rename and does not yet, as that was stopped on the way, and
+        """Take along what OpenCode was to go on with here after a dev wt rename and does not yet, as that was stopped on the way, and
         the session it is started with by hand."""
         from common.conversations import read
         from common.layouts import agents_in, pending
@@ -573,7 +573,7 @@ def cmd_agent(kind, args, back=None, new=None):
                     take_agent(file, own)  # This goes on with it.
 
     def away(session):
-        """Whether the agent would go on with the session in the folder the worktree had before a dev rename."""
+        """Whether the agent would go on with the session in the folder the worktree had before a dev wt rename."""
         from common.conversations import left_behind
         return bool(session) and kind == "opencode" and bool(left_behind(kind, session, checkout()))
 
@@ -588,7 +588,7 @@ def cmd_agent(kind, args, back=None, new=None):
             take_along(kind, session, checkout())
 
     def ended_by_itself():
-        """Whether the agent is known to have ended without dev ending it: then what a dev rename that was killed noted of it is not
+        """Whether the agent is known to have ended without dev ending it: then what a dev wt rename that was killed noted of it is not
         to start it again."""
         from common.conversations import read
         return (read(own).get("ended") or {}).get("reason") == "exited"
@@ -603,7 +603,7 @@ def cmd_agent(kind, args, back=None, new=None):
             again_ = next((returns(terminal) for terminal in hc_agents() if terminal["name"] == name), {})
             options = again_.get("args", read(own).get("args"))  # What it runs with, and not what it is shown with.
             if again_ and not run("ps", "-o", "pid=", "-p", str(again_["pid"]), check=False).stdout.strip():
-                # So that dev rename has this pane start it again.
+                # So that dev wt rename has this pane start it again.
                 args, notes = again_["args"], Path(again_["notes"])
                 hc_call("terminal.label", terminal=name, labels={"dev.again": json.dumps({**again_, "pid": os.getpid()})})
             return None
@@ -613,8 +613,8 @@ def cmd_agent(kind, args, back=None, new=None):
             return False
         refused = start(args)
         if notes:
-            take_agent(notes, own)  # That of a dev rename that went down with the agent, and which this start has done.
-        args = options  # Of which dev rename starts it again.
+            take_agent(notes, own)  # That of a dev wt rename that went down with the agent, and which this start has done.
+        args = options  # Of which dev wt rename starts it again.
         write({**back, "ref": name, "worktree": full[3:], "folder": os.getcwd(), "args": options, "ended": None,
                "turn": 0, "why": "list" if back["session"] is None else ""})  # Which holds until it shows itself.
         return refused
@@ -644,23 +644,23 @@ def cmd_agent(kind, args, back=None, new=None):
     from common.conversations import open_in, read, write
     while (session := noted()) is not None:
         if ended_by_itself():
-            with starting("dev rename"):
+            with starting("dev wt rename"):
                 take_agent(notes, own)
             return
         by_hand, ours = shlex.join([kind, *(RESUMED[kind](session, ".") if session else [])]), False
         try:
-            with contextlib.suppress(Fail):  # In the pane's folder as it is, which has no name for certain until dev rename is done.
+            with contextlib.suppress(Fail):  # In the pane's folder as it is, which has no name for certain until dev wt rename is done.
                 by_hand = shlex.join([kind, *again(kind, args, session, ".")[0]])
             while True:
-                with starting("dev rename"):
+                with starting("dev wt rename"):
                     ours, folder = True, os.getcwd()  # Where that is by now, whatever it was called.
                     more, _ = again(kind, args, session, folder)
                     by_hand = f"cd {shlex.quote(folder)} && {shlex.join([kind, *more])}"
                     if noted() is None:
-                        return  # dev close ended it.
+                        return  # dev wt close ended it.
                     if runs():  # Only the pane left it.
                         take_agent(notes, own)
-                        return print(f"dev: {name} was to end for dev rename; once it has, this goes on with it:\n\n  {by_hand}\n", file=sys.stderr)
+                        return print(f"dev: {name} was to end for dev wt rename; once it has, this goes on with it:\n\n  {by_hand}\n", file=sys.stderr)
                     if not away(session):
                         if session:
                             # Another can have had it open beside this one, which its own lock hid; that is free soon after the end.
@@ -679,15 +679,15 @@ def cmd_agent(kind, args, back=None, new=None):
         except (Fail, HcDown, OSError, KeyboardInterrupt) as error:
             left = False
             with contextlib.suppress(Fail):
-                left = away(session)  # Then dev <branch> offers it.
-            if ours and not left:  # The lock was had, so no dev rename that goes on waits for it.
+                left = away(session)  # Then dev wt open <branch> offers it.
+            if ours and not left:  # The lock was had, so no dev wt rename that goes on waits for it.
                 with starting("another agent to start"):
                     take_agent(notes, own)
             why = "you stopped it" if isinstance(error, KeyboardInterrupt) else str(error) or type(error).__name__
-            raise Fail(f"{kind} was not started again after dev rename: {why}; by hand, unless "
-                       f"dev ls -l has it running:\n\n  {by_hand}\n")
+            raise Fail(f"{kind} was not started again after dev wt rename: {why}; by hand, unless "
+                       f"dev wt ls -l has it running:\n\n  {by_hand}\n")
         if time.monotonic() - begun < SOON:
-            print(f"dev: {kind} ended soon after dev rename had started it again; by hand:\n\n  {by_hand}\n", file=sys.stderr)
+            print(f"dev: {kind} ended soon after dev wt rename had started it again; by hand:\n\n  {by_hand}\n", file=sys.stderr)
 
 
 @contextlib.contextmanager

@@ -125,7 +125,7 @@ def share_folder(root, linked):
     for .dev, which the developer may have put elsewhere, with linked.
 
     Only share is made, never .dev or the folder above it, unless that folder is a main checkout,
-    whose .dev dev does not make: a worktree's .dev that is gone was taken by dev rm, and an upload
+    whose .dev dev does not make: a worktree's .dev that is gone was taken by dev wt rm, and an upload
     then is refused rather than taken and lost, or made a folder that blocks the worktree's return.
     """
     with contextlib.ExitStack() as opened:
@@ -144,12 +144,12 @@ def share_folder(root, linked):
                         os.mkdir(name, dir_fd=folder)
                 folder = enter(name, flags, dir_fd=folder)
         except FileNotFoundError:
-            raise Fail(f"{Path(root) / '.dev'} is gone, as dev rm takes it; nothing is shared")
+            raise Fail(f"{Path(root) / '.dev'} is gone, as dev wt rm takes it; nothing is shared")
         except OSError as error:
             if error.errno not in (errno.ENOTDIR, errno.ELOOP):
                 raise
             raise Fail(f"{path} is a link, or no folder, which " + (
-                "dev share does not write through" if linked else "an agent's tools do not write through; the developer can use dev in "
+                "dev web share does not write through" if linked else "an agent's tools do not write through; the developer can use dev in "
                 "a shell"))
         yield folder, path
 
@@ -162,7 +162,7 @@ def share_file(root, src, name, note, sender, session="", pane="", upload="", ag
     entry. linked is as for share_folder.
 
     agent is the id of the agent the file is from, by the name it has now; to and to_name are those of the one agent it is
-    for, by dev tell.
+    for, by dev agent tell.
 
     upload names one sending of a file: when the log has it, as after an answer that got lost, src is not kept and
     the entry is the one there.
@@ -175,7 +175,7 @@ def share_file(root, src, name, note, sender, session="", pane="", upload="", ag
         try:
             return write_share(share, path, src, entry, linked)
         except FileNotFoundError:
-            raise Fail(f"{path} went while the file was written, as dev rm takes it; nothing is shared")
+            raise Fail(f"{path} went while the file was written, as dev wt rm takes it; nothing is shared")
 
 
 def write_share(share, path, src, entry, linked):
@@ -215,11 +215,11 @@ def write_share(share, path, src, entry, linked):
             except OSError as error:
                 if error.errno != errno.ELOOP:
                     raise
-                raise Fail(f"{path / 'log.jsonl'} is a link, which dev share does not write through")
+                raise Fail(f"{path / 'log.jsonl'} is a link, which dev web share does not write through")
             with log:
                 if not linked and os.fstat(log.fileno()).st_nlink != 1:
                     raise Fail(f"{path / 'log.jsonl'} is a file somewhere else too, which an agent's tools do not write to")
-                fcntl.flock(log, fcntl.LOCK_EX)  # The server's threads and dev share append alike.
+                fcntl.flock(log, fcntl.LOCK_EX)  # The server's threads and dev web share append alike.
                 log.seek(0)
                 before = logged(log.read()) if entry.get("upload") else []
                 if sent := next((e for e in before if e.get("upload") == entry["upload"]), None):

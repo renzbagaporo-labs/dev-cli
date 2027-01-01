@@ -1,4 +1,4 @@
-"""dev <branch>, dev and dev name: opening a worktree, picking one, and the repository's name."""
+"""dev wt open <branch>, dev and dev repo name: opening a worktree, picking one, and the repository's name."""
 
 import contextlib
 import json
@@ -19,7 +19,7 @@ from common.names import refuse_running, unseen
 from common import renames
 from common.renames import all_notes, notes_of, read_notes, settled, since_rename, take_over
 from common.repositories import (
-    claimed, common_dir, configured_name, dev_worktrees, everywhere, find, foreign, label, main_checkout, named, names_of, owner,
+    claimed, common_dir, configured_name, dev_worktrees, everywhere, find, foreign, free_name, label, main_checkout, named, names_of, owner,
     reachable, record, repo, repo_lock, require_repo, typed, valid_name, worktrees,
 )
 from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, commandline, git, held, ident, put, refuse, run, same, sane, say, slug, tmux
@@ -125,7 +125,7 @@ def hook_asked(main, path):
     if not (left := hook_left(main, path)):
         return False
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        print(f"dev: {left}; dev {typed(find(worktrees(main), path) or {'worktree': path})} in a terminal asks whether to run it again", file=sys.stderr)
+        print(f"dev: {left}; dev wt open {typed(find(worktrees(main), path) or {'worktree': path})} in a terminal asks whether to run it again", file=sys.stderr)
         return False
     sane()
     with contextlib.suppress(EOFError):
@@ -143,6 +143,8 @@ def hook_again(main, path):
 
 
 def cmd_open(branch, base):
+    if not branch:
+        raise Fail("the branch to open has no name; nothing is opened")
     main = main_checkout()
     if not main:
         if base:
@@ -172,13 +174,13 @@ def checkout_of(main, branch, base):
 
 
 def renamed_since(main, branch):
-    """The branch to open for this one, which no worktree has: the one that dev rename made of it, when you say so."""
+    """The branch to open for this one, which no worktree has: the one that dev wt rename made of it, when you say so."""
     now = since_rename(main, branch)
     if not now or not git(main, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode:
         return branch
-    is_now = f"{branch} is {typed(now)} since a dev rename"
+    is_now = f"{branch} is {typed(now)} since a dev wt rename"
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        print(f"dev: {is_now}, and dev {typed(now)} opens that; this is another one", file=sys.stderr)
+        print(f"dev: {is_now}, and dev wt open {typed(now)} opens that; this is another one", file=sys.stderr)
         return branch
     sane()
     try:
@@ -193,13 +195,13 @@ def open_worktree(main, branch, base):
     entry, gone = named(entries, branch), None
     if entry and entry.get("locked") == LOCK and not os.path.isdir(entry["worktree"]):
         if "branch" in entry and entry["branch"] != f"refs/heads/{branch}":
-            raise Fail(f"{entry['worktree']}, which was deleted, had {typed(entry)} checked out, not {branch}; dev {typed(entry)} makes it "
-                       f"again, and dev rm {typed(entry)} removes what is left of it")
+            raise Fail(f"{entry['worktree']}, which was deleted, had {typed(entry)} checked out, not {branch}; dev wt open {typed(entry)} makes it "
+                       f"again, and dev wt rm {typed(entry)} removes what is left of it")
         reachable(main, entry["worktree"])
         entry, gone = None, entry["worktree"]  # Deleted by hand.
     if entry and base:
         raise Fail(f"{entry['worktree']} is there already, with {label(entry)}; --from makes a new branch, so "
-                   f"dev {typed(entry)} opens it, or dev rm {typed(entry)} removes it first")
+                   f"dev wt open {typed(entry)} opens it, or dev wt rm {typed(entry)} removes it first")
     if entry:
         if entry.get("locked") != LOCK:
             raise Fail(f"{entry['worktree']} is a worktree dev did not make")
@@ -210,7 +212,7 @@ def open_worktree(main, branch, base):
             raise Fail(f"{entry['worktree']} is a broken worktree, which git cannot read; remove it by hand")
         if "branch" in entry and entry["branch"] != f"refs/heads/{branch}":
             if Path(entry["worktree"]).name != branch or known(main, branch):
-                raise Fail(f"{entry['worktree']} has {label(entry)} checked out, not {branch}; dev {label(entry)} opens it")
+                raise Fail(f"{entry['worktree']} has {label(entry)} checked out, not {branch}; dev wt open {label(entry)} opens it")
             branch = label(entry)  # You went by what the folder is called.
         path = Path(entry["worktree"])
         take_kept(main, branch, path)  # Should dev have been stopped as it made it.
@@ -224,15 +226,15 @@ def open_worktree(main, branch, base):
         for file, folder in all_notes(main):
             if str(path) in read_notes(file).get("folders", []) and not same(folder, gone or "") and layouts.left_waiting(folder):
                 now = typed(find(entries, folder) or {"worktree": folder})
-                raise Fail(f"{path} was renamed to {folder}, and an agent was stopped before it had its conversation there; dev {now} "
-                           f"has it go on, and then dev {branch} can make a new worktree here")
+                raise Fail(f"{path} was renamed to {folder}, and an agent was stopped before it had its conversation there; dev wt open {now} "
+                           f"has it go on, and then dev wt open {branch} can make a new worktree here")
         stale = keyed(name)
         refuse_running(name, branch, stale,
                        f"{stale}, whose worktree is gone, is open still, and this runs there, each after its window.pane; finish it "
-                       f"first, then dev {branch} replaces the session, or dev close -f {branch} ends it:")
+                       f"first, then dev wt open {branch} replaces the session, or dev wt close -f {branch} ends it:")
         if stale:
             kill_session(stale)
-        # What it had open, and is its own by dev rename, from when it goes with git's folder for it until the next has it.
+        # What it had open, and is its own by dev wt rename, from when it goes with git's folder for it until the next has it.
         kept, there = kept_for(main, branch), not git(main, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode
         if gone:
             shutil.rmtree(kept, ignore_errors=True)
@@ -295,12 +297,12 @@ def switch_to(name):
     found = [(main, entry["worktree"]) for main, entry in everywhere()
              if os.path.isdir(entry["worktree"]) and session(main, entry["worktree"]) == name]
     if len(found) > 1:
-        raise Fail(f"several worktrees are called {name}, {', '.join(path for _, path in found)}: run dev <branch> in the repository of the one you mean")
+        raise Fail(f"several worktrees are called {name}, {', '.join(path for _, path in found)}: run dev wt open <branch> in the repository of the one you mean")
     if found:
         [(main, path)] = found
         return enter(reopened(main, name, path), path)
-    raise Fail(f"no open session or worktree {name}; dev ls -a lists them, and in the repository "
-               "dev <branch> makes one")
+    raise Fail(f"no open session or worktree {name}; dev wt ls -a lists them, and in the repository "
+               "dev wt open <branch> makes one")
 
 
 def cmd_pick():
@@ -321,9 +323,12 @@ def cmd_pick():
 
 
 def cmd_name(name):
-    main = require_repo("dev name")
+    main = require_repo("dev repo name", repair=name is not None)
     if name is None:
-        return print(configured_name(main) or repo(main))
+        if not (named := configured_name(main)):
+            valid_name(main.name, "the main checkout's folder name is")
+            print("dev: not recorded yet; the first worktree opened here records it, and dev repo name <name> another", file=sys.stderr)
+        return print(named or free_name(main))
     with repo_lock(main):
         rename(main, name)
 
@@ -339,7 +344,7 @@ def rename(main, name):
     # Not those another repository owns, the original's in a copy of its main checkout.
     made = [e["worktree"] for e in dev_worktrees(main)[1:]] if name != current else []
     refuse("\n".join(made), "this checkout has worktrees dev made, whose folders and sessions carry the "
-           "current name; dev rm each first:")
+           "current name; dev wt rm each first:")
     hc_agents()  # Fails before anything is changed when herdr-core, which has the agents' session, gives no answer.
     with contextlib.suppress(Fail):
         valid_name(current, "")  # Else it is no name, as an absolute path is none, and nothing under it is moved.
@@ -360,7 +365,7 @@ def move_names(main, name):
             continue
         if left := move_name(main, old, name):
             raise Fail(f"{main} is now {name}, but not all went with it from {old}: {'; '.join(left)}. "
-                       f"dev name {name} again moves the rest")
+                       f"dev repo name {name} again moves the rest")
         (NAMES / old).unlink()
     print(f"dev: {main} is now {name}; worktrees go under {WORKTREES / name}, sessions are {slug(name)}/<name>")
 
@@ -405,7 +410,7 @@ def move_name(main, old, name):
                  and (not other or within_it(entry)) else None)
         if stay:
             print(f"dev: left with {before}, as {other} gives its sessions the same names: {', '.join(stay)}", file=sys.stderr)
-    # The archive, which dev <branch> restores from, and the hook go with the name.
+    # The archive, which dev wt open <branch> restores from, and the hook go with the name.
     for had, new in ((ARCHIVE / old, ARCHIVE / name), (HOOKS / old, HOOKS / name)):
         if os.path.lexists(had):
             if os.path.lexists(new):

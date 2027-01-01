@@ -121,7 +121,7 @@ class LimitTests(DevCase):
 
     def test_an_agent_with_a_limit_starts_where_no_user_manager_answers(self):
         self.agent_setup()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.git("config", "dev.agentMemory", "1g")
         self.assertEqual("dev-claude-1", self.start_agent(self.pane_of("proj/feat")))
         self.sh("tmux", "send-keys", "-t", self.pane_of("proj/feat"), "C-d")
@@ -142,7 +142,7 @@ class LimitTests(DevCase):
         busctl = self.root / "bin/busctl"
         busctl.write_text(BUSCTL.format(self.root, 1, 1))
         busctl.chmod(0o755)
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.git("config", "dev.agentMemory", "1g")
         pane = self.pane_of("proj/feat")
         self.sh("tmux", "send-keys", "-t", pane, f"PATH={self.root / 'bin'}:$PATH {sys.executable} {DEV} __agent claude; echo ended $?", "Enter")

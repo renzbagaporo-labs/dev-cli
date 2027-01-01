@@ -1,4 +1,4 @@
-"""dev rename: a worktree by another name, with what it holds, its session and its agents."""
+"""dev wt rename: a worktree by another name, with what it holds, its session and its agents."""
 
 import contextlib
 import fcntl
@@ -23,7 +23,7 @@ sys.path.insert(0, str(DEV.parent))
 from common import agents, renames, repositories  # noqa: E402
 from common.runtime import Fail  # noqa: E402
 
-# What dev rename goes by of Claude Code and Codex, which each note in ~/starts.jsonl how they were started. Claude Code: a file
+# What dev wt rename goes by of Claude Code and Codex, which each note in ~/starts.jsonl how they were started. Claude Code: a file
 # for its process that names its session, and a transcript, from the start on unless .dev/fresh is there, that --resume needs.
 # Codex: a lock and, likewise, a log for its session, whose name its title has, and the id where it is to have that.
 # Antigravity: from the first prompt on a lock it holds on the conversation on its screen, and a row with its folders. OpenCode:
@@ -208,7 +208,7 @@ class WordsTests(unittest.TestCase):
 
 class RenameCase(DevCase):
     def state(self):
-        """All that dev rename changes, to see that it did not."""
+        """All that dev wt rename changes, to see that it did not."""
         data = self.home / ".local/share/dev-cli"
         return {"worktrees": self.git("worktree", "list", "--porcelain").stdout, "refs": self.git("for-each-ref").stdout,
                 "config": (self.main / ".git/config").read_text(), "notes": [str(p) for p in self.main.glob(".git/worktrees/*/dev-rename*")],
@@ -218,7 +218,7 @@ class RenameCase(DevCase):
 
     def refused(self, *args, says, **given):
         before = self.state()
-        said = self.dev("rename", *args, ok=False, **given)
+        said = self.dev("wt", "rename", *args, ok=False, **given)
         self.assertIn(says, said)
         self.assertEqual(before, self.state())
         return said
@@ -249,9 +249,9 @@ class RenameCase(DevCase):
 
 class RenameTests(RenameCase):
     def test_folder_session_branch_and_archive_go_together_with_what_is_not_committed(self):
-        self.dev("old")
-        self.dev("rm", "old")
-        self.dev("--from", "main", "old")
+        self.dev("wt", "open", "old")
+        self.dev("wt", "rm", "old")
+        self.dev("wt", "open", "--from", "main", "old")
         (self.home / ".local/share/dev-cli/archive/proj/old/20200101-000000").mkdir(parents=True)
         wt, key = self.wt("old"), self.full("proj/old")[:2]
         (wt / "first.txt").write_text("changed")
@@ -262,7 +262,7 @@ class RenameTests(RenameCase):
         self.git("config", "branch.other.devBase", "refs/heads/old")
         self.git("config", "dev.base", "refs/heads/old")
         types = self.attach("proj/old")
-        out = self.dev("rename", "old", "feat/new")
+        out = self.dev("wt", "rename", "old", "feat/new")
         self.assertIn(f"proj/old is now proj/feat_new, in {self.wt('feat_new')}, on branch feat/new", out)
         self.assertNotIn("claude", out)
         self.assertNotIn("git push", out)
@@ -284,25 +284,25 @@ class RenameTests(RenameCase):
         self.wait_for(lambda: len(windows()) == 2 and os.path.realpath(windows()[-1]) == os.path.realpath(self.wt("feat_new")), "a window there")
 
     def test_in_its_session_the_new_name_is_enough_and_a_closed_one_is_renamed_too(self):
-        self.dev("old")
-        self.dev("shut")
-        self.dev("close", "shut")
+        self.dev("wt", "open", "old")
+        self.dev("wt", "open", "shut")
+        self.dev("wt", "close", "shut")
         self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"),
-                f"{sys.executable} {DEV} rename new > {self.root}/said 2>&1; echo done >> {self.root}/said", "Enter")
-        self.wait_for(lambda: "done" in (self.root / "said").read_text() if (self.root / "said").exists() else False, "dev rename")
+                f"{sys.executable} {DEV} wt rename new > {self.root}/said 2>&1; echo done >> {self.root}/said", "Enter")
+        self.wait_for(lambda: "done" in (self.root / "said").read_text() if (self.root / "said").exists() else False, "dev wt rename")
         self.assertIn("proj/old is now proj/new", (self.root / "said").read_text())
         self.assert_named("new")
-        self.dev("rename", "shut", "closed")
+        self.dev("wt", "rename", "shut", "closed")
         self.assertEqual("closed", self.branch("closed"))
         self.assertFalse(self.has_session("proj/closed"))
-        self.dev("closed")
+        self.dev("wt", "open", "closed")
         self.assert_named("closed")
 
     def test_a_name_with_the_same_folder_is_only_the_branchs(self):
-        self.dev("feat/x")
-        self.dev("--from", "feat/x", "on-top")
+        self.dev("wt", "open", "feat/x")
+        self.dev("wt", "open", "--from", "feat/x", "on-top")
         pid = self.type_in_new_window("proj/feat_x", "sleep 60")
-        self.assertIn("the branch", self.dev("rename", "feat/x", "feat-x"))
+        self.assertIn("the branch", self.dev("wt", "rename", "feat/x", "feat-x"))
         self.assert_named("feat_x", "feat-x")
         self.assertEqual("refs/heads/feat-x", self.git("config", "branch.on-top.devBase").stdout.strip())
         self.assertEqual("feat-x", self.ls()["proj/feat_x"]["branch"])
@@ -310,43 +310,43 @@ class RenameTests(RenameCase):
         # And the folder alone, where the branch has the name already.
         self.sh("pkill", "-P", pid, "sleep")
         self.git("branch", "-m", "feat-x", "better", where=self.wt("feat_x"))
-        self.dev("rename", "feat_x", "better")
+        self.dev("wt", "rename", "feat_x", "better")
         self.assert_named("better")
 
     def test_a_branch_whose_name_only_begins_the_same_keeps_its_settings(self):
         for old, new in (("v1", "v2"), ("feat", "other")):
             near = [f"{old}.1", f"{old}-1"]
-            self.dev(old)
+            self.dev("wt", "open", old)
             self.git("config", "--remove-section", f"branch.{old}", check=False)
             for one in near:
                 self.git("config", f"branch.{one}.devBase", f"refs/heads/{one}")
-            self.dev("rename", old, new)
+            self.dev("wt", "rename", old, new)
             self.assert_named(new)
             self.assertEqual([f"refs/heads/{one}" for one in near], [self.git("config", f"branch.{one}.devBase").stdout.strip() for one in near])
 
     def test_the_remote_branch_stays_with_the_commands_that_rename_it(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.git("push", "-q", "-u", "origin", "old", where=self.wt("old"))
-        out = self.dev("rename", "old", "new")
+        out = self.dev("wt", "rename", "old", "new")
         self.assertIn("  git push -u origin new\n  git push origin --delete old\n", out)
         self.assertEqual("refs/heads/old", self.git("config", "branch.new.merge").stdout.strip())
         # A fork's, whose upstream stays the one it has.
-        self.dev("from")
+        self.dev("wt", "open", "from")
         self.git("push", "-q", "-u", "upstream", "from", where=self.wt("from"))
         self.git("push", "-q", "origin", "from", where=self.wt("from"))
         self.git("config", "branch.from.pushRemote", "origin")
-        self.assertIn("  git push origin to\n  git push origin --delete from\n", self.dev("rename", "from", "to"))
+        self.assertIn("  git push origin to\n  git push origin --delete from\n", self.dev("wt", "rename", "from", "to"))
 
     def test_a_remote_branch_of_an_earlier_name_is_told_of_at_each_rename_until_it_has_the_name(self):
-        self.dev("spike/x")
+        self.dev("wt", "open", "spike/x")
         self.git("push", "-q", "-u", "origin", "spike/x", where=self.wt("spike_x"))
-        self.dev("rename", "spike/x", "feat/bill")
-        out = self.dev("rename", "feat/bill", "feat/billing")
+        self.dev("wt", "rename", "spike/x", "feat/bill")
+        out = self.dev("wt", "rename", "feat/bill", "feat/billing")
         self.assertIn("  git push -u origin feat/billing\n  git push origin --delete spike/x\n", out)
-        self.assertNotIn("git push", self.dev("rename", "feat/billing", "spike/x"))  # The one it tracks.
-        self.dev("rename", "spike/x", "feat/billing")
+        self.assertNotIn("git push", self.dev("wt", "rename", "feat/billing", "spike/x"))  # The one it tracks.
+        self.dev("wt", "rename", "spike/x", "feat/billing")
         self.git("push", "-q", "-u", "origin", "feat/billing", where=self.wt("feat_billing"))
-        out = self.dev("rename", "feat/billing", "spike/x")
+        out = self.dev("wt", "rename", "feat/billing", "spike/x")
         self.assertIn("  git push -u origin spike/x\n  git push origin --delete feat/billing\n", out)
         for line in out.splitlines():
             if line.startswith("  git push"):
@@ -354,69 +354,69 @@ class RenameTests(RenameCase):
         self.git("push", "-q", where=self.wt("spike_x"))
         # The one it was begun from is not its own.
         self.git("branch", "-q", "-u", "origin/main", "spike/x")
-        out = self.dev("rename", "spike/x", "last")
+        out = self.dev("wt", "rename", "spike/x", "last")
         self.assertIn("  git push origin last\n  git push origin --delete spike/x\n", out)
         self.assertNotIn("main", out.partition("git push")[2])
 
     def test_archives_of_the_new_name_stay_and_those_of_the_old_join_them(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         archive = self.home / ".local/share/dev-cli/archive/proj"
         for one, text in (("old/1", "a"), ("old/2", "b"), ("new/2", "c")):
             (archive / one).mkdir(parents=True)
             (archive / one / "note").write_text(text)
-        self.assertIn(f"{archive}/new/2 is there already, so {archive}/old/2 stays", self.dev("rename", "old", "new"))
+        self.assertIn(f"{archive}/new/2 is there already, so {archive}/old/2 stays", self.dev("wt", "rename", "old", "new"))
         self.assertEqual({"new/1/note": "a", "new/2/note": "c", "old/2/note": "b"},
                          {str(p.relative_to(archive)): p.read_text() for p in archive.rglob("note")})
 
     def test_a_worktree_that_git_names_by_a_relative_path(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.relative("old")
-        self.assertIn("proj/old is now proj/new", self.dev("rename", "old", "new"))
+        self.assertIn("proj/old is now proj/new", self.dev("wt", "rename", "old", "new"))
         self.assert_named("new")
         self.assertEqual("", self.git("status", "--porcelain", where=self.wt("new")).stdout)
 
     def test_a_copy_leaves_the_originals_worktree_that_git_names_by_a_relative_path(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.relative("old")
         copy = self.root / "copy/proj"
         shutil.copytree(self.main, copy, symlinks=True)
         (copy / "sub").mkdir()
         before = self.state()
-        for args in (("rename", "old", "new"), ("rm", "old")):
+        for args in (("wt", "rename", "old", "new"), ("wt", "rm", "old")):
             for cwd in (copy, copy / "sub"):  # Neither is the worktree, which the path is relative to.
                 self.assertIn(f"belongs to {self.main}/.git, of which this is a copy", self.dev(*args, cwd=cwd, ok=False))
         self.assertEqual(before, self.state())
 
     def test_a_worktree_git_cannot_read_is_not_said_to_have_lost_its_repository(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.relative("old")
         (self.main / ".git/worktrees/old/HEAD").unlink()
         (self.wt("old") / "sub").mkdir()
         for cwd in (self.wt("old"), self.wt("old") / "sub"):
-            self.assertIn("not in a git repository", self.dev("rename", "new", cwd=cwd, ok=False))
+            self.assertIn("not in a git repository", self.dev("wt", "rename", "new", cwd=cwd, ok=False))
 
     def test_a_worktree_whose_main_checkout_moved_is_told_so_where_git_names_it_by_a_relative_path(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.relative("old")
         (self.wt("old") / "sub").mkdir()
         self.main.rename(self.root / "moved")
         for cwd in (self.wt("old"), self.wt("old") / "sub"):
-            self.assertIn("cannot find its repository, whose main checkout moved", self.dev("rename", "new", cwd=cwd, ok=False))
+            self.assertIn("cannot find its repository, whose main checkout moved", self.dev("wt", "rename", "new", cwd=cwd, ok=False))
 
     def test_an_empty_name_refuses(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         for names in (("",), ("old", ""), ("", "new")):
             with self.subTest(names=names):
-                self.refused(*names, says="dev: a name for dev rename is empty")
+                self.refused(*names, says="dev: a name for dev wt rename is empty")
         # Also where one name is enough.
         self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"),
-                f"{sys.executable} {DEV} rename '' new > {self.root}/said 2>&1; echo done >> {self.root}/said", "Enter")
-        self.wait_for(lambda: (self.root / "said").exists() and "done" in (self.root / "said").read_text(), "dev rename")
+                f"{sys.executable} {DEV} wt rename '' new > {self.root}/said 2>&1; echo done >> {self.root}/said", "Enter")
+        self.wait_for(lambda: (self.root / "said").exists() and "done" in (self.root / "said").read_text(), "dev wt rename")
         self.assertIn("is empty", (self.root / "said").read_text())
         self.assert_named("old")
 
     def test_what_is_in_the_way_of_the_name_refuses(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         for name, says in (("a..b", "no name git takes"), ("HEAD", "no name git takes"), ("main", "a branch main already"), ("main/x", "beside main"),
                            ("old", "has that name already")):
             self.refused("old", name, says=says)
@@ -426,17 +426,17 @@ class RenameTests(RenameCase):
         self.refused("old", "link", says="is there already")
         self.git("worktree", "add", "-q", "-b", "else", str(self.root / "taken"))
         self.refused("old", "taken", says="git has a worktree of that name")
-        self.dev("gone")
+        self.dev("wt", "open", "gone")
         self.sh("rm", "-r", str(self.wt("gone")))
         self.git("branch", "-m", "gone", "was", check=False)
         self.refused("old", "gone", says="already")
         self.sh("tmux", "new-session", "-d", "-s", "dz proj/open")
         self.refused("old", "open", says="a tmux session dz proj/open already")
-        self.dev("rename", "old", "old/er")  # git can.
+        self.dev("wt", "rename", "old", "old/er")  # git can.
         self.assert_named("old_er", "old/er")
 
     def test_a_name_that_differs_in_case_refuses_only_where_files_do_not(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         if not (one_case := (self.main / ".git/head").exists()):
             (self.main / ".git/head").write_text("")  # As a file system that does not tell case apart answers.
             [lock] = (self.home / ".local/share/dev-cli/locks").glob("worktree-*-old")
@@ -445,11 +445,11 @@ class RenameTests(RenameCase):
         self.refused("old", "Main", says="a branch main already, which the file system here does not tell from Main")
         if not one_case:
             (self.main / ".git/head").unlink()
-            self.dev("rename", "old", "OLD")
+            self.dev("wt", "rename", "old", "OLD")
             self.assert_named("OLD")
 
     def test_what_would_not_outlive_the_move_refuses(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         wt = self.wt("old")
         self.refused("main", "x", says="is the main checkout")
         self.refused("nothing", "x", says="no worktree for nothing")
@@ -491,24 +491,24 @@ class RenameTests(RenameCase):
     def test_submodules_refuse_only_once_they_are_fetched(self):
         self.add_submodule()
         for name in ("empty", "full"):
-            self.dev("--from", "main", name)
-        self.dev("rename", "empty", "still")
+            self.dev("wt", "open", "--from", "main", name)
+        self.dev("wt", "rename", "empty", "still")
         self.assert_named("still")
         self.git("submodule", "update", "--init", "-q", where=self.wt("full"))
         said = self.refused("full", "x", says="git submodule deinit --all")
         self.sh("sh", "-c", re.search(r"git submodule deinit .*", said)[0], cwd=self.wt("full"))
-        self.dev("rename", "full", "x")
+        self.dev("wt", "rename", "full", "x")
         self.assert_named("x")
 
     def test_a_virtualenv_in_the_worktree_is_said_at_the_end(self):
-        self.dev("old")
-        self.assertNotIn("VIRTUAL_ENV", self.dev("rename", "old", "new"))
+        self.dev("wt", "open", "old")
+        self.assertNotIn("VIRTUAL_ENV", self.dev("wt", "rename", "old", "new"))
         (self.wt("new") / "venv").mkdir()
         (self.wt("new") / "venv/pyvenv.cfg").touch()
-        self.assertIn("keeps the old folder in PATH and VIRTUAL_ENV", self.dev("rename", "new", "newer"))
+        self.assertIn("keeps the old folder in PATH and VIRTUAL_ENV", self.dev("wt", "rename", "new", "newer"))
 
     def test_a_shell_goes_by_the_new_folder(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         shell = DEV.parent / "install/dev-shell.bash"
         script = (f'. {shell}; cd "$1"; mkdir ../new; rmdir ../new; mv "$1" "$2"; (exit 7); eval "$PROMPT_COMMAND"; echo "$? $PWD $DEV_PROMPT_PWD"; '
                   'mkdir "$1"; PWD="$1"; eval "$PROMPT_COMMAND"; echo "$PWD"')
@@ -518,13 +518,13 @@ class RenameTests(RenameCase):
 
     @real_server
     def test_a_new_worktree_with_the_old_name_and_the_renamed_one_are_told_apart(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         (self.wt("old") / "mine").write_text("first")
         browser = "web-1 proj/old"
         self.sh("tmux", "new-session", "-d", "-t", f"={self.full('proj/old')}", "-s", browser, ";", "set-option", "-t", browser, "@dev-browser", "1")
-        self.dev("rename", "old", "new")
+        self.dev("wt", "rename", "old", "new")
         self.assertNotIn(browser, self.sessions())
-        self.dev("--from", "main", "old")
+        self.dev("wt", "open", "--from", "main", "old")
         (self.wt("old") / "a").write_text("second")
         self.assert_named("old")
         self.assert_named("new")
@@ -533,18 +533,18 @@ class RenameTests(RenameCase):
         for name in ("old", "new"):
             (self.wt(name) / f"{name}.txt").write_text(name)
             pane = self.pane_of(f"proj/{name}")
-            self.sh("tmux", "send-keys", "-t", pane, f"cd -P . && {sys.executable} {DEV} share {name}.txt", "Enter")
-            self.wait_for((self.wt(name) / ".dev/share/log.jsonl").exists, "dev share")
+            self.sh("tmux", "send-keys", "-t", pane, f"cd -P . && {sys.executable} {DEV} web share {name}.txt", "Enter")
+            self.wait_for((self.wt(name) / ".dev/share/log.jsonl").exists, "dev web share")
             [entry] = self.shared(self.wt(name))
             code, _, body = self.request("GET", f"/proj/{name}/files/{entry['file']}")
             self.assertEqual((200, name.encode()), (code, body))
         state = json.loads(self.request("GET", "/state")[2])
         self.assertEqual({"proj": "main", "proj/old": "old", "proj/new": "new"},
                          {one["name"]: one["label"] for repo in state["repos"] for one in repo["worktrees"]})
-        # Outside a repository dev rm goes by the folder tmux has.
+        # Outside a repository dev wt rm goes by the folder tmux has.
         for name in ("old", "new"):
             self.sh("rm", *map(str, (p for p in self.wt(name).iterdir() if p.is_file() and p.name not in (".git", "first.txt"))))
-        self.dev("rm", "proj/new", cwd=self.root)
+        self.dev("wt", "rm", "proj/new", cwd=self.root)
         self.assertTrue(self.wt("old").exists() and not self.wt("new").exists())
         self.assertEqual((1, 0), (len(self.archives("new")), len(self.archives("old"))))
 
@@ -552,7 +552,7 @@ class RenameTests(RenameCase):
 class ForeignTests(DevCase):
     def test_a_submodule_is_of_the_checkout_it_is_in_and_of_no_copy(self):
         self.add_submodule()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         copy = self.root / "copy"
         self.sh("cp", "-r", str(self.main), str(copy))
         for top in (self.main, self.wt("feat")):
@@ -581,7 +581,7 @@ class AgentTests(RenameCase):
         return f"{sys.executable} {file}"
 
     def noted_and_running(self):
-        """Have dev rename note the agents of old and leave them running, as when one ends late."""
+        """Have dev wt rename note the agents of old and leave them running, as when one ends late."""
         said = self.meeting("""def meet(method, given):
             rename.ENDS = 0.5
             if method == "terminal.kill":
@@ -610,8 +610,8 @@ class AgentTests(RenameCase):
         return self.live()[name]["labels"]["dev.first"]
 
     def meeting(self, meet, *names):
-        """dev rename as MEETS has it."""
-        return self.sh(sys.executable, "-c", MEETS.format(src=str(DEV.parent), meet=meet), "rename", *names, "--yes", cwd=self.main, check=False)
+        """dev wt rename as MEETS has it."""
+        return self.sh(sys.executable, "-c", MEETS.format(src=str(DEV.parent), meet=meet), "wt", "rename", *names, "--yes", cwd=self.main, check=False)
 
     def quit(self, name):
         self.sh("herdr-core", "kill", name, env=self.hc_env(), check=False)  # Which says that it is not there once it is gone.
@@ -623,13 +623,13 @@ class AgentTests(RenameCase):
         self.wait_for(lambda: "Job" in str(self.live()[names[-1]].get("title")) or not any("codex" in n for n in names[-1:]), "a title")
 
     def test_agents_come_back_in_their_panes_with_their_options_and_conversations(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         claude = self.start("old", "claude --model opus 'fix the login'", prefix="FOO=bar ")
         other = self.start("old", "codex -s read-only", sub="sub")
         ids = {name: t["labels"]["dev.id"] for name, t in self.live().items()}
         first = self.starts()
         self.refused("old", "new", says="--yes has it done without")
-        out = self.dev("rename", "old", "new", "--yes")
+        out = self.dev("wt", "rename", "old", "new", "--yes")
         self.back([claude, other], "proj/new")
         self.assert_named("new")
         self.assertRegex(out, r"dev: proj-claude-old-1, proj-codex-job-\w* start again in their panes now, with their conversations")
@@ -648,10 +648,10 @@ class AgentTests(RenameCase):
         self.wait_for(lambda: all((said := json.loads(file.read_text()))["worktree"] == "proj/new" and not said["ended"] for file in files),
                       "what is kept of their conversations to have the new name")
         self.assertNotIn("agents", self.notes("new"))
-        panes = self.dev("ls", "-l")
+        panes = self.dev("wt", "ls", "-l")
         self.assertRegex(panes, r"1\.0 +proj-claude-old-1 +idle")
         # And once more, after which an agent you quit does not come back.
-        self.dev("rename", "new", "newer", "--yes")
+        self.dev("wt", "rename", "new", "newer", "--yes")
         self.back([claude, other], "proj/newer")
         self.assertEqual(sorted(one["own"] for one in first), sorted(one["own"] for one in self.starts()[4:]))
         self.sh("tmux", "send-keys", "-t", f"={self.full('proj/newer')}:1", "C-d")
@@ -660,7 +660,7 @@ class AgentTests(RenameCase):
         self.assertEqual((6, [other]), (len(self.starts()), list(self.live())))
 
     def test_opencode_takes_its_conversation_along_and_antigravity_refuses(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         name = self.start("old", "opencode --agent build", sub="sub")
         [first] = self.starts()
         database = self.home / ".local/share/opencode/opencode.db"
@@ -674,31 +674,31 @@ class AgentTests(RenameCase):
         by_hand = subprocess.Popen([sys.executable, str(self.root / "bin/opencode"), "-s", first["own"]], cwd=self.wt("old"), stdin=subprocess.PIPE,
                                    stdout=subprocess.DEVNULL, env=self.env)
         self.wait_for(lambda: len(self.starts()) == 2, "the one by hand")
-        self.assertIn(f"open in another OpenCode, process {by_hand.pid} too", self.dev("rename", "old", "new", "--yes", ok=False))
+        self.assertIn(f"open in another OpenCode, process {by_hand.pid} too", self.dev("wt", "rename", "old", "new", "--yes", ok=False))
         by_hand.kill()
         by_hand.communicate()
         (self.home / "starts.jsonl").write_text(json.dumps(first) + "\n")
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back([name], "proj/new")
         self.assertEqual((["-s", first["own"], "--agent", "build"], f"{self.wt('new')}/sub"), tuple(self.starts()[1][key] for key in ("args", "works")))
         self.assertEqual({(f"{self.wt('new')}/sub",)}, {*rows("SELECT directory FROM session")})
         self.assertEqual([], [*(self.home / ".local/share/dev-cli").glob("opencode-*")])
         (self.home / "noimport").touch()
         pane = self.live()[name]["labels"]["dev.pane"]
-        self.dev("rename", "new", "newest", "--yes")
+        self.dev("wt", "rename", "new", "newest", "--yes")
         screen = lambda: self.sh("tmux", "capture-pane", "-pJ", "-S", "-", "-t", pane).stdout
         self.wait_for(lambda: "no room. Its export is in" in screen(), "it to say so")
         [kept] = (self.home / ".local/share/dev-cli").glob("opencode-*")
         self.assertIn(f"cd {self.wt('newest')}/sub && opencode import {kept}/{first['own']}.json", screen())
         self.assertEqual((2, {}), (len(self.starts()), self.live()))
         (self.home / "noimport").unlink()
-        self.dev("rename", "newest", "new")
+        self.dev("wt", "rename", "newest", "new")
         self.start("new", "agy")
-        self.assertIn("have its commands run in the old one", self.dev("rename", "new", "newer", "--yes", ok=False))
+        self.assertIn("have its commands run in the old one", self.dev("wt", "rename", "new", "newer", "--yes", ok=False))
         self.assertEqual(3, len(self.starts()))
 
     def test_a_conversation_opened_elsewhere_as_the_agent_ends_is_not_opened_twice(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.start("old", "opencode")
         pane = next(iter(self.live().values()))["labels"]["dev.pane"]
         (self.root / "elsewhere/.dev").mkdir(parents=True)
@@ -715,16 +715,16 @@ def meet(method, given):
         self.assertEqual((2, {}), (len(self.starts()), self.live()))
 
     def test_agents_start_elsewhere_while_opencode_takes_its_conversation_along(self):
-        self.dev("old")
-        self.dev("other")
+        self.dev("wt", "open", "old")
+        self.dev("wt", "open", "other")
         name = self.start("old", "opencode")
         pane, slow = self.live()[name]["labels"]["dev.pane"], self.home / "slow"
         with contextlib.closing(sqlite3.connect(self.home / ".local/share/opencode/opencode.db")) as db, db:
             db.execute("INSERT INTO session VALUES ('ses_ofitsagent', 'Agent', ?, ?, 2)", [str(self.wt("old")), self.starts()[0]["own"]])
         slow.touch()
-        self.assertIn("OpenCode takes its session along first, which can take half a minute", self.dev("rename", "old", "new", "--yes"))
+        self.assertIn("OpenCode takes its session along first, which can take half a minute", self.dev("wt", "rename", "old", "new", "--yes"))
         self.wait_for(lambda: "reading 1 of 2 sessions, with those of its agents" in self.sh("tmux", "capture-pane", "-pJ", "-t", pane).stdout, "it to begin")
-        self.assertRegex(self.dev("ls", "-l"), r"\n  1\.0  dev, which starts opencode\n")
+        self.assertRegex(self.dev("wt", "ls", "-l"), r"\n  1\.0  dev, which starts opencode\n")
         self.start("other", "claude")
         self.assertNotIn(name, self.live())
         slow.unlink()
@@ -732,37 +732,37 @@ def meet(method, given):
         self.assertEqual(str(self.wt("new")), self.starts()[-1]["works"])
 
     def test_a_codex_started_with_the_command_dev_printed_is_no_hindrance_to_the_next_rename(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         name = self.start("old", "codex -s read-only")
         [first] = self.starts()
         self.quit(name)
         self.wait_for(lambda: not self.live(), "it to end")
         name = self.start("old", f"codex resume -C {self.wt('old')} {first['own']}")
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back([name], "proj/new")
         self.assertEqual((first["own"], str(self.wt("new"))), tuple(self.starts()[-1][key] for key in ("own", "cwd")))
 
     def test_an_agent_whose_turn_ended_in_an_error_waits_at_its_prompt(self):
         """As a Codex at its usage limit, of which herdr-core says error."""
-        self.dev("old")
+        self.dev("wt", "open", "old")
         name = self.start("old", "claude --model opus")
         self.sh("tmux", "send-keys", "-t", self.live()[name]["labels"]["dev.pane"], "limit", "Enter")
         self.wait_for(lambda: self.live()[name]["status"]["state"] == "error", "the error")
-        self.assertRegex(self.dev("ls", "-l"), r"proj-claude-\S+ +idle")
-        self.dev("rename", "old", "new", "--yes")
+        self.assertRegex(self.dev("wt", "ls", "-l"), r"proj-claude-\S+ +idle")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back([name], "proj/new")
 
     def stopped_taking_along(self, how, slow=False):
         """Rename old, with an OpenCode, to new, and stop the dev in its pane as it takes the session along; (its name, its pane).
         With slow, an opencode export that it left runs on."""
-        self.dev("old")
+        self.dev("wt", "open", "old")
         name = self.start("old", "opencode --agent build")
         pane, dev = self.live()[name]["labels"]["dev.pane"], agents.returns(self.live()[name])["pid"]
         (self.home / "slow").touch()
         other = self.home / ".local/share/dev-cli/opencode-kept"  # An export that dev told you of before is yours.
         other.mkdir()
         (other / f"{self.starts()[0]['own']}.json").touch()
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.wait_for(lambda: "takes its session along" in self.screen(pane), "it to begin")
         how(pane, dev)
         self.wait_for(lambda: self.sh("ps", "-o", "stat=", "-p", str(dev), check=False).returncode, "dev to be gone")
@@ -779,7 +779,7 @@ def meet(method, given):
         [first] = self.starts()
         self.wait_for(lambda: "you stopped it" in self.screen(pane), "it to say so")
         [line] = re.findall(r"^  cd \S+ && opencode (.*?) *$", self.screen(pane), re.M)
-        self.assertIn("to restore: 1 window, 1 agent", self.dev("ls", "-l"))
+        self.assertIn("to restore: 1 window, 1 agent", self.dev("wt", "ls", "-l"))
         self.start_agent(pane, kind=f"opencode {line}")
         self.assertEqual((first["own"], str(self.wt("new"))), tuple(self.starts()[-1][key] for key in ("own", "works")))
         self.assertNotIn("to restore", self.ls()["proj/new"]["state"])
@@ -788,12 +788,12 @@ def meet(method, given):
     def test_an_opencode_whose_dev_was_killed_on_the_way_is_offered_by_dev_branch(self):
         name, _ = self.stopped_taking_along(lambda pane, dev: os.kill(dev, signal.SIGKILL))
         [first] = self.starts()
-        self.assertIn("dev new has it go on", self.dev("old", ok=False))
+        self.assertIn("dev wt open new has it go on", self.dev("wt", "open", "old", ok=False))
         self.assertFalse(self.wt("old").exists())
-        self.assertIn("to restore: 1 window, 1 agent", self.dev("ls", "-l"))
-        self.assertIn("goes on with its conversation", self.dev("ls", "-l"))
+        self.assertIn("to restore: 1 window, 1 agent", self.dev("wt", "ls", "-l"))
+        self.assertIn("goes on with its conversation", self.dev("wt", "ls", "-l"))
         (self.home / ".profile").write_text(f"export PATH={self.root / 'bin'}:$PATH\n")
-        terminal = Terminal(self, sys.executable, str(DEV), "new")
+        terminal = Terminal(self, sys.executable, str(DEV), "wt", "open", "new")
         self.wait_for(lambda: "[Y/n]" in terminal.text(), "the question")
         self.assertEqual(1, terminal.text().count("goes on with its conversation"))
         terminal.type("\n")
@@ -807,7 +807,7 @@ def meet(method, given):
         self.start_agent(pane, kind="opencode")
         with contextlib.closing(sqlite3.connect(self.home / ".local/share/opencode/opencode.db")) as db:
             self.assertEqual([(str(self.wt("new")),)], db.execute("SELECT directory FROM session WHERE id = ?", [first["own"]]).fetchall())
-        self.assertIn("to restore: 1 window, 1 agent", self.dev("ls", "-l"))
+        self.assertIn("to restore: 1 window, 1 agent", self.dev("wt", "ls", "-l"))
 
     def test_an_opencode_export_that_a_killed_dev_left_is_waited_for(self):
         name, pane = self.stopped_taking_along(lambda pane, dev: os.kill(dev, signal.SIGKILL), slow=True)
@@ -826,7 +826,7 @@ def meet(method, given):
         self.assertEqual((2, str(self.wt("old"))), (len(self.starts()), where()))
         # One that does is waited for, as the agent is brought back.
         (self.home / ".profile").write_text(f"export PATH={self.root / 'bin'}:$PATH\n")
-        terminal = Terminal(self, sys.executable, str(DEV), "new")
+        terminal = Terminal(self, sys.executable, str(DEV), "wt", "open", "new")
         self.wait_for(lambda: "[Y/n]" in terminal.text(), "the question")
         self.assertIn("goes on with its conversation", terminal.text())
         terminal.type("\n")
@@ -837,7 +837,7 @@ def meet(method, given):
         self.assertEqual((session, str(self.wt("new"))), (self.starts()[-1]["own"], where()))
 
     def test_an_agent_that_starts_again_has_not_ended_by_the_time_another_can_start(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         real, slow = self.program, self.home / "slow"
         self.program = self.root / "slowly.py"  # A dev that follows its agent only once slow is gone.
         self.program.write_text(f"""import os, sys, time
@@ -875,7 +875,7 @@ rename.finish = after""", "old", "new")
         slow.unlink()
 
     def test_ctrl_c_right_after_the_yes_says_what_became_of_the_agents(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         names = [self.start("old", "claude"), self.start("old", "codex")]
         said = self.meeting("""import signal
 def meet(method, given):
@@ -885,25 +885,25 @@ def meet(method, given):
         self.assertIn("nothing is renamed: you stopped it", said.stderr)
         self.assertIn("start again in their panes", said.stderr)
         self.back(names, "proj/old")
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back(names, "proj/new")
 
     def test_a_terminal_that_a_killed_tmux_left_raw_takes_the_answer(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         name = self.start("old", "claude")
-        terminal = Terminal(self, "/bin/sh", "-c", f"stty -icrnl -isig -icanon -echo -opost; exec {sys.executable} {DEV} rename old new")
+        terminal = Terminal(self, "/bin/sh", "-c", f"stty -icrnl -isig -icanon -echo -opost; exec {sys.executable} {DEV} wt rename old new")
         self.wait_for(lambda: "[y/N]" in terminal.text(), "the question")
         terminal.type("y\r")
         self.back([name], "proj/new")
 
     def test_you_are_asked_once_with_what_each_agent_shows(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         (self.wt("old") / ".venv").mkdir()
         (self.wt("old") / ".venv/pyvenv.cfg").touch()
         name = self.start("old", "claude --verbose")
         self.sh("herdr-core", "send", name, "a draft of mine", env=self.hc_env())
         self.back([name], "proj/old")
-        run = lambda: self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"), f"{sys.executable} {DEV} rename new", "Enter")
+        run = lambda: self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"), f"{sys.executable} {DEV} wt rename new", "Enter")
         screen = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", self.pane_of("proj/old")).stdout
         before = self.state()
         run()
@@ -928,11 +928,11 @@ def meet(method, given):
         self.assert_named("new")
 
     def test_an_agent_without_a_conversation_yet_starts_a_new_one(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         (self.wt("old") / ".dev/fresh").touch()
         name = self.start("old", "claude --model opus")
         other = self.start("old", "codex --search")
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back([name, other], "proj/new")
         more = {one["kind"]: one["args"] for one in self.starts()[2:]}
         self.assertEqual((["--model", "opus"], ["--search"]), (more["claude"], more["codex"][3:]))
@@ -940,15 +940,15 @@ def meet(method, given):
     def test_a_codex_whose_title_you_set_comes_back_by_the_name_there(self):
         if sys.platform == "darwin":
             self.skipTest("only Linux tells what a Codex has loaded")
-        self.dev("old")
+        self.dev("wt", "open", "old")
         name = self.start("old", """codex -c 'tui.terminal_title=["thread-name"]'""")
         self.assertNotIn("...", self.live()[name]["title"])
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back([name], "proj/new")
         self.assertEqual([self.starts()[0]["own"]] * 2, [one["own"] for one in self.starts()])
 
     def test_a_claude_whose_screen_may_show_another_conversation_is_not_taken_back_to_the_first(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         name = self.start("old", "claude")
         pid, own = self.live()[name]["pid"], self.starts()[0]["own"]
         record = self.home / f".claude/sessions/{pid}.json"
@@ -967,12 +967,12 @@ def meet(method, given):
             record.write_text(json.dumps({**had, "procStart": str(int(ticks) - 1)}))
             self.assertNotIn(own, self.refused("old", "new", "--yes", says="which conversation it has"))
         record.write_text(json.dumps(had))
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back([name], "proj/new")
         self.assertEqual(own, self.starts()[1]["own"])
 
     def test_an_agent_that_cannot_come_back_refuses_with_the_way_on(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         name = self.start("old", "claude")
         send = lambda text: self.sh("herdr-core", "send", "--force", name, text, env=self.hc_env())
         state = lambda: agents.agent_word(self.live()[name])
@@ -991,44 +991,44 @@ def meet(method, given):
         self.sh("tmux", "send-keys", "-t", pane, f"export PATH={self.root / 'bin'}:$PATH; {sys.executable} {DEV} __attach {name}", "Enter")
         self.wait_for(lambda: not self.sh("pgrep", "-f", f"{self.root}/bin/herdr-core attach {name}$", check=False).returncode, "the attachment")
         self.refused("old", "new", "--yes", says="not in a pane any more")
-        self.dev("close", "-f", "old")
-        self.dev("old")
+        self.dev("wt", "close", "-f", "old")
+        self.dev("wt", "open", "old")
         unsure = self.start("old", "codex")
         self.sh("herdr-core", "send", unsure, "title Something else", env=self.hc_env())
         self.wait_for(lambda: self.live()[unsure].get("title") == "Something else", "the title")
         self.assertIn(f"-C {self.wt('new')} is to be added", self.refused("old", "new", "--yes", says="which conversation it has"))
-        self.dev("close", "-f", "old")
+        self.dev("wt", "close", "-f", "old")
         for line, says in (("agy", "have its commands run in the old one"), ("grok", "only Claude Code, Codex and OpenCode"), ("claude --new-thing", "was started with --new-thing"),
                            ("claude --add-dir ../old/sub", "an option that names"),
                            (f"claude --append-system-prompt 'look in {self.wt('old')} first'", "an option that names"),
                            (f"claude --add-dir {self.wt('old')}/sub", "an option that names")):
             with self.subTest(line):
-                self.dev("old")
+                self.dev("wt", "open", "old")
                 self.start("old", line)
                 self.refused("old", "new", "--yes", says=says)
-                self.dev("close", "-f", "old")
-        self.dev("old")
+                self.dev("wt", "close", "-f", "old")
+        self.dev("wt", "open", "old")
         other = self.start("old", "claude")
-        self.dev("two")
+        self.dev("wt", "open", "two")
         self.sh("tmux", "kill-session", "-t", f"={self.full('proj/old')}")
         self.git("worktree", "move", "-f", "-f", str(self.wt("old")), str(self.wt("aside")))
         self.git("branch", "-m", "old", "aside")
         self.refused("two", "old", "--yes", says="run on in proj/old")
         self.assertEqual([other], list(self.live()))
         self.silence_hc()
-        said = self.dev("rename", "two", "three", ok=False)
+        said = self.dev("wt", "rename", "two", "three", ok=False)
         self.assertIn("gives no answer", said)
         self.assertTrue(self.wt("two").exists())
 
     def test_an_agent_from_before_the_main_checkout_moved_refuses_and_runs_on(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         name = self.start("old", "claude")
         pid, moved = self.live()[name]["pid"], self.root / "moved"
         self.main.rename(moved)
         self.main = moved
-        self.dev("ls")  # Which has git find the worktrees again.
+        self.dev("wt", "ls")  # Which has git find the worktrees again.
         said = self.refused("old", "new", "--yes", says="the main checkout has moved since")
-        self.assertIn(f"after dev rename, claude --resume {self.starts()[0]['own']} goes on", said)
+        self.assertIn(f"after dev wt rename, claude --resume {self.starts()[0]['own']} goes on", said)
         self.back([name], "proj/old")
         self.assertEqual((pid, 1), (self.live()[name]["pid"], len(self.starts())))
         self.assertTrue(self.wt("old").exists() and not self.wt("new").exists())
@@ -1036,20 +1036,20 @@ def meet(method, given):
         self.quit(name)
         self.wait_for(lambda: not self.live(), "it to end")
         name = self.start("old", "claude")
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back([name], "proj/new")
 
     def test_an_agent_comes_back_where_git_names_the_worktree_by_a_relative_path(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.relative("old")
         name = self.start("old", "claude")
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back([name], "proj/new")
         self.assert_named("new")
         self.assertEqual([(self.starts()[0]["own"], str(self.wt(at))) for at in ("old", "new")], [(one["own"], one["cwd"]) for one in self.starts()])
 
     def test_one_stopped_where_git_names_the_worktree_by_a_relative_path_is_finished(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.relative("old")
         said = self.meeting("""def meet(method, given): pass
 def fails(*given):
@@ -1057,30 +1057,30 @@ def fails(*given):
 rename.rename_session = fails""", "old", "new")
         self.assertEqual(1, said.returncode, said.stdout + said.stderr)
         self.assertIn("not all is renamed: no session today", said.stderr)
-        self.assertIn("\n  dev rename old new\n", said.stderr)
+        self.assertIn("\n  dev wt rename old new\n", said.stderr)
         self.assertTrue(self.wt("new").exists() and not self.wt("old").exists())
-        self.assertIn("dev rename old new", self.dev("rm", "new", ok=False))
-        self.dev("rename", "old", "new")
+        self.assertIn("dev wt rename old new", self.dev("wt", "rm", "new", ok=False))
+        self.dev("wt", "rename", "old", "new")
         self.assert_named("new")
 
     def test_an_agent_whose_dev_is_the_panes_own_process_comes_back(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.sh("tmux", "new-window", "-d", "-t", f"={self.full('proj/old')}:", "-c", str(self.wt("old")),
                 f"PATH={shlex.quote(self.env['PATH'])} exec {sys.executable} {DEV} __agent claude")
         self.wait_for(lambda: [t for t in self.live().values() if agents.agent_word(t) == "idle"], "the agent")
         [name] = self.live()
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back([name], "proj/new")
         self.assertEqual(2, len(self.starts()))
 
     def test_ctrl_c_in_a_pane_that_waits_leaves_the_command(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.start("old", "claude --verbose 'fix it' --permission-mode plan")
         pane, ended, go = f"={self.full('proj/old')}:1", self.root / "ended", self.root / "go"
         screen = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", pane).stdout
         def stop():
             try:
-                self.wait_for(lambda: ended.exists() and "waiting for dev rename" in screen(), "the pane to wait")
+                self.wait_for(lambda: ended.exists() and "waiting for dev wt rename" in screen(), "the pane to wait")
                 self.sh("tmux", "send-keys", "-t", pane, "C-c")
                 self.wait_for(lambda: f"  claude --resume {self.starts()[0]['own']} --verbose --permission-mode plan" in [line.rstrip() for line in screen().splitlines()], "the command")
                 stopped.append(screen())
@@ -1103,7 +1103,7 @@ rename.finish = after""", "old", "new")
         self.assertEqual(1, len(self.starts()))
 
     def test_one_whose_pane_got_ctrl_c_before_nothing_was_renamed_is_not_said_to_come_back_for_certain(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.start("old", "claude --verbose")
         self.start("old", "claude")
         pane, shown = f"={self.full('proj/old')}:1", self.shown(min(self.live()))
@@ -1114,7 +1114,7 @@ def until(words):
     while words not in screen(): time.sleep(0.05)
 def meet(method, given):
     if method == "terminal.kill" and seen.count(method) == 2:
-        until("waiting for dev rename")
+        until("waiting for dev wt rename")
         subprocess.run(["tmux", "send-keys", "-t", {pane!r}, "C-c"])
         until("you stopped it")
         raise agents.HcDown()""", "old", "new")
@@ -1124,7 +1124,7 @@ def meet(method, given):
         self.assertEqual(2, len(self.starts()))
 
     def test_a_pane_says_that_herdr_core_is_gone(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         gone = self.root / "gone"
         program = self.silent_when(f"os.path.exists({str(gone)!r}) and method == 'terminal.list'", "raise agents.HcDown()")
         pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/old')}:", "-c", str(self.wt("old"))).stdout.strip()
@@ -1136,10 +1136,10 @@ def meet(method, given):
         self.quit(name)
         screen = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", pane).stdout
         self.wait_for(lambda: "was not started again" in screen(), "what it says")
-        self.assertIn("after dev rename: herdr-core, which the agents run in, is gone; by hand", screen())
+        self.assertIn("after dev wt rename: herdr-core, which the agents run in, is gone; by hand", screen())
 
     def test_an_agent_that_turns_to_work_meanwhile_stops_it_and_the_ended_one_comes_back(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         one, two = self.start("old", "claude"), self.start("old", "claude --verbose")
         shown = self.shown(one)
         said = self.meeting(f"""def meet(method, given):
@@ -1155,28 +1155,28 @@ def meet(method, given):
         self.assert_named("old")
         self.sh("herdr-core", "send", two, "rest", env=self.hc_env())
         self.back([one, two], "proj/old")
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back([one, two], "proj/new")
 
     def test_an_agent_that_does_not_start_again_leaves_the_command(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.start("old", "claude --verbose")
         own = self.starts()[0]["own"]
         code = KEEPS.replace('sys.exit("No conversation found")', "sys.exit(1)").replace("if back and not os.path.exists(log)", "if back")
         (self.root / "bin/claude").write_text(code)
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         pane = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", f"={self.full('proj/new')}:1").stdout
         self.wait_for(lambda: f"cd {self.wt('new')} && claude --resume {own} --verbose" in pane(), "the command")
 
     def test_killed_anywhere_the_same_command_finishes_it_with_one_agent_for_each_conversation(self):
-        self.dev("--from", "main", "one")
+        self.dev("wt", "open", "--from", "main", "one")
         names = [self.start("one", "claude"), self.start("one", "codex")]
         owns = {one["own"] for one in self.starts()}
         old, new, done, n, halfway, before = "one", "two", 0, -1, 0, 2
         while not done:
             n += 1
             with self.subTest(kill=n):
-                killed = self.sh(sys.executable, "-c", KILLED, str(n), str(DEV), "rename", old, new, "--yes", cwd=self.main, check=False)
+                killed = self.sh(sys.executable, "-c", KILLED, str(n), str(DEV), "wt", "rename", old, new, "--yes", cwd=self.main, check=False)
                 done = killed.returncode == 0
                 if killed.returncode not in (0, 9):
                     done = True  # Else it would go on for ever.
@@ -1188,10 +1188,10 @@ def meet(method, given):
                 self.wait_for(lambda: "Job" in str(self.live()[names[1]].get("title")), "a title")
                 if not done:
                     if stopped:
-                        for command in (["rm"], ["close"], []):
+                        for command in (["rm"], ["close"], ["open"]):
                             for name in (old, new):
-                                self.assertIn(f"dev rename {old} {new}", self.dev(*command, name, ok=False))
-                    self.dev("rename", old, new, "--yes")
+                                self.assertIn(f"dev wt rename {old} {new}", self.dev("wt", *command, name, ok=False))
+                    self.dev("wt", "rename", old, new, "--yes")
                 self.back(names, f"proj/{new}")
                 self.assert_named(new)
                 self.assertEqual("refs/heads/main", self.git("config", f"branch.{new}.devBase").stdout.strip())
@@ -1206,8 +1206,8 @@ def meet(method, given):
         self.assertGreater(halfway, 3, "and into what the next one has to finish")
 
     def halfway(self, old, new):
-        """A worktree old whose dev rename to new was stopped once the folder had moved, before git noted it; its commit."""
-        self.dev("--from", "main", old)
+        """A worktree old whose dev wt rename to new was stopped once the folder had moved, before git noted it; its commit."""
+        self.dev("wt", "open", "--from", "main", old)
         (self.wt(renames.ident(old)) / "first.txt").write_text(old)
         self.git("commit", "-qam", "ours", where=self.wt(renames.ident(old)))
         file, at, to = renames.notes_of(self.wt(renames.ident(old))), self.wt(renames.ident(old)), self.wt(renames.ident(new))
@@ -1224,7 +1224,7 @@ def meet(method, given):
                 self.git("update-ref", "-d", f"refs/heads/{old}")
                 if made:
                     self.git("update-ref", f"refs/heads/{new}", commit)
-                self.dev("rename", old, new)
+                self.dev("wt", "rename", old, new)
                 self.assert_named(renames.ident(new), new)
                 self.assertEqual(commit, self.git("rev-parse", new).stdout.strip())
                 self.assertEqual("refs/heads/main", self.git("config", f"branch.{new}.devBase").stdout.strip())
@@ -1235,25 +1235,25 @@ def meet(method, given):
             if gone:
                 self.git("update-ref", "-d", "refs/heads/old")
             self.git("branch", "-f", "new", "main")
-            self.assertIn("a branch new was made meanwhile", self.dev("rename", "old", "new", ok=False))
+            self.assertIn("a branch new was made meanwhile", self.dev("wt", "rename", "old", "new", ok=False))
             self.assertEqual("old", self.branch("new"))
         self.git("branch", "-D", "new")
         self.git("branch", "old", commit)
         self.git("switch", "-q", "-c", "third", where=self.wt("new"))
-        said = self.dev("rename", "old", "new", ok=False)
+        said = self.dev("wt", "rename", "old", "new", ok=False)
         self.assertIn("has third checked out", said)
         self.sh("sh", "-c", re.search("git -C .*", said)[0])
         # And one of the old name, once git has renamed it.
         self.git("branch", "-m", "old", "new")
         self.git("branch", "old", "main")
-        self.assertIn("a branch old was made meanwhile", self.dev("rename", "old", "new", ok=False))
+        self.assertIn("a branch old was made meanwhile", self.dev("wt", "rename", "old", "new", ok=False))
         self.git("branch", "-D", "old")
-        self.dev("rename", "old", "new")
+        self.dev("wt", "rename", "old", "new")
         self.assert_named("new")
         self.assertEqual(commit, self.git("rev-parse", "new").stdout.strip())
 
     def test_an_agent_that_ends_late_comes_back_and_one_that_may_not_be_ended_is_let_be(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         name = self.start("old", "claude")
         for n, (meet, says) in enumerate((("raise agents.HcSilent()", "gives no answer"), ("return {}", "has not ended in")), 2):
             with self.subTest(says):
@@ -1274,17 +1274,17 @@ def meet(method, given):
         self.assertIn("nothing is renamed: hc terminal.kill: no", said.stderr)
         self.assertNotIn("start again", said.stderr)
         self.assertEqual({}, self.notes("old"))
-        # dev close ends one that is noted for good.
+        # dev wt close ends one that is noted for good.
         self.meeting("""def meet(method, given):
             rename.ENDS = 0.5
             if method == "terminal.kill":
                 return {}""", "old", "new")
-        self.dev("close", "-f", "old")
+        self.dev("wt", "close", "-f", "old")
         time.sleep(1)
         self.assertEqual((3, []), (len(self.starts()), self.hc_live()))
 
     def test_killed_between_the_ends_of_two_agents_each_conversation_goes_on_once(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         names = [self.start("old", "claude"), self.start("old", "claude --verbose")]
         owns = [one["own"] for one in self.starts()]
         count = lambda: [[one["own"] for one in self.starts()].count(own) for own in owns]
@@ -1306,16 +1306,16 @@ def meet(method, given):
         self.back(names, "proj/old")
         (self.wt("old") / "first.txt").write_text("more")  # What you do in between stays.
         self.git("commit", "-qam", "between", where=self.wt("old"))
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back(names, "proj/new")
         self.assertEqual([2, 3], sorted(count()))
         self.assert_named("new")
         self.assertEqual("more", self.git("show", "new:first.txt").stdout)
 
     def test_an_agent_left_or_not_known_to_have_ended_has_its_whole_command_in_the_pane(self):
-        for leaves, silent, says in ((True, False, "was to end for dev rename"), (True, True, "gives no answer"), (False, True, "gives no answer")):
+        for leaves, silent, says in ((True, False, "was to end for dev wt rename"), (True, True, "gives no answer"), (False, True, "gives no answer")):
             with self.subTest(leaves=leaves, silent=silent):
-                self.dev("old")
+                self.dev("wt", "open", "old")
                 quiet = self.root / "quiet"
                 program = self.silent_when(f"os.path.exists({str(quiet)!r}) and method != 'terminal.get'")
                 pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/old')}:", "-c", str(self.wt("old"))).stdout.strip()
@@ -1331,29 +1331,29 @@ def meet(method, given):
                 self.assertIn(f"cd {self.wt('old')} && " + f"codex resume -C {self.wt('old')} {own} --search", screen())
                 self.assertEqual(before, len(self.starts()))
                 quiet.unlink(missing_ok=True)
-                self.dev("close", "-f", "old")
+                self.dev("wt", "close", "-f", "old")
 
     def test_a_long_prompt_or_option_stops_no_agent_and_the_prompt_is_not_kept(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         (self.root / "long").write_text("prompt " * 15000)
         prompted = self.start("old", f"claude --verbose \"$(cat {self.root / 'long'})\"")
         valued = self.start("old", f"claude --append-system-prompt \"$(cat {self.root / 'long'})\"")
         self.assertEqual(["--verbose"], json.loads(self.live()[prompted]["labels"]["dev.again"])["args"])
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.back([prompted, valued], "proj/new")
         self.assertEqual([105000], [len(one["args"][-1]) for one in self.starts()[2:] if "--append-system-prompt" in one["args"]])
 
     def test_an_agent_started_once_a_rename_was_stopped_comes_back_too(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.meeting("def meet(method, given): pass\nrename.rename_branch = lambda *given: os._exit(9)", "old", "new")
         name = self.start_agent(self.pane_of("proj/old"))
-        self.dev("rename", "old", "new")
-        self.dev("rename", "new", "newer", "--yes")
+        self.dev("wt", "rename", "old", "new")
+        self.dev("wt", "rename", "new", "newer", "--yes")
         self.back([name], "proj/newer")
         self.assertEqual(2, len(self.starts()))
 
     def test_a_name_that_the_agent_itself_has_already_starts_no_second(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         program = self.silent_when('method == "terminal.run"', "real(method, **given); raise agents.HcRefused(method, {'data': {'kind': 'name_taken'}})")
         self.sh("tmux", "send-keys", "-t", self.pane_of("proj/old"), f"export PATH={self.root / 'bin'}:$PATH; {program} __agent claude", "Enter")
         self.wait_for(lambda: self.live() and self.starts(), "it")
@@ -1361,11 +1361,11 @@ def meet(method, given):
         self.assertEqual((1, 1), (len(self.live()), len(self.starts())))
 
     def test_what_git_began_while_the_question_was_open_stops_it(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.start("old", "claude")
         pane = self.pane_of("proj/old")
         screen = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", pane).stdout
-        self.sh("tmux", "send-keys", "-t", pane, f"{sys.executable} {DEV} rename old new", "Enter")
+        self.sh("tmux", "send-keys", "-t", pane, f"{sys.executable} {DEV} wt rename old new", "Enter")
         self.wait_for(lambda: "[y/N]" in screen(), "the question")
         self.git("bisect", "start", where=self.wt("old"))
         self.sh("tmux", "send-keys", "-t", pane, "y", "Enter")
@@ -1373,17 +1373,17 @@ def meet(method, given):
         self.assertEqual(1, len(self.starts()))
 
     def test_whose_the_conversations_are_is_kept_when_the_stores_have_none(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.start("old", "claude")
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.wait_for(lambda: len(self.starts()) == 2, "the agent")
-        self.dev("close", "-f", "new")
+        self.dev("wt", "close", "-f", "new")
         self.sh("rm", "-r", str(self.home / ".claude"))
-        self.dev("rm", "new")
+        self.dev("wt", "rm", "new")
         self.assertEqual([self.starts()[0]["own"]], renames.read_notes(self.archives("new")[-1] / "sessions/dev-rename")["conversations"])
 
     def test_a_start_whose_answer_is_late_is_not_repeated(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         late = self.root / "late.py"
         for raises, says, live in (("real(method, **given)", "", 1), ("None", "gives no answer", 0)):
             with self.subTest(live=live):
@@ -1400,12 +1400,12 @@ def meet(method, given):
                 self.assertIn(says, screen())
                 self.assertEqual(not live, "dev __attach dev-claude-" in screen())
                 self.assertEqual(("x", live, live), ((self.root / "runs").read_text(), len(self.starts()), len(self.live())), screen())
-                self.dev("close", "-f", "old")
-                self.dev("old")
+                self.dev("wt", "close", "-f", "old")
+                self.dev("wt", "open", "old")
                 (self.home / "starts.jsonl").unlink(missing_ok=True)
 
     def test_an_agent_started_during_a_rename_comes_back_after_the_next(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         pane = self.pane_of("proj/old")
         go, typed = self.root / "go", self.root / "typed"
         def type_it():
@@ -1428,40 +1428,40 @@ rename.rename_session = after""", "old", "new")
         [name] = self.live()
         self.back([name], "proj/new")
         self.assertEqual(str(self.wt("new")), self.starts()[0]["pwd"])
-        self.dev("rename", "new", "newer", "--yes")
+        self.dev("wt", "rename", "new", "newer", "--yes")
         self.back([name], "proj/newer")
         self.assertEqual((2, 1), (len(self.starts()), len({one["own"] for one in self.starts()})))
 
     def test_an_agent_in_a_shell_that_a_shell_runs_comes_back_there(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         pane = self.type_in_new_window("proj/old", "bash --norc", cwd=self.wt("old"))
         self.assertTrue(pane)
         name = self.start_agent(f"={self.full('proj/old')}:1", kind="claude")
-        self.assertIn("start again", self.dev("rename", "old", "new", "--yes"))
+        self.assertIn("start again", self.dev("wt", "rename", "old", "new", "--yes"))
         self.back([name], "proj/new")
         self.assertEqual(2, len(self.starts()))
 
     def test_while_the_question_is_open_another_dev_goes_on(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         name = self.start("old", "claude")
         pane = self.pane_of("proj/old")
         screen = lambda: self.sh("tmux", "capture-pane", "-p", "-J", "-t", pane).stdout
-        self.sh("tmux", "send-keys", "-t", pane, f"{sys.executable} {DEV} rename old new", "Enter")
+        self.sh("tmux", "send-keys", "-t", pane, f"{sys.executable} {DEV} wt rename old new", "Enter")
         self.wait_for(lambda: "[y/N]" in screen(), "the question")
         self.assertIn("goes back to what it was started", screen().replace("\n", " "))
-        self.assertNotIn("waiting", self.dev("old"))
-        self.dev("--from", "main", "new")  # Which takes the name.
+        self.assertNotIn("waiting", self.dev("wt", "open", "old"))
+        self.dev("wt", "open", "--from", "main", "new")  # Which takes the name.
         self.sh("tmux", "send-keys", "-t", pane, "y", "Enter")
         self.wait_for(lambda: "there is a branch new already" in screen(), "the answer")
         self.assertEqual(([name], 1), ([*self.live()], len(self.starts())))
         self.assert_named("old")
 
     def test_what_a_stopped_rename_left_is_neither_opened_twice_nor_closed(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.start("old", "claude")
         self.meeting("def meet(method, given): pass\nrename.rename_branch = lambda *given: os._exit(9)", "old", "new")
         self.wait_for(lambda: len(self.live()) == 1 and len(self.starts()) == 2, "the agent")
-        sessions, finish = self.sessions(), "dev rename old new"
+        sessions, finish = self.sessions(), "dev wt rename old new"
         fzf = self.root / "bin/fzf"
         fzf.write_text("#!/bin/sh\ngrep proj/new\n")
         fzf.chmod(0o755)
@@ -1471,53 +1471,53 @@ rename.rename_session = after""", "old", "new")
             from cli.overview import session_of
             print(session_of({{"repo": "proj", "name": "proj/new", "label": {label!r}, "folder": {str(self.wt("new"))!r}, "main": False, "listed": True}}))"""
         self.assertIn(finish, self.dev(ok=False, tty=True))
-        self.assertIn(finish, self.dev("proj/new", cwd=self.root, ok=False))
+        self.assertIn(finish, self.dev("wt", "open", "proj/new", cwd=self.root, ok=False))
         self.assertIn(finish, self.sh(sys.executable, "-c", overview("old"), check=False).stderr)
         self.assertIn(finish, self.sh(sys.executable, "-c", overview("detached 1"), check=False).stderr)
         for name, where in (("old", self.main), ("new", self.main), ("proj/old", self.root)):
-            self.assertIn(finish, self.dev("close", "-f", name, cwd=where, ok=False))
+            self.assertIn(finish, self.dev("wt", "close", "-f", name, cwd=where, ok=False))
         self.assertEqual((sessions, 1), (self.sessions(), len(self.live())))
-        self.dev("rename", "old", "new")
+        self.dev("wt", "rename", "old", "new")
         self.assert_named("new")
         self.assertEqual(1, len([one for one in self.sessions() if one.endswith(("proj/old", "proj/new"))]))
 
     def test_one_stopped_before_the_folder_moved_leaves_the_worktree_to_you(self):
         stop = lambda name: self.assertEqual(9, self.meeting("def meet(method, given): pass\nrename.finish = lambda *given: os._exit(9)", name, "new").returncode)
-        self.dev("gone")
+        self.dev("wt", "open", "gone")
         stop("gone")
         self.sh("rm", "-r", str(self.wt("gone")))
-        self.dev("rm", "gone")
-        self.dev("old")
+        self.dev("wt", "rm", "gone")
+        self.dev("wt", "open", "old")
         stop("old")
         self.git("switch", "-q", "-c", "other", where=self.wt("old"))
-        self.assertIn("has other checked out", self.dev("rename", "old", "new", ok=False))
-        self.dev("rename", "other", "new")
+        self.assertIn("has other checked out", self.dev("wt", "rename", "old", "new", ok=False))
+        self.dev("wt", "rename", "other", "new")
         self.assert_named("new")
-        self.dev("rm", "new")
+        self.dev("wt", "rm", "new")
 
     def test_what_a_stopped_restore_left_is_whose_it_was_until_it_is_taken_over(self):
-        self.dev("old")
+        self.dev("wt", "open", "old")
         self.start("old", "claude")
-        self.dev("rename", "old", "new", "--yes")
+        self.dev("wt", "rename", "old", "new", "--yes")
         self.wait_for(lambda: len(self.starts()) == 2, "the agent")
         own = self.starts()[0]["own"]
-        self.dev("close", "-f", "new")
-        self.dev("rm", "new")
+        self.dev("wt", "close", "-f", "new")
+        self.dev("wt", "rm", "new")
         code = f"""if True:
             import os, sys
             sys.path.insert(0, {str(DEV.parent)!r})
             from cli import archive, main
             move = archive.shutil.move
             archive.shutil.move = lambda *given: (move(*given), os._exit(9))
-            sys.argv = ["dev", "new"]
+            sys.argv = ["dev", "wt", "open", "new"]
             main.start()"""
-        self.dev("--from", "main", "old")
+        self.dev("wt", "open", "--from", "main", "old")
         stopped = self.sh(sys.executable, "-c", code, cwd=self.main, check=False)
         self.assertEqual(9, stopped.returncode, stopped.stderr)
         self.assertEqual([own], renames.read_notes(self.wt("new") / ".dev/sessions/dev-rename")["conversations"])
-        self.dev("rm", "old")
+        self.dev("wt", "rm", "old")
         self.assertFalse(any((one / "sessions/claude").exists() for one in self.archives("old")))
-        self.dev("new")
+        self.dev("wt", "open", "new")
         self.assertEqual([own], self.notes("new")["conversations"])
         self.assertFalse((self.wt("new") / ".dev/sessions/dev-rename").exists())
 
@@ -1525,26 +1525,26 @@ rename.rename_session = after""", "old", "new")
         for order in (("new", "old"), ("old", "new")):
             with self.subTest(order=order):
                 (self.home / "starts.jsonl").unlink(missing_ok=True)
-                self.dev("old")
+                self.dev("wt", "open", "old")
                 for kind in ("claude", "codex"):
                     self.start("old", kind)
                 self.start("old", "claude", sub=".dev/sub")
-                self.dev("rename", "old", "new", "--yes")
+                self.dev("wt", "rename", "old", "new", "--yes")
                 self.wait_for(lambda: len(self.starts()) == 6, "the agents")
                 before = {one["own"] for one in self.starts()}
                 self.start("new", "claude --verbose")
                 self.start("new", "codex --search")
                 mine = {one["own"] for one in self.starts()}
-                self.dev("old")
+                self.dev("wt", "open", "old")
                 self.start("old", "claude --brief")
                 self.start("old", "codex --oss")
                 theirs = {one["own"] for one in self.starts()} - mine
                 self.assertEqual((3, 5, 2), (len(before), len(mine), len(theirs)))
                 for name in ("old", "new"):
-                    self.dev("close", "-f", name)
+                    self.dev("wt", "close", "-f", name)
                     self.wait_for(lambda: not [t for t in self.hc_live() if t["labels"]["dev.session"] == f"proj/{name}"], "them to end")
                 for name in order:
-                    self.dev("rm", name)
+                    self.dev("wt", "rm", name)
                 for name, owns in (("old", theirs), ("new", mine)):
                     sessions = self.archives(name)[-1] / "sessions"
                     index = (sessions / "index.txt").read_text()
@@ -1555,11 +1555,11 @@ rename.rename_session = after""", "old", "new")
                     self.assertIn(f"  codex resume -C {at} {one['own']}\n" if one["kind"] == "codex" else
                                   f"  cd {at} && claude --resume {one['own']}\n" if ".dev/sub" in at else f"  claude --resume {one['own']}\n", index)
                 # Restored, it still has them, and the other still does not.
-                self.dev("new")
+                self.dev("wt", "open", "new")
                 self.assertEqual(before, {*self.notes("new")["conversations"]})
-                self.dev("old")
-                self.dev("rm", "old")
-                self.dev("rm", "new")
+                self.dev("wt", "open", "old")
+                self.dev("wt", "rm", "old")
+                self.dev("wt", "rm", "new")
                 self.assertEqual(mine, {own for own in mine | theirs if own in (self.archives("new")[-1] / "sessions/index.txt").read_text()})
                 self.sh("rm", "-rf", *map(str, (self.home / ".claude", self.home / ".codex", self.home / ".local/share/dev-cli/archive")))
 

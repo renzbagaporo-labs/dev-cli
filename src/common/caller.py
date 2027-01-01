@@ -1,4 +1,4 @@
-"""Who runs dev, an agent or you: for dev share, dev tell and dev mcp."""
+"""Who runs dev, an agent or you: for dev web share, dev agent tell and dev agent mcp."""
 
 import contextlib
 import os
@@ -13,14 +13,14 @@ from common.sessions import dev_sessions
 
 
 def for_agent():
-    """Whether dev does what an agent asked of dev mcp, which runs outside the agent's sandbox, so that what the agent may
+    """Whether dev does what an agent asked of dev agent mcp, which runs outside the agent's sandbox, so that what the agent may
     not reach is for dev to refuse."""
     return bool(os.environ.get("DEV_MCP"))
 
 
-def agents():
+def agents(looks=False):
     """The running agents dev started, as live_agents has them."""
-    return [agent for found in live_agents(Titles()).values() for agent in found if agent["ref"]]
+    return [agent for found in live_agents(Titles(), looks=looks).values() for agent in found if agent["ref"]]
 
 
 def under():
@@ -62,7 +62,7 @@ def caller(others=None):
         with contextlib.suppress(Fail):
             others = agents()
     me = next((a for a in others or () if own and a["id"] == own), None)
-    # What dev mcp runs is an agent's, also when nothing tells of what kind.
+    # What dev agent mcp runs is an agent's, also when nothing tells of what kind.
     in_hc = os.environ.get("HC_TERMINAL_ID") and os.environ.get("HC_SOCKET") == str(HC_SOCKET)
     if not (me or kind or in_hc or for_agent()):
         return None
@@ -95,7 +95,7 @@ def works_in(me):
 
 
 def pane():
-    """The tmux window.pane dev runs in, as dev ls -l lists it, or ""."""
+    """The tmux window.pane dev runs in, as dev wt ls -l lists it, or ""."""
     if not os.environ.get("TMUX_PANE"):
         return ""
     return tmux("display-message", "-p", "-t", os.environ["TMUX_PANE"], "#{window_index}.#{pane_index}",
@@ -103,7 +103,7 @@ def pane():
 
 
 def within(me):
-    """The folders the caller may have files sent from by the tools of dev mcp: that of its open session, where it is certain
+    """The folders the caller may have files sent from by the tools of dev agent mcp: that of its open session, where it is certain
     which agent it is, and the one for temporary files. None for any, in a shell."""
     if not for_agent():
         return None

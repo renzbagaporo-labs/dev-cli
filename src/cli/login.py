@@ -1,4 +1,4 @@
-"""dev login: the password the pages in the browser ask for, and the devices that need not give it."""
+"""dev web password and dev web devices: the password the pages in the browser ask for, and the devices that need not give it."""
 
 import getpass
 import sys
@@ -8,20 +8,11 @@ from common.runtime import Fail
 from common.sharing import base_url, share_config
 
 
-def cmd_login(off, devices, forgotten):
+def cmd_password(off):
     if off:
         go_without()
         return print(f"dev: the pages open without a password now: anyone who can reach port {share_config()[1]} of this machine gets a "
-                     "terminal as you. dev login sets a password again")
-    if devices:
-        found = sorted(({} if closed() else listed(stored())).values(), key=lambda one: (one["name"].casefold(), one["id"]))
-        width = max((len(one["name"]) for one in found), default=0)
-        return print("\n".join(f"{one['name']:<{width}}  since {one['since']}  {one['id']}" for one in found) or
-                     "dev: no device is approved")
-    if forgotten is not None:
-        name = forget(forgotten)["name"]
-        return print(f"dev: {name} is forgotten, and its terminals end. A browser on it that signed in without the tick stays "
-                     "signed in; another password signs out every one")
+                     "terminal as you. dev web password sets a password again")
     if sys.stdin.isatty():
         password = getpass.getpass("New password for dev's pages: ")
         if password != getpass.getpass("Again: "):
@@ -34,3 +25,15 @@ def cmd_login(off, devices, forgotten):
         print(f"dev: password set; every browser signs in with it, on every device, at {base_url()}/")
     else:
         print("dev: that is the password already")
+
+
+def cmd_devices():
+    found = sorted(({} if closed() else listed(stored())).values(), key=lambda one: (one["name"].casefold(), one["id"]))
+    width = max((len(one["name"]) for one in found), default=0)
+    print("\n".join(f"{one['name']:<{width}}  since {one['since']}  {one['id']}" for one in found) or "dev: no device is approved")
+
+
+def cmd_forget(device):
+    name = forget(device)["name"]
+    print(f"dev: {name} is forgotten, and its terminals end. A browser on it that signed in without the tick stays "
+          "signed in; another password signs out every one")

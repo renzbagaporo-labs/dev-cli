@@ -1001,7 +1001,7 @@ class RunningTests(InstallCase):
     def test_an_update_with_a_server_an_agent_and_an_upload_active(self):
         self.real_herdr()
         self.installed()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         self.start_agent(self.pane_of("proj/feat"))
         [agent], hc, server = self.hc_live(), self.hc_pid(), self.server_pid()
         self.assertIn(str(self.releases / "v1/herdr-core"), self.command(hc))
@@ -1030,7 +1030,7 @@ class RunningTests(InstallCase):
         # The same process holds the same lock and port, and nobody saw it gone.
         self.assertEqual(server, self.server_pid())
         self.assertEqual({"pid": server, "port": self.port}, json.loads((self.data / "share/server.json").read_text()))
-        self.dev("share", cwd=self.wt("feat"))
+        self.dev("web", "url", cwd=self.wt("feat"))
         self.assertEqual(server, self.server_pid())
         self.assertEqual([], wrong)
         # The agent and its server went on, and take the new release's herdr-core.
@@ -1055,7 +1055,7 @@ class RunningTests(InstallCase):
         self.wait_for(lambda: "<title>dev v3</title>" in self.index(), "the third release")
         self.assertEqual((server, agent["pid"], hc), (self.server_pid(), self.hc_live()[0]["pid"], self.hc_pid()))
         # The end is as ever: the last session closed, both servers go.
-        self.dev("close", "-f", "feat")
+        self.dev("wt", "close", "-f", "feat")
         self.wait_for(lambda: self.server_pid() is None, "the share server to end")
         self.wait_for(lambda: not self.command(hc), "herdr-core's server to end")
 
@@ -1070,7 +1070,7 @@ class RunningTests(InstallCase):
     def refused(self, broken):
         """The server serves on when the next release's file broken is no Python."""
         self.installed()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         server = self.server_pid()
         self.release("v2", lambda src: (src / broken).write_text("this is not python\n"))
         self.update()
@@ -1085,7 +1085,7 @@ class RunningTests(InstallCase):
     @real_server
     def test_a_release_that_fails_once_it_took_over_leaves_dev_able_to_start_one(self):
         self.installed()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         server = self.server_pid()
 
         def spoil(src):
@@ -1095,14 +1095,14 @@ class RunningTests(InstallCase):
         self.release("v2", spoil)
         self.update()
         self.wait_for(lambda: self.server_pid() is None, "the server to fail")
-        self.dev("share", cwd=self.wt("feat"))
+        self.dev("web", "url", cwd=self.wt("feat"))
         self.assertNotIn(self.server_pid(), (None, server))
         self.assertIn("<title>dev v2</title>", self.index())
 
     @real_server
     def test_an_upload_begun_during_the_check_is_finished_first(self):
         self.installed()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         server, gate = self.server_pid(), self.root / "gate"
         gate.touch()
 
@@ -1152,7 +1152,7 @@ class RunningTests(InstallCase):
     def test_a_server_from_a_checkout_stays_on_it(self):
         self.release("v1")
         self.install()
-        self.dev("feat")
+        self.dev("wt", "open", "feat")
         server = self.server_pid()
         time.sleep(5)  # A look or more.
         self.assertEqual(server, self.server_pid())

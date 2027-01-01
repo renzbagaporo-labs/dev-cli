@@ -204,7 +204,7 @@ class DevCase(unittest.TestCase):
             kept = lock.open("a")
             self.addCleanup(kept.close)
             fcntl.flock(kept, fcntl.LOCK_EX)
-        # The pages open without a password, as after dev login --off.
+        # The pages open without a password, as after dev web password --off.
         (config := self.home / ".config/dev-cli").mkdir(parents=True, exist_ok=True)
         (config / "password").write_text("off\n")
         for bare in ("origin.git", "upstream.git"):
@@ -272,8 +272,8 @@ class DevCase(unittest.TestCase):
         return result.stdout + result.stderr
 
     def login(self, password):
-        """dev login with password on standard input, as a setup program gives it."""
-        return self.sh(sys.executable, str(self.program), "login", given=password).stdout
+        """dev web password with password on standard input, as a setup program gives it."""
+        return self.sh(sys.executable, str(self.program), "web", "password", given=password).stdout
 
     def commit(self, where, message):
         path = self.root / where
@@ -303,8 +303,8 @@ class DevCase(unittest.TestCase):
         return self.full(name) is not None
 
     def ls(self, *flags, **kwargs):
-        """dev ls as {worktree: {key, worktree, branch, age, [size, .dev,] state}}, read by the header's columns."""
-        out = self.dev("ls", *flags, **kwargs).split("\n\n")[0]
+        """dev wt ls as {worktree: {key, worktree, branch, age, [size, .dev,] state}}, read by the header's columns."""
+        out = self.dev("wt", "ls", *flags, **kwargs).split("\n\n")[0]
         head, *lines = [line for line in out.splitlines() if not line.startswith("dev: ")]
         titles = [title for title in ("KEY", "WORKTREE", "BRANCH", "AGE", "SIZE", ".DEV", "STATE") if title in head]
         starts = [head.index(title) for title in titles]

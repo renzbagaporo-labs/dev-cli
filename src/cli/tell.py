@@ -1,4 +1,4 @@
-"""dev tell: a message to an agent, from the agent dev runs under or from you."""
+"""dev agent tell: a message to an agent, from the agent dev runs under or from you."""
 
 import contextlib
 import html
@@ -91,14 +91,14 @@ def find(others, past, wanted, me, place):
 
 
 def renamed(wanted):
-    """What to say of wanted when it is what a worktree of this repository was called before a dev rename, "" else."""
+    """What to say of wanted when it is what a worktree of this repository was called before a dev wt rename, "" else."""
     with contextlib.suppress(Fail, OSError):
         if main := main_checkout(repair=False):
             for file, folder in all_notes(main):
                 notes = read_notes(file)
                 had = {*notes.get("names", []), *(name for old in notes.get("folders", []) for name in (Path(old).name, session(main, old)))}
                 if wanted in had and wanted not in (Path(folder).name, session(main, folder)):
-                    return f": {wanted} is {session(main, folder)} since a dev rename"
+                    return f": {wanted} is {session(main, folder)} since a dev wt rename"
     return ""
 
 
@@ -143,7 +143,7 @@ def checked(message, what="message", sent="sent"):
 def to_answer(agent):
     """How one agent sends another, agent, a message."""
     return (f"To answer: the tool tell of dev-cli, to {agent['ref']}. Only without that tool, in single quotes: "
-            f"dev tell {agent['ref']} -- '<message>'")
+            f"dev agent tell {agent['ref']} -- '<message>'")
 
 
 def letter(message, me, paths):
@@ -151,7 +151,7 @@ def letter(message, me, paths):
     where = f" in {me['worktree']}" if me and me["worktree"] else ""
     kind = KINDS.get(me["kind"], me["kind"] or "program") if me else ""
     if not me:
-        name = whole = "the developer, by dev tell in a shell"
+        name = whole = "the developer, by dev agent tell in a shell"
         end = []
     elif me.get("ref"):
         name, whole = me["name"], f"{named(me)}, another agent, {kind}{where}"
@@ -372,7 +372,7 @@ def to_send(files, me, sent="sent"):
 
 
 def put_files(files, sources, folder, note, **entry):
-    """Put the files, open as sources, in the worktree at folder, as dev share does with entry; their paths there."""
+    """Put the files, open as sources, in the worktree at folder, as dev web share does with entry; their paths there."""
     paths = []
     for file, src in zip(files, sources):
         try:

@@ -42,7 +42,7 @@ class SkillTests(unittest.TestCase):
         config = self.home / ".config/dev-cli/share.json"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text(json.dumps({"url": url, "port": port}))
-        (config.parent / "password").write_text("off\n")  # As after dev login --off.
+        (config.parent / "password").write_text("off\n")  # As after dev web password --off.
 
     def bash(self, script, cwd=None):
         result = subprocess.run(["bash", "-c", script], cwd=cwd or self.repo, env=self.env,
@@ -52,10 +52,10 @@ class SkillTests(unittest.TestCase):
 
     def test_the_skills_commands_share_a_file_and_find_it_in_the_log(self):
         self.configure("", 18765)
-        self.assertEqual("http://198.51.100.23:18765/proj/\n", self.bash("dev share"))
+        self.assertEqual("http://198.51.100.23:18765/proj/\n", self.bash("dev web url"))
         skill = (SRC / "install/dev-share.SKILL.md").read_text(encoding="utf-8")
         tail, share = re.findall(r"```bash\n(.*?)\n```", skill, re.DOTALL)
-        # Showing something: dev share <file> -m <note>, the link printed.
+        # Showing something: dev web share <file> -m <note>, the link printed.
         (self.repo / "plot.png").write_bytes(b"png")
         link = self.bash(share.replace("<file>", "plot.png").replace("<what it is, in a line>", "the plot"))
         self.assertRegex(link, r"^http://198\.51\.100\.23:18765/proj/#\d{8}-\d{6}-plot\.png\n$")
@@ -67,7 +67,7 @@ class SkillTests(unittest.TestCase):
 
     def test_a_share_url_replaces_the_address_in_links(self):
         self.configure("https://share.example.test/", 8765)
-        self.assertEqual("https://share.example.test/proj/\n", self.bash("dev share"))
+        self.assertEqual("https://share.example.test/proj/\n", self.bash("dev web url"))
 
 
 if __name__ == "__main__":
