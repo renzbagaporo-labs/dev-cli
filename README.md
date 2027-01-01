@@ -71,7 +71,7 @@ Install for the current user from GitHub Releases:
 ```bash
 curl -fsSL \
   https://github.com/renzbagaporo-labs/dev-cli/releases/latest/download/dev-install \
-  | python3 -
+  | python3 -I -
 ```
 
 While the repository is private, GitHub gives its releases only for a token with read access to the contents of `renzbagaporo-labs/dev-cli`. With [`gh`](https://cli.github.com) signed in (`gh auth login`), install with:
@@ -80,7 +80,7 @@ While the repository is private, GitHub gives its releases only for a token with
 gh release download \
   --repo renzbagaporo-labs/dev-cli \
   --pattern dev-install --output - \
-  | python3 -
+  | python3 -I -
 ```
 
 Without `gh`, put a token in `~/.config/dev-cli/github-token`: run this, paste the token, and press Enter and Ctrl-D:
@@ -100,12 +100,12 @@ awk 'NF {print "Authorization: Bearer " $1; exit}' \
   | curl -fsSL -H @- \
   -H 'Accept: application/vnd.github.raw+json' \
   https://api.github.com/repos/renzbagaporo-labs/dev-cli/contents/src/dev-install \
-  | python3 -
+  | python3 -I -
 ```
 
 Only `dev-install`, and `dev update`, which runs it, look for the token; everything else `dev` does works without one. [docs/reference.md](docs/reference.md#a-private-repository) says where they look.
 
-Where a release is installed already, each of these commands leaves it as it is and removes a pin. To go to the latest release with one, as when the installed `dev update` cannot, end it with `python3 - --update` in place of `python3 -`. That refuses while a release is pinned; the command as it stands removes the pin first.
+Where a release is installed already, each of these commands leaves it as it is and removes a pin. To go to the latest release with one, as when the installed `dev update` cannot, end it with `python3 -I - --update` in place of `python3 -I -`. That refuses while a release is pinned; the command as it stands removes the pin first.
 
 `dev-install` installs the release under `~/.local/share/dev-cli/releases/<tag>/`, symlinks `~/.local/bin/dev`, downloads the pinned `herdr-core` binary (prebuilt for `linux-x86_64`, `linux-aarch64`, `macos-x86_64`, and `macos-aarch64`; on other platforms `dev` works without it), and writes bash completion and the `dev-share` agent skill.
 

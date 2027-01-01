@@ -221,8 +221,9 @@ class InstallTests(InstallCase):
 
     def test_the_installer_runs_from_its_text_alone(self):
         self.release("v1")
+        (self.root / "json.py").write_text("raise SystemExit('a file of the folder was run')")
         with (self.github / "releases/v1/dev-install").open() as script:
-            self.sh(sys.executable, "-", "--tag", "v1", stdin=script)
+            self.sh(sys.executable, "-I", "-", "--tag", "v1", stdin=script)
         self.assert_installed("v1")
 
     def test_update_goes_to_the_latest_release_and_says_so(self):
@@ -893,8 +894,8 @@ class PrivateTests(InstallCase):
         run = lambda block, **given: self.sh("bash", "-euc", f"set -o pipefail\n{block.replace('https://api.github.com', self.api)}", **given)
 
         def updating(block):
-            self.assertTrue(block.endswith("| python3 -\n"))
-            return block.replace("python3 -\n", "python3 - --update\n")
+            self.assertTrue(block.endswith("| python3 -I -\n"))
+            return block.replace("python3 -I -\n", "python3 -I - --update\n")
 
         def gone():
             self.link.unlink()

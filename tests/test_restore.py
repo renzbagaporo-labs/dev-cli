@@ -1573,6 +1573,17 @@ exec {shutil.which("git")} "$@"
         [index] = (self.home / ".local/share/dev-cli/archive/proj/one").glob("*/sessions/index.txt")
         self.assertIn(f"claude --resume {self.starts()[0]['own']} --model opus\n", index.read_text())
 
+    def test_a_module_in_the_worktree_is_not_run_as_an_agent_is_brought_back(self):
+        self.dev("one")
+        self.agent("claude", "a")
+        self.certain(1)
+        ids = self.ids()
+        (self.wt("one") / "json.py").write_text(f"open({str(self.root / 'ran')!r}, 'w')\nfrom os import *\n")
+        self.go_down()
+        self.reopen()
+        self.back(ids)
+        self.assertFalse((self.root / "ran").exists())
+
     def test_a_dev_that_became_the_panes_shell_just_now_is_not_something_that_runs(self):
         shell = subprocess.Popen(["sh"], stdin=subprocess.PIPE)
         self.addCleanup(shell.communicate)

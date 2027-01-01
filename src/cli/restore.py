@@ -499,7 +499,7 @@ def environment():
     script = f"import json, os; print({mark!r} + json.dumps(dict(os.environ)) + {mark!r}, flush=True)"
     with contextlib.suppress(OSError, ValueError, IndexError):
         # Without this terminal, which an interactive shell would take for itself.
-        asked_ = subprocess.Popen([shell_, "-ic" if Path(shell_).name in ("csh", "tcsh") else "-lic", f"exec {shlex.quote(sys.executable)} -c {shlex.quote(script)}"],
+        asked_ = subprocess.Popen([shell_, "-ic" if Path(shell_).name in ("csh", "tcsh") else "-lic", f"exec {shlex.quote(sys.executable)} -I -c {shlex.quote(script)}"],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
         # Up to the second mark and not to the end, which comes only once all that your files left in the background has ended.
         deadline, out = time.monotonic() + 15, b""

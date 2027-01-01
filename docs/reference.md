@@ -838,7 +838,7 @@ export PATH="$HOME/.local/bin:$PATH"
 ```bash
 curl -fsSL \
   https://github.com/renzbagaporo-labs/dev-cli/releases/latest/download/dev-install \
-  | python3 -
+  | python3 -I -
 ```
 
 Updating, pinning, and rolling back (see [below](#a-private-repository) for a private repository):
