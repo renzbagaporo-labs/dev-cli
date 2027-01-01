@@ -17,7 +17,7 @@ from common import layouts
 from common.layouts import forget
 from common.names import refuse_running, unseen
 from common import renames
-from common.renames import all_notes, notes_of, read_notes, settled, take_over
+from common.renames import all_notes, notes_of, read_notes, settled, since_rename, take_over
 from common.repositories import (
     claimed, common_dir, configured_name, dev_worktrees, everywhere, find, foreign, label, main_checkout, named, names_of, owner,
     reachable, record, repo, repo_lock, require_repo, typed, valid_name, worktrees,
@@ -154,6 +154,8 @@ def cmd_open(branch, base):
         base = full_ref(Path(run("git", "rev-parse", "--show-toplevel").stdout.strip()), base)
     if not base and worktrees(main)[0].get("branch") == f"refs/heads/{branch}":
         return enter(reopened(main, session(main, main), main), main)
+    if not base and not named(worktrees(main), branch):
+        branch = renamed_since(main, branch)
     entry = named(worktrees(main), branch)
     # One dev of this worktree at a time, picker, fetches and hook included; others go on.
     with settled(main, branch):
@@ -162,6 +164,22 @@ def cmd_open(branch, base):
         made = not (entry and os.path.isdir(entry["worktree"]))
         path = open_worktree(main, branch, base)
     enter(reopened(main, session(main, path), path, made), path)
+
+
+def renamed_since(main, branch):
+    """The branch to open for this one, which no worktree has: the one that dev rename made of it, when you say so."""
+    now = since_rename(main, branch)
+    if not now or not git(main, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode:
+        return branch
+    is_now = f"{branch} is {typed(now)} since a dev rename"
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print(f"dev: {is_now}, and dev {typed(now)} opens that; this is another one", file=sys.stderr)
+        return branch
+    sane()
+    try:
+        return branch if input(f"{is_now}. Open that? [Y/n] ").strip().lower() in ("n", "no") else typed(now)
+    except EOFError:
+        raise Fail("nothing is opened")
 
 
 def open_worktree(main, branch, base):

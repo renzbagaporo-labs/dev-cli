@@ -4,6 +4,7 @@ worktree. JSON, each key only when there is something:
   conversations  the ids of those the worktree had by the time it was renamed. They are its own whatever folder they name, and
                  no other worktree's, also not one that has the old name since.
   folders        those the worktree had.
+  names          the branches it was, until dev rename gave them another name.
   agents         {the id of an agent dev rename ends: its conversation, "" for none yet}, until its pane starts it again.
   panes          {the same id: the process of the dev in its pane, which does that}.
   doing          {from, to: the branch, old, new: the folder, commit: the branch's, "" for none yet} from before the folder
@@ -15,7 +16,7 @@ import os
 import shlex
 from pathlib import Path
 
-from common.repositories import common_dir, repo, worktree_lock
+from common.repositories import common_dir, find, repo, worktree_lock, worktrees
 from common.runtime import ARCHIVE, Fail, ident, same
 
 FILE = "dev-rename"
@@ -71,6 +72,13 @@ def take_over(path):
         notes, more = read_notes(notes_of(path)), read_notes(archived)
         write_notes(notes_of(path), {**notes, **{key: list(dict.fromkeys([*notes.get(key, []), *more.get(key, [])])) for key in more}})
         archived.unlink()
+
+
+def since_rename(main, name):
+    """The worktree of the repository that dev rename gave another branch name than name, None without one."""
+    entries = worktrees(main)
+    return next((entry for file, folder in reversed(all_notes(main)) if name in read_notes(file).get("names", [])
+                 and (entry := find(entries, folder)) and entry.get("branch") != f"refs/heads/{name}"), None)
 
 
 def unfinished(main):

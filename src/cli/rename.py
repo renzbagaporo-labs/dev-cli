@@ -334,7 +334,8 @@ def finish(main, doing, file):
             raise Fail(f"{', '.join(left)} could not be given the new name")
         move(lambda entry: after if entry.get("worktree") == before else None, str(old), str(new))
         move_archive(ARCHIVE / repo(main) / Path(old).name, ARCHIVE / repo(main) / Path(new).name, doing)
-    write_notes(file, {**read_notes(file), "doing": None})
+    notes = read_notes(file)
+    write_notes(file, {**notes, "names": list(dict.fromkeys([*notes.get("names", []), doing["from"]])), "doing": None})
 
 
 def commit_of(main, branch):

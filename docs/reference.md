@@ -52,6 +52,7 @@ New worktrees are created at `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>` (d
 - If `<branch>` is currently checked out in the main checkout and `--from` is not given, `dev <branch>` opens the main checkout's session.
 - Existing worktrees are found through `git worktree list`, matching first by checked-out branch and then by folder basename equal to `<name>`, so a managed worktree located outside `worktrees/` is still found. The folder's own name (`feat_x` for `feat/x`) opens its worktree too, whatever branch is checked out there, unless a branch or tag has that very name.
 - If a worktree managed by `dev` was deleted from disk outside `dev`, `dev <branch>` removes the stale git entry, creates the worktree again and asks whether to [bring back](#bringing-a-session-back) what was open in it.
+- When `dev rename` gave `<branch>` another name and nothing has the old one now, `dev <branch>` on a terminal asks whether to open the one of now; `n` makes a new worktree. Without a terminal it says so and makes the new one. `dev rm` and `dev tell` name the one of now when they find none of the old name.
 - What `dev` says as it makes a worktree, such as where the branch starts and which archive it restored, stands in the first pane of its session too.
 - `dev <branch>` refuses if an existing worktree is not managed by `dev`, is broken, belongs to another checkout in a copy, has a different branch checked out in a folder that `<branch>` shares the name of, or already exists when `--from` is passed.
 - If an idle leftover tmux session exists for `<branch>` without a worktree, `dev <branch>` replaces it; if that session is busy or an agent of it runs on, `dev <branch>` refuses and lists what runs there.
@@ -925,7 +926,7 @@ An empty one counts as none. A fine-grained token needs read access to **Content
 | `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>/` | Worktrees created by `dev` |
 | `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<time>/` | Archived `.dev/` folders and `sessions/` from `dev rm`, with the branch in `.branch` |
 | `<git-common-dir>/worktrees/<id>/dev-options` | The options of the agents that ended in the worktree, by conversation, for the commands in the archive's `index.txt` |
-| `<git-common-dir>/worktrees/<id>/dev-rename` | What `dev rename` noted of a worktree: the conversations that are its own, the folders it had, and what is still to do. `dev rm` keeps it in the archive's `sessions/`, and `dev <branch>` restores it |
+| `<git-common-dir>/worktrees/<id>/dev-rename` | What `dev rename` noted of a worktree: the conversations that are its own, the folders and branch names it had, and what is still to do. `dev rm` keeps it in the archive's `sessions/`, and `dev <branch>` restores it |
 | `<git-common-dir>/worktrees/<id>/dev-session`, `<git-common-dir>/dev-session` | What the session of the worktree, or of the main checkout, [had open](#bringing-a-session-back), readable by you alone |
 | `<git-common-dir>/dev-kept-<name>/` | Those two files of a worktree whose folder you deleted, from when `dev <branch>` starts to make it again until it has; for that branch alone, and not for a new one of its name; readable by you alone |
 | `$XDG_DATA_HOME/dev-cli/names/<repo>` | Main checkout path that holds the repository name `<repo>` |

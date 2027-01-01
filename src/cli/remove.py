@@ -13,7 +13,7 @@ from common.agents import kill_agents
 from common.conversations import left_running, refuse_jobs, settle, uncovered
 from common.layouts import forget, save
 from common.names import refuse_running, still_running
-from common.renames import settled
+from common.renames import settled, since_rename
 from common.repositories import (
     called, common_dir, dev_worktrees, find, foreign, label, main_checkout, named, owner, reachable, repo, repo_lock, typed, within, worktrees,
 )
@@ -68,7 +68,8 @@ def cmd_rm(name, delete_branch, keep_tmp):
                 refuse_running(gone, name, stale, f"{gone} is open still, and this runs there, each after its window.pane. "
                                                   f"Quit it first, or dev close -f {name} ends it all:")
                 if not stale:
-                    raise Fail(f"no worktree for {name}")
+                    now = since_rename(main, name)
+                    raise Fail(f"no worktree for {name}" + (f", which is {typed(now)} since a dev rename; dev rm {typed(now)} removes that" if now else ""))
                 return end_session([], stale, main, f"ended session {stale}, whose worktree is gone")
     if entry.get("locked") != LOCK:
         raise Fail(f"{entry['worktree']} is a worktree dev did not make; dev rm leaves it alone")

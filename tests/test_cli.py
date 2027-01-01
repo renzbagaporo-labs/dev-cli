@@ -141,6 +141,32 @@ class CliTests(DevCase):
         here = {**self.inside_tmux(), "TMUX_PANE": self.pane_of("proj/feat_pay")}
         self.assertIn("dev close -f feat/pay ends it all, after which dev feat/pay offers", self.dev("close", env=here, cwd=self.wt("feat_pay"), ok=False))
 
+    def test_a_name_from_before_a_dev_rename_leads_to_the_one_of_now(self):
+        self.dev("feat/login")
+        self.dev("rename", "feat/login", "feat/signin")
+        is_now = "feat/login is feat/signin since a dev rename"
+        self.assertIn("no worktree for feat/login, which is feat/signin since a dev rename; dev rm feat/signin removes that", self.dev("rm", "feat/login", ok=False))
+        for old in ("feat/login", "feat_login", "proj/feat_login"):
+            self.assertIn(f"no other agent fits '{old}': {old} is proj/feat_signin since a dev rename", self.dev("tell", old, "hi", ok=False))
+
+        def asked(answer):
+            terminal = Terminal(self, sys.executable, str(DEV), "feat/login")
+            self.wait_for(lambda: f"{is_now}. Open that? [Y/n]" in terminal.text(), "the question")
+            terminal.type(answer)
+            return terminal
+
+        terminal = asked("\n")
+        self.wait_for(lambda: self.client_session() == "proj/feat_signin", "the one of now")
+        self.assertFalse(self.wt("feat_login").exists() or self.branch_exists("feat/login"))
+        terminal.close()
+        terminal = asked("n\n")
+        self.wait_for(lambda: self.client_session() == "proj/feat_login", "another one")
+        terminal.close()
+        self.dev("feat/login")  # Which has the name now.
+        self.assertNotIn("since a dev rename", self.dev("rm", "feat/login"))
+        self.assertIn(f"dev: {is_now}, and dev feat/signin opens that; this is another one", self.dev("feat/login"))
+        self.assertTrue(self.wt("feat_login").exists())
+
     def test_rm_refuses_a_name_whose_identifier_is_another_branchs(self):
         self.dev("feature/foo")
         (self.wt("feature_foo") / ".dev/notes/a.md").write_text("kept\n", encoding="utf-8")

@@ -14,8 +14,10 @@ from pathlib import Path
 from common.agents import AGENTS, LASTING, hc_agents, recorded
 from common.caller import agents, caller, for_agent, here, shared_by, within
 from common.names import Titles, claude_session, codex_loaded, codex_log, program_at
+from common.renames import all_notes, read_notes
+from common.repositories import main_checkout
 from common.runtime import Fail, commandline, objects_in, run, unmarked
-from common.sessions import dev_sessions
+from common.sessions import dev_sessions, session
 from common.sharing import open_file, share_file
 
 MESSAGE_MAX = 20000  # Characters; more is for a file.
@@ -84,7 +86,19 @@ def find(others, past, wanted, me, place):
     words = r"(?<![^-_.])" + re.escape(low) + r"(?![^-_.])"
     if low and (found := [a for a in rest if re.search(words, a["name"].casefold())]):
         return only(found)
-    refuse(f"no other agent fits {wanted!r}", rest)
+    refuse(f"no other agent fits {wanted!r}" + renamed(wanted), rest)
+
+
+def renamed(wanted):
+    """What to say of wanted when it is what a worktree of this repository was called before a dev rename, "" else."""
+    with contextlib.suppress(Fail, OSError):
+        if main := main_checkout(repair=False):
+            for file, folder in all_notes(main):
+                notes = read_notes(file)
+                had = {*notes.get("names", []), *(name for old in notes.get("folders", []) for name in (Path(old).name, session(main, old)))}
+                if wanted in had and wanted not in (Path(folder).name, session(main, folder)):
+                    return f": {wanted} is {session(main, folder)} since a dev rename"
+    return ""
 
 
 def named(agent):
