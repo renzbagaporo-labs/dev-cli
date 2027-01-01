@@ -11,7 +11,7 @@ from cli.branches import born, remove_branch
 from cli.restore import opened
 from common.agents import kill_agents
 from common.conversations import left_running, refuse_jobs, settle, uncovered
-from common.layouts import forget, save
+from common.layouts import forget, refuse_others, save
 from common.names import refuse_running, still_running
 from common.renames import at_work, notes_of, settled, since_rename
 from common.repositories import (
@@ -85,6 +85,7 @@ def refusals(path, present, name, full, wanted):
     if present:
         if file := notes_of(path):
             at_work(file, path)
+        refuse_others(path, name)
         refuse_jobs(path)
         refuse(git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none").stdout,
                f"{path} has uncommitted changes:")

@@ -1584,6 +1584,16 @@ exec {shutil.which("git")} "$@"
         self.back(ids)
         self.assertFalse((self.root / "ran").exists())
 
+    def test_rm_refuses_while_an_agent_of_another_session_works_in_the_worktree(self):
+        self.dev("one")
+        self.dev("two")
+        ref = self.start_agent(self.window("b", session="two", line=f"cd {self.wt('one')}"), kind="claude")
+        self.assertIn(f"these agents of other sessions work in {self.wt('one')}; quit them first:\n{ref}, of proj/two", self.dev("rm", "one", ok=False))
+        self.assertTrue(self.wt("one").exists())
+        self.sh("herdr-core", "kill", ref, env=self.hc_env(), check=False)
+        self.wait_for(lambda: not self.live(), "it to end")
+        self.dev("rm", "one")
+
     def test_a_dev_that_became_the_panes_shell_just_now_is_not_something_that_runs(self):
         shell = subprocess.Popen(["sh"], stdin=subprocess.PIPE)
         self.addCleanup(shell.communicate)

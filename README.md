@@ -195,7 +195,7 @@ For reverse-proxy HTTPS setup, `curl` uploads, and `share.json` options, see [do
 - commits on no branch or tag, or submodule commits that are on no remote branch or tag;
 - another worktree inside it;
 - a rebase, merge or the like under way;
-- something running in its session, an agent included.
+- something running in its session, an agent included, or an agent of another session started in the worktree.
 
 Then it copies the Claude Code, Codex, Grok, Antigravity and OpenCode sessions run in the worktree into `.dev/sessions/`, with the commands that resume them, and archives `.dev/` without its `tmp/`, which `--keep-tmp` keeps. A branch that is not merged stays, unless you pass `-D`. `dev <branch>` brings the latest archive back.
 

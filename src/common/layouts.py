@@ -41,7 +41,7 @@ from common.conversations import OPEN, drop, read as conversation
 from common.names import kind_in, program_at
 from common.renames import notes_of, read_notes, write_notes
 from common.runtime import (
-    ENTRY, SHELLS, Fail, commandline, held, lock_file, other_release, processes, put, run, same, tmux, unmarked,
+    ENTRY, SHELLS, Fail, commandline, held, lock_file, other_release, processes, put, refuse, run, same, tmux, unmarked,
 )
 from common.sessions import is_dev_session
 from common.units import in_unit
@@ -276,6 +276,15 @@ def goes_on(state, socket, probed):
     days, _, clock = said.rpartition("-")
     seconds = sum(int(part) * 60 ** at for at, part in enumerate(reversed(clock.split(":")))) + int(days or 0) * 86400
     return abs(time.time() - seconds - int(start)) < 60  # Else one that has the number of one that is gone.
+
+
+def refuse_others(path, name):
+    """Fail while agents of other sessions than that called name work in the worktree at path, which is to be removed."""
+    top = os.path.realpath(path)
+    refuse("\n".join(f"{terminal['name']}, of {terminal['labels']['dev.session']}" for terminal in hc_agents()
+                     if terminal["labels"]["dev.session"] != name
+                     and f"{os.path.realpath(terminal.get('cwd') or '/')}/".startswith(f"{top}/")),
+           f"these agents of other sessions work in {path}; quit them first:")
 
 
 def running():
