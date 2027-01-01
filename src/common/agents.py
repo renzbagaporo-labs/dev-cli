@@ -88,6 +88,9 @@ PLAIN = {kind: set(words.split()) for kind, words in {
 ELSEWHERE = {"--cloud", "--environment", "--env", "--remote", "--remote-agent", "--server"}
 # The options whose value is a prompt, which is nobody else's to read.
 PROMPTS = {"agy": {"-i", "--prompt-interactive"}, "opencode": {"--prompt"}}
+# What gives an agent its first prompt, whatever that begins with.
+PROMPTED = {"claude": lambda text: ["--", text], "codex": lambda text: ["--", text],
+            "agy": lambda text: [f"--prompt-interactive={text}"], "opencode": lambda text: [f"--prompt={text}"]}
 RESUMED = {"claude": lambda session, folder: ["--resume", session],
            "codex": lambda session, folder: ["resume", "-C", folder, session],
            "agy": lambda session, folder: ["--conversation", session],
@@ -208,6 +211,15 @@ def returns(terminal):
         said = json.loads(terminal["labels"].get("dev.again", ""))
         if isinstance(said, dict) and {key: type(value) for key, value in said.items()} == {"pid": int, "args": list, "notes": str}:
             return said
+    return {}
+
+
+def by_of(terminal):
+    """Which agent started the one in terminal by dev start, {id: that one's, call: what it asked for}, {} for none."""
+    with contextlib.suppress(ValueError):
+        by = json.loads((terminal.get("labels") or {}).get("dev.by", ""))
+        if isinstance(by, dict) and isinstance(by.get("id"), str) and isinstance(by.get("call"), str):
+            return by
     return {}
 
 
@@ -379,7 +391,7 @@ def recorded():
 
 
 def record(agents):
-    """Append the name each agent, {id, name, ref, kind, worktree, title}, has from now on, with its title, to NAMED: every name one had leads
+    """Append the name each agent, {id, name, ref, kind, worktree, title, by}, has from now on, with its title, to NAMED: every name one had leads
     to its id. Not being able to is no reason for an agent not to start or be listed."""
     with contextlib.suppress(OSError):
         NAMED.parent.mkdir(parents=True, exist_ok=True)
@@ -410,7 +422,7 @@ def own_process(kind, real, args):
     its sessions its own. By default all of a user's codex share one background server, which has them all, with the
     environment of the codex that started it; those of agy do when you set that."""
     alone, others = {"codex": ("--no-daemon", {"--remote"}), "agy": ("--no-server", {"--server", "--remote-agent"})}[kind]
-    if {alone, *others} & {arg.split("=")[0] for arg in args}:
+    if {alone, *others} & options_of(kind, args)[0]:
         return []
     said = run(real, "--help", check=False, timeout=20)
     return [alone] if alone in said.stdout + said.stderr else []
@@ -433,13 +445,14 @@ def memory_limit():
     return limit
 
 
-def cmd_agent(kind, args, back=None):
+def cmd_agent(kind, args, back=None, new=None):
     """dev __agent <kind> [args]: the agent in an hc terminal, this pane on it; as it is outside a dev
     session, off a terminal, for a headless run, or without herdr-core. When dev rename ends the agent, it starts it again
     where the folder is then, with its session.
 
     back is the entry of common/conversations.py for an agent that was there before, which it then is again: under its id and
-    name, with the session the entry has. One that runs still is only shown; Fail when its conversation is open elsewhere."""
+    name, with the session the entry has. One that runs still is only shown; Fail when its conversation is open elsewhere.
+    new is {id, by} of one that dev start starts: the id it is to have, and by as by_of has it."""
     real = shutil.which(kind)
     if not real:
         raise Fail(f"{kind} is not installed")
@@ -447,6 +460,8 @@ def cmd_agent(kind, args, back=None):
     wrap = (sys.stdin.isatty() and sys.stdout.isatty() and hc_binary() and full and is_dev_session(full)
             and not headless(kind, args))
     if not wrap:
+        if new:
+            raise Fail("dev start needs herdr-core, and a session of dev's own")
         if back:
             raise Fail("dev starts it again only in herdr-core, and in a session of its own, on a terminal")
         signals_as_found()
@@ -457,7 +472,8 @@ def cmd_agent(kind, args, back=None):
     hc_start()
     env = {k: v for k, v in unmarked().items() if not k.startswith("HC_")}
     # The id tells it from any other for good, also should NAMED get lost and its number be given again.
-    own, name, first, notes = secrets.token_hex(8), "", "", None
+    own, name, first, notes = (new or {}).get("id") or secrets.token_hex(8), "", "", None
+    by = (new or {}).get("by") or back and named().get(back["id"], {}).get("by") or {}
     if back:
         own, name = back["id"], back["ref"]
         first = next((entry["name"] for entry in recorded() if entry.get("id") == own and entry.get("name")), name)
@@ -498,7 +514,7 @@ def cmd_agent(kind, args, back=None):
                 hc_call("terminal.run", argv=in_unit(f"agent-{unit}", [real, *besides, *words], memory, refused), cwd=os.getcwd(),
                         name=name, env=env, no_parent=True, no_notify=True, rm=True, labels={
                             "dev.session": full[3:], "dev.kind": kind, "dev.pane": os.environ.get("TMUX_PANE", ""),
-                            "dev.id": own, "dev.first": first, **label})
+                            "dev.id": own, "dev.first": first, **label, **({"dev.by": json.dumps(by)} if by else {})})
             except HcRefused as error:
                 if error.kind != "name_taken":
                     raise
@@ -513,7 +529,7 @@ def cmd_agent(kind, args, back=None):
         if not run_as(name):
             name = f"dev-{kind}-{own}"  # Its number is taken after all.
             run_as(name)
-        record([{"id": own, "name": first, "ref": name, "kind": kind, "worktree": full[3:]}])
+        record([{"id": own, "name": first, "ref": name, "kind": kind, "worktree": full[3:], **({"by": by} if by else {})}])
         return refused
 
     def runs():

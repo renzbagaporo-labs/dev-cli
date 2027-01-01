@@ -19,7 +19,7 @@ class Tree:
     seconds. git is asked for the worktrees by a thread of its own, every GIT seconds while a page asks or when a
     session opens that is not among them, so a slow one keeps no answer waiting: the last list stands meanwhile."""
     LIVE, GIT, PATIENCE = 1.5, 10, 10
-    SHOWN = "kind", "title", "state", "session", "pane", "name", "short", "ref", "id"  # What the page has of an agent.
+    SHOWN = "kind", "title", "state", "session", "pane", "name", "short", "ref", "id", "by"  # What the page has of an agent.
 
     def __init__(self, patience=5):
         """patience: how many seconds herdr-core may take to answer."""

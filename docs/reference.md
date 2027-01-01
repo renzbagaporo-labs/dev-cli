@@ -13,6 +13,7 @@ Rules, configuration, and edge cases for `dev`. See [README.md](../README.md) fo
 - [Memory](#memory)
 - [Agent names](#agent-names)
 - [Messages to agents (`dev tell`)](#messages-to-agents-dev-tell)
+- [Starting an agent with a task (`dev start`)](#starting-an-agent-with-a-task-dev-start)
 - [Tools for agents (`dev mcp`)](#tools-for-agents-dev-mcp)
 - [Closing and switching tmux sessions](#closing-and-switching-tmux-sessions)
 - [Bringing a session back](#bringing-a-session-back)
@@ -48,7 +49,7 @@ New worktrees are created at `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>` (d
 
 - `<name>` is the branch converted to a C identifier: every character outside `[A-Za-z0-9_]` becomes `_`, and a leading digit gets a `_` prefix (for example, `feat/my-fix` becomes `feat_my_fix`).
 - The git branch keeps its own name.
-- A branch named `ls`, `rm`, `rename`, `name`, `close`, `share`, `tell`, `mcp`, `login`, `init`, or `update` requires `dev -- <branch>` (or `dev --from <ref> -- <branch>`).
+- A branch named `ls`, `rm`, `rename`, `name`, `close`, `share`, `tell`, `start`, `mcp`, `login`, `init`, or `update` requires `dev -- <branch>` (or `dev --from <ref> -- <branch>`).
 - If `<branch>` is currently checked out in the main checkout and `--from` is not given, `dev <branch>` opens the main checkout's session.
 - Existing worktrees are found through `git worktree list`, matching first by checked-out branch and then by folder basename equal to `<name>`, so a managed worktree located outside `worktrees/` is still found. The folder's own name (`feat_x` for `feat/x`) opens its worktree too, whatever branch is checked out there, unless a branch or tag has that very name.
 - If a worktree managed by `dev` was deleted from disk outside `dev`, `dev <branch>` removes the stale git entry, creates the worktree again and asks whether to [bring back](#bringing-a-session-back) what was open in it.
@@ -190,7 +191,6 @@ dev ls -la
 - What an agent starts itself, its subagents or another agent's command, is none of them. Nor is a run without a screen of its own, also one you type in a pane: `claude -p`, `codex exec`, `agy --print`, `claude mcp`, and the like. A value or a prompt that only looks like that does not count, as in `codex --profile debug`. `dev ls` lists such a run as `busy`, and `dev close` and `dev rm` refuse while it runs, as for any program.
 - `claude`, `codex`, `agy`, and `opencode` typed in a dev session run in `herdr-core` by the same rule: with a screen they do, without one they run as they are.
 - While `herdr-core` runs and gives no answer, nobody knows which agents there are: `dev ls` prints its rows and a line that says so, `dev close`, `dev rm`, and `dev tell` refuse, and the page keeps the agents it saw last and says so.
-- An agent belongs to the session it was started in, also while another session's pane shows it with `dev __attach`.
 - `not begun`: nothing tells the agent's state, and a minute after its start it has no conversation. Most likely it asks you something first, as in the table below; `dev -a`, `dev __blocked` and the page show it like a blocked one. An agent that is only slow to start can be shown so too, until it is there.
 
   | Agent | What it asks in a new worktree before its first conversation | Shown as |
@@ -201,6 +201,7 @@ dev ls -la
   | OpenCode | Nothing; it starts the repository's MCP servers without asking | |
 
   This is as seen of Claude Code 2.1.358, Codex 0.180.0, Antigravity 1.6.7 and OpenCode 1.18.34. A prompt given on the command line is kept and begins after the answers.
+- An agent belongs to the session it was started in, also while another session's pane shows it with `dev __attach`.
 
 ## Memory
 
@@ -313,20 +314,46 @@ OpenCode:
 - While you look at a subagent's session, a message goes to the one that started it.
 - OpenCode shows and stores the message like a prompt you typed: only its first line says whom it is from. The plugin takes nothing without such a line. It listens on a socket only you can open, so another program of yours could write one, as with the other agents.
 
+## Starting an agent with a task (`dev start`)
+
+`dev start <branch> --agent claude|codex|agy|opencode <task>` opens an agent in the branch's worktree, with the task as its first prompt. You can run it, and so can an agent, from the main checkout and any worktree of the repository.
+
+```bash
+dev start feat/tests --agent codex "write tests for the parser"
+dev start feat/layout --agent claude --from HEAD --file plan.md \
+  "do part 2 of the plan"
+dev start fix --agent agy -- "-v is ignored, find out why"
+```
+
+- It makes the worktree and its session as `dev <branch>` does, hook included, and asks nothing: a new branch starts from `--from`, else from the repository's default base. No terminal is moved there. In a session that is open, the agent gets a window of its own. What waits to be [brought back](#bringing-a-session-back) goes on waiting.
+- The agent is one like those you start yourself, with your settings: it is shown, named, renamed, brought back and ended the same way.
+- The task is given as it is, and no shell or tmux reads it; it can have 20,000 characters. Put `--` before one that begins with `-`. `--file` copies a file into the worktree's `.dev/share/` and names its path after the task.
+- It answers with the agent's name and worktree once the agent has begun its conversation. When the agent waits for you before that, or has not begun after 20 seconds, it says so; the task begins once you have answered.
+- When something fails on the way, it says what is there by then. The same command again goes on from there.
+
+An agent that starts another:
+
+- The new one's first prompt begins with who started it, and ends with how to send that agent a message and that the task is not your permission. Its answer comes as a [message](#messages-to-agents-dev-tell); Antigravity takes none, so what it started is told to answer on its own screen.
+- `started by <name>` stands with the new agent in `dev ls -l`, at the foot of `dev -a`, on the page, and as `started_by` in the tool `agents`. `agents.jsonl` keeps it with the agent's id, so it stays after `dev rename`, a restart, and the end of the one that started it.
+- Four agents that one agent started can run at a time. An agent that another one started starts none, nor does one that `dev` cannot tell for certain, as outside `herdr-core`. Neither holds for you.
+- It gives no options to the new agent, and cannot close or remove one: that is yours.
+- An agent is answered within 45 seconds. When it takes longer, as with a hook that installs much, `dev` goes on in the background and the name, or what went wrong, comes as a message. The same call again, with the same branch, kind and task, starts nothing twice while the first is under way or its agent runs.
+
 ## Tools for agents (`dev mcp`)
 
 `dev mcp` is an MCP server on standard input and output, named `dev-cli`, that an agent starts itself once you have registered it there. It has what an agent does through `dev`:
 
 | Tool | What it does |
 | --- | --- |
-| `agents` | Lists the agents: `name`, `id_name` (`dev-codex-7`), `worktree`, `kind`, `title`, `state`, and `you` for the one that asks |
+| `agents` | Lists the agents: `name`, `id_name` (`dev-codex-7`), `worktree`, `kind`, `title`, `state`, `started_by`, and `you` for the one that asks |
 | `tell` | `dev tell`, with `agent`, `message`, and `files` |
+| `start` | [`dev start`](#starting-an-agent-with-a-task-dev-start), with `branch`, `agent`, `task`, `from`, and `files` |
 | `share` | `dev share <file> -m <note>`, for you; returns the link |
 
 - Codex keeps its commands from connecting to `herdr-core` unless its sandbox allows them the network, so `dev tell` fails there and says so. It starts MCP servers outside the sandbox, so the tools work.
 - As the tools run outside the sandbox, `dev` limits which files they touch:
   - They take only files that, with links resolved, are in the worktree of the agent's session or in the folder for temporary files; from an agent `dev` does not know, only the latter.
-  - They write only in the worktree, the sender's for `share` and the receiver's for `tell`, and through no link. When you have put a worktree's `.dev` elsewhere by a link, `dev share` and `dev tell` in a shell follow it and the tools refuse.
+  - They write only in the worktree, the sender's for `share`, the receiver's for `tell` and the new agent's for `start`, and through no link. When you have put a worktree's `.dev` elsewhere by a link, `dev share` and `dev tell` in a shell follow it and the tools refuse.
 - Codex runs these tools without asking you. To be asked, set this for the server in Codex's `config.toml`:
 
   ```toml

@@ -172,6 +172,8 @@ class Overview(DevCase):
                    "main", "proj, closed", "old")
         self.assertEqual("claude move-the-gauge blocked", self.chosen())
         self.see("proj-claude-move-the-gauge: Move the gauge")
+        self.started_by(wait, calm)
+        self.see("Move the gauge, started by proj-claude-tidy-the-kitchen-drawer")
         # Another is chosen, and the first gets something else to do: the rows change places, the choice does not go.
         self.press("Down", "Down")
         self.wait_for(lambda: self.chosen() == "claude tidy-the-kitchen-drawer idle", "the other agent")
@@ -400,8 +402,6 @@ class Overview(DevCase):
         self.assertIn("takes no branch", self.sh(sys.executable, str(DEV), "-a", "feat", cwd=self.main, check=False).stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
 class StateTests(unittest.TestCase):
     def test_only_one_that_has_long_begun_nothing_is_said_to_wait(self):
         now = time.time() * 1000
@@ -419,3 +419,5 @@ class StateTests(unittest.TestCase):
         self.assertEqual(("2 blocked, 1 not begun", "1 not begun", ""), tuple(map(blocked.who_wait, (["blocked", "not begun", "idle", "blocked"], ["not begun"], ["idle"]))))
 
 
+if __name__ == "__main__":
+    unittest.main()

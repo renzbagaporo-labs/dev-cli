@@ -15,7 +15,7 @@ from cli.worktrees import enter, exclude_dev, open_worktree, reopened
 from common.agents import HcDown, hc_call
 from common.blocked import who_wait
 from common.layouts import pending
-from common.names import cmd_attach
+from common.names import cmd_attach, started_by
 from common.renames import settled
 from common.repositories import configured_name, find, main_checkout, owner, repo, worktrees
 from common.runtime import ENTRY, Fail, slug, tmux
@@ -379,7 +379,7 @@ class List:
             waits = f": {one['waits']} to restore, which Enter asks about" if one["waits"] else ""
             return one["name"] + (", the session you are in" if one["name"] == self.here else "") + waits
         if agent["pane"]:
-            return (agent["name"] or agent["kind"]) + (f": {agent['title']}" if agent["title"] else "")
+            return (agent["name"] or agent["kind"]) + (f": {agent['title']}" if agent["title"] else "") + started_by(agent)
         if one["open"]:
             return "It is in no window: Enter opens one for it."
         ours = one["repo"] == self.ours and not one["label"].startswith("detached ")

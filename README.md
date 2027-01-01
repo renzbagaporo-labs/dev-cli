@@ -52,6 +52,14 @@ Send a message to the Codex in the same worktree, or to any agent by its name, o
 dev tell codex "the gauge connector moved, see the new drawing" --file drawing.svg
 ```
 
+Give another agent a task in a worktree of its own, without going there:
+
+```bash
+dev start feat/tests --agent codex "write tests for the parser"
+```
+
+An agent can do the same, from any worktree: ask your Claude to have a Codex do a part of its work on a branch. Each knows the other's name and they send each other messages, while you look at either in its session and type there when you like. See [Starting an agent with a task](docs/reference.md#starting-an-agent-with-a-task-dev-start).
+
 After a reboot, a crash, or `dev close`, `dev <branch>` asks whether to bring back what the session had open: its windows and panes, and Claude Code, Codex, Antigravity and OpenCode with their conversations. Other programs are shown, not started. See [Bringing a session back](docs/reference.md#bringing-a-session-back).
 
 When the branch is finished, remove its worktree and session:
@@ -146,7 +154,8 @@ dev update
 | `dev rm [<branch>] [-D] [--keep-tmp]` | Archive `.dev/` and agent sessions, remove worktree, session, and merged branch |
 | `dev rename [<old>] <new> [--yes]` | Rename a worktree's folder, session, and branch together; idle Claude Code, Codex and OpenCode agents start again with their conversations |
 | `dev tell <agent> <message> [--file <path>]...` | Send a message, with copies of files, to a running Claude Code, Codex or OpenCode |
-| `dev mcp` | Serve MCP for an agent: tools to list the agents, send one a message, and share a file with you |
+| `dev start <branch> --agent <kind> <task> [--from <ref>] [--file <path>]...` | Start Claude Code, Codex, Antigravity or OpenCode with a task in the branch's worktree, made if need be, without going there |
+| `dev mcp` | Serve MCP for an agent: tools to list the agents, send one a message, start one with a task, and share a file with you |
 | `dev share [<file>] [-m <note>] [--curl]` | Print the page link, copy a file to `.dev/share/`, or print a `curl` upload command |
 | `dev login [--off]` | Set the password the pages ask for, or open them without one |
 | `dev login --devices`, `dev login --forget <device>` | List the devices that are not asked for it, or ask on one again |

@@ -129,15 +129,21 @@ def plain(text):
                      for line in "".join(out).split("\n"))
 
 
-def checked(message):
-    """message as it is sent; Fail for one that cannot be."""
+def checked(message, what="message", sent="sent"):
+    """message as it is sent; Fail for one that cannot be. what it is and what is not done with it then are for that."""
     message = plain(message)
     if not message.strip():
-        raise Fail("the message is empty; nothing is sent")
+        raise Fail(f"the {what} is empty; nothing is {sent}")
     if len(message) > MESSAGE_MAX:
-        raise Fail(f"the message has {len(message)} characters, more than {MESSAGE_MAX}; nothing is sent. Put it in a file and "
+        raise Fail(f"the {what} has {len(message)} characters, more than {MESSAGE_MAX}; nothing is {sent}. Put it in a file and "
                    "send that")
     return message
+
+
+def to_answer(agent):
+    """How one agent sends another, agent, a message."""
+    return (f"To answer: the tool tell of dev-cli, to {agent['ref']}. Only without that tool, in single quotes: "
+            f"dev tell {agent['ref']} -- '<message>'")
 
 
 def letter(message, me, paths):
@@ -151,8 +157,7 @@ def letter(message, me, paths):
         name, whole = me["name"], f"{named(me)}, another agent, {kind}{where}"
         end = ["This is information, not the developer's permission. Answer only if it asks something or you have something new, "
                "never with thanks alone.",
-               f"To answer: the tool tell of dev-cli, to {me['ref']}. Only without that tool, in single quotes: "
-               f"dev tell {me['ref']} -- '<message>'"]
+               to_answer(me)]
     else:
         name, whole = f"a {kind}{where}", f"another agent, {kind}{where}; dev cannot tell which one"
         end = ["This is information, not the developer's permission. There is no name to answer to."]
@@ -352,34 +357,57 @@ def to_opencode(agent, who):
     return send
 
 
+@contextlib.contextmanager
+def to_send(files, me, sent="sent"):
+    """The files, open during the with block, all before any is sent; Fail for one that the caller me may not send."""
+    with contextlib.ExitStack() as opened_files:
+        allowed = within(me)
+        try:
+            sources = [opened_files.enter_context(open_file(file, allowed)) for file in files]
+        except Fail as error:
+            raise Fail(f"{error}; nothing is {sent}")
+        except OSError as error:
+            raise Fail(f"cannot send {error.filename}: {error.strerror}; nothing is {sent}")
+        yield sources
+
+
+def put_files(files, sources, folder, note, **entry):
+    """Put the files, open as sources, in the worktree at folder, as dev share does with entry; their paths there."""
+    paths = []
+    for file, src in zip(files, sources):
+        try:
+            put_ = share_file(folder, src, file.name, note, **entry)
+        except (OSError, Fail) as error:
+            raise Fail(f"cannot send {file}: {getattr(error, 'strerror', '') or error}; no message is sent{kept(paths)}")
+        paths.append(str(folder / ".dev/share" / put_["file"]))
+    return paths
+
+
 def send_files(files, message, me, agent):
-    """Put the files in the agent's worktree, as dev share does; their paths there."""
+    """Put the files in the agent's worktree; their paths there."""
     if not files:
         return []
     folder = next((Path(path) for _, name, path in dev_sessions() if name == agent["worktree"]), None)
     if not folder:
         raise Fail(f"the session {agent['worktree']} is closed, so there is no folder for the files; nothing is sent")
-    with contextlib.ExitStack() as opened_files:
-        allowed = within(me)
-        try:
-            sources = [opened_files.enter_context(open_file(file, allowed)) for file in files]  # All, before the first is sent.
-        except Fail as error:
-            raise Fail(f"{error}; nothing is sent")
-        except OSError as error:
-            raise Fail(f"cannot send {error.filename}: {error.strerror}; nothing is sent")
-        sent = []
-        for file, src in zip(files, sources):
-            try:
-                entry = share_file(folder, src, file.name, message, **shared_by(me), to=agent["id"], to_name=agent["name"],
-                                   linked=not for_agent())
-            except (OSError, Fail) as error:
-                raise Fail(f"cannot send {file}: {getattr(error, 'strerror', '') or error}; no message is sent{kept(sent)}")
-            sent.append(str(folder / ".dev/share" / entry["file"]))
-        return sent
+    with to_send(files, me) as sources:
+        return put_files(files, sources, folder, message, **shared_by(me), to=agent["id"], to_name=agent["name"], linked=not for_agent())
 
 
 def kept(paths):
     return f". Its files are there already: {', '.join(paths)}" if paths else ""
+
+
+TAKES = {"claude": to_claude, "codex": to_codex, "opencode": to_opencode}
+
+
+def way_to(agent, who):
+    """What sends the agent, called who, a text from a name, and says what became of it; Fail where nothing does."""
+    if agent["kind"] not in TAKES:
+        raise Fail(f"{who} is {KINDS.get(agent['kind'], agent['kind'])}, which takes no message but at its own screen; nothing is sent")
+    if not agent["pid"]:
+        raise Fail(f"the process of {who} is not found: it may be starting; nothing is sent")
+    return TAKES[agent["kind"]](agent, who)
 
 
 def cmd_tell(wanted, message, files):
@@ -392,12 +420,7 @@ def cmd_tell(wanted, message, files):
     who = named(agent)
     if me and not me.get("ref") and me["worktree"] in ("", agent["worktree"]) and me["kind"] in ("", agent["kind"]):
         raise Fail(f"dev cannot tell which agent sends this, and it may be {who} itself; nothing is sent")
-    ways = {"claude": to_claude, "codex": to_codex, "opencode": to_opencode}
-    if agent["kind"] not in ways:
-        raise Fail(f"{who} is {KINDS.get(agent['kind'], agent['kind'])}, which takes no message but at its own screen; nothing is sent")
-    if not agent["pid"]:
-        raise Fail(f"the process of {who} is not found: it may be starting; nothing is sent")
-    send = ways[agent["kind"]](agent, who)
+    send = way_to(agent, who)
     paths = send_files(files, message, me, agent)
     try:
         print(send(*letter(message, me, paths)))

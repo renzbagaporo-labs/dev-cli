@@ -219,9 +219,10 @@ def asked(name, path):
             return "no"
 
 
-def opened(name, path, said=""):
+def opened(name, path, said="", first=None):
     """The session name for the checkout at path, made when missing, with what is to be brought back in it when said, asked's
-    answer, is "yes", and that let go when it is "no", with how to go on by hand said here and in the first pane. Else it waits."""
+    answer, is "yes", and that let go when it is "no", with how to go on by hand said here and in the first pane. Else it waits.
+    first gives what is to run in the first pane of a session that is made, given [the file with what dev said] or []."""
     news = [*SAID]
     SAID.clear()
     with held("restore", "another dev that brings a session back"):
@@ -250,7 +251,8 @@ def opened(name, path, said=""):
         if lines:
             print(lines)
         with in_pane("\n".join([*news, *([lines] if lines else [])])) as file:
-            full = made_session(name, path, lambda waits: ["--", sys.executable, str(ENTRY), "__told", *told_] if (told_ := file()) else ())
+            full = made_session(name, path, lambda waits: first(file()) if first else
+                                ["--", sys.executable, str(ENTRY), "__told", *told_] if (told_ := file()) else ())
         waits = pending(path, True)
         if waits and said == "no":
             with changed(path) as saved:

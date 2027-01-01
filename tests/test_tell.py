@@ -812,8 +812,8 @@ class TellTests(DevCase):
         self.assertEqual((["2026-07-28"], "complete"), (found["supportedVersions"], found["resultType"]))
         self.assertEqual("dev-cli", found["_meta"]["io.modelcontextprotocol/serverInfo"]["name"])
         listed = ask({"method": "tools/list", "params": {"_meta": META}})["result"]
-        self.assertEqual(["agents", "tell", "share"], [tool["name"] for tool in listed["tools"]])
-        self.assertEqual([True, False, False], [tool["annotations"]["readOnlyHint"] for tool in listed["tools"]])
+        self.assertEqual(["agents", "tell", "start", "share"], [tool["name"] for tool in listed["tools"]])
+        self.assertEqual([True, False, False, False], [tool["annotations"]["readOnlyHint"] for tool in listed["tools"]])
         self.assertLessEqual({"ttlMs", "cacheScope"}, set(listed))
         wrong = ask({"method": "tools/list", "params": {"_meta": {**META, "io.modelcontextprotocol/protocolVersion": "1900-01-01"}}})
         self.assertEqual((-32022, ["2026-07-28"], "1900-01-01"),

@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from common.agents import (
-    AGENTS, LASTING, NAMED, TIME, attach, hc_agents, headless, named, options_of, record,
+    AGENTS, LASTING, NAMED, TIME, attach, by_of, hc_agents, headless, named, options_of, record,
 )
 from common.blocked import state_of
 from common.runtime import Fail, commandline, processes, read_lines, refuse, run, slug, tmux
@@ -565,7 +565,12 @@ def what_runs(full, agents, more=lambda agent: ""):
     """A line for each program in the panes of the open session full, None without one, that is none of agents, the
     session's by live_agents, and one for each of those, with more of it: for dev ls -l and refusals."""
     return (busy_lines(full, besides=shown_by(agents)) if full else []) + [
-        f"{agent['pane'] or 'no pane'}  {agent['name'] or agent['kind']}  {agent['state']}{more(agent)}" for agent in agents]
+        f"{agent['pane'] or 'no pane'}  {agent['name'] or agent['kind']}  {agent['state']}{started_by(agent)}{more(agent)}" for agent in agents]
+
+
+def started_by(agent):
+    """", started by <name>" of an agent, as live_agents has it, that another one started, "" of any other."""
+    return f", started by {agent['by'].get('name') or 'an agent'}" if agent["by"] else ""
 
 
 def shown_by(agents):
@@ -604,11 +609,12 @@ def live_agents(titles, timeout=5):
     herdr-core that none shows, whose session may be closed. An agent is one you open to work with: neither what an agent
     itself runs nor a headless run is one.
 
-    Each is {kind, title, state, session, pane, at, name, short, ref, id, first, pid, under, folder, worktree, terminal}. title is
+    Each is {kind, title, state, session, pane, at, name, short, ref, id, first, by, pid, under, folder, worktree, terminal}. title is
     what its session is about, session its id and pane the tmux window.pane, each "" when nothing tells it for certain. at is
     that window and pane by their tmux ids, which stay theirs, and state as state_of has it. name is the one shown, by
     shown_names, short that by short_name, ref the one in herdr-core, id what tells it from any other for good and first its
-    name until it has a title; all are "" for an agent outside herdr-core. pid is its process's, under has those of the
+    name until it has a title; all are "" for an agent outside herdr-core. by is the agent that started it by dev start, {id,
+    call, name, ref}, {} without one. pid is its process's, under has those of the
     panes that show it, worktree is the session's name, folder where that works, terminal what herdr-core has of the agent,
     {} outside."""
     hc = {t["name"]: t for t in hc_agents(timeout)}
@@ -659,7 +665,7 @@ def live_agents(titles, timeout=5):
         found.setdefault(name, []).append({
             "kind": kind, "title": recorded or task_in(title or "", places_of(name, folder)), "session": session, "pane": pane_at,
             "at": at, "state": state_of(terminal), "name": ref, "short": "", "ref": ref, "id": own,
-            "first": first, "pid": pid, "under": {under} - {""}, "folder": folder, "worktree": name, "terminal": terminal})
+            "first": first, "by": by_of(terminal), "pid": pid, "under": {under} - {""}, "folder": folder, "worktree": name, "terminal": terminal})
 
     found, host = {}, socket.gethostname()
     # The title last, as it may hold anything; tmux's own is the host's name.
@@ -679,7 +685,12 @@ def live_agents(titles, timeout=5):
     for agent in ours:
         agent["name"] = names[agent["ref"]]
         agent["short"] = short_name(agent["name"], agent["kind"], agent["worktree"])
-    if fresh := [{key: agent[key] for key in ("id", "name", "ref", "kind", "worktree", "title")}
+    running = {agent["id"]: agent for agent in ours}
+    for agent in ours:
+        if by := agent["by"]:  # One that has ended goes by its last name.
+            by.update({key: (running.get(by["id"]) or known.get(by["id"]) or {}).get(key, "") for key in ("name", "ref")})
+    if fresh := [{**{key: agent[key] for key in ("id", "name", "ref", "kind", "worktree", "title")},
+                  **({"by": {key: agent["by"][key] for key in ("id", "call")}} if agent["by"] else {})}
                  for agent in ours if agent["id"] and to_record(agent, known.get(agent["id"], {}))]:
         record(fresh)
     return found

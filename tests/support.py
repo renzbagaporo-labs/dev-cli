@@ -495,6 +495,16 @@ int main(int argc, char **argv) {
             pass
         return {}
 
+    def started_by(self, ref, other):
+        """Have dev's hc server say of the agent ref what it says of one that the agent other started."""
+        own = next(t["labels"]["dev.id"] for t in self.hc_live() if t["name"] == other)
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(5)
+            conn.connect(self.hc_env()["HC_SOCKET"])
+            params = {"terminal": ref, "labels": {"dev.by": json.dumps({"id": own, "call": "x"})}}
+            conn.sendall(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "terminal.label", "params": params}).encode() + b"\n")
+            self.assertIn("result", json.loads(conn.makefile().readline()))
+
     def silence_hc(self):
         """Have dev's hc server run and give no answer, until the test ends."""
         # The server and what holds its terminals, as it has them: its command line does not tell whose it is.

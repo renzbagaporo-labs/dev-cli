@@ -29,16 +29,16 @@ from common.sessions import (
 )
 from common.sharing import start_server
 
-def reopened(main, name, path, made=False):
+def reopened(main, name, path, made=False, first=None):
     """The session name of the checkout at path, one of main's, which is there, made when missing, with what it had open before
-    when you want that; made says that dev has made the worktree just now, hook and all."""
+    when you want that; made says that dev has made the worktree just now, hook and all, and first is as opened has it."""
     again, said = not made and hook_asked(main, path), asked(name, path)
     with contextlib.nullcontext() if same(main, path) else settled(main, Path(path).name):
         if not os.path.isdir(path):
             raise Fail(f"{name} is there no more: {went(main, path)}")
         if again:
             hook_again(main, path)
-        return opened(name, path, said)
+        return opened(name, path, said, first)
 
 
 def went(main, path):
@@ -148,12 +148,18 @@ def cmd_open(branch, base):
         if base:
             raise Fail("not in a git repository, which --from needs")
         return switch_to(branch)
+    path, made = checkout_of(main, branch, base)
+    enter(reopened(main, session(main, path), path, made), path)
+
+
+def checkout_of(main, branch, base):
+    """(the checkout of branch, made when there is none, whether it was), for main's repository, base being that of a new branch."""
     exclude_dev(main)
     if base:
         # As git would read it here: HEAD and what is relative to it name this worktree's.
         base = full_ref(Path(run("git", "rev-parse", "--show-toplevel").stdout.strip()), base)
     if not base and worktrees(main)[0].get("branch") == f"refs/heads/{branch}":
-        return enter(reopened(main, session(main, main), main), main)
+        return main, False
     if not base and not named(worktrees(main), branch):
         branch = renamed_since(main, branch)
     entry = named(worktrees(main), branch)
@@ -162,8 +168,7 @@ def cmd_open(branch, base):
         if entry and not find(worktrees(main), entry["worktree"]):
             raise Fail(f"nothing is opened: {went(main, entry['worktree'])}")
         made = not (entry and os.path.isdir(entry["worktree"]))
-        path = open_worktree(main, branch, base)
-    enter(reopened(main, session(main, path), path, made), path)
+        return open_worktree(main, branch, base), made
 
 
 def renamed_since(main, branch):

@@ -70,7 +70,7 @@ TITLE = ["activity", "thread-name", "project-name"]
 def title_with_id(args):
     """What codex is to be started with besides args for its terminal title to end in the id of the conversation on its screen;
     nothing where you turned the title off, or where dev cannot tell what you set."""
-    if any("terminal_title" in word for word in args):
+    if any("terminal_title" in word for _, words in parts_of("codex", args) for word in words):
         return []
     items = TITLE
     profiles = [words[-1].rpartition("=")[2] for names, words in parts_of("codex", args) if names & {"-p", "--profile"}]

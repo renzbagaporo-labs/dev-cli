@@ -1552,7 +1552,7 @@ exec {real} "$@"
         self.dev("feat")
         self.dev("main")
         # dev <Tab>: subcommands and local branches; remote-only branches once nothing local matches.
-        self.assertEqual(["close", "feat", "init", "local-only", "login", "ls", "main", "mcp", "name", "rename", "rm", "share", "tell", "update"],
+        self.assertEqual(["close", "feat", "init", "local-only", "login", "ls", "main", "mcp", "name", "rename", "rm", "share", "start", "tell", "update"],
                          self.complete(""))
         self.assertEqual(["local-only", "login", "ls"], self.complete("l"))
         self.assertEqual(["remote-only"], self.complete("rem"))
@@ -1577,6 +1577,12 @@ exec {real} "$@"
         self.assertEqual({"-m", "--from", "--session", "--curl"}, set(self.complete("share", "-")))
         self.assertEqual([], self.complete("share", "--from", ""))
         self.assertEqual([], self.complete("share", ""))
+        # start: a branch, then its flags with their values.
+        self.assertEqual((["feat", "local-only", "main"], []), (self.complete("start", ""), self.complete("start", "feat", "")))
+        self.assertEqual({"--agent", "--from", "--file"}, set(self.complete("start", "-")))
+        self.assertEqual(["agy", "claude", "codex", "opencode"], self.complete("start", "feat", "--agent", ""))
+        self.assertIn("origin/main", self.complete("start", "feat", "--from", ""))
+        self.assertEqual(["feat", "local-only", "main"], self.complete("start", "--agent", "codex", ""))
         # update takes nothing.
         self.assertEqual(["update"], self.complete("up"))
         self.assertEqual([], self.complete("update", ""))

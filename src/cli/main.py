@@ -77,9 +77,18 @@
       codex, is the one in this worktree. --file, as often as needed,
       copies a file into the agent's .dev/share/ and names its path in the
       message. When the agent cannot take it, nothing is sent.
+  dev start <branch> --agent claude|codex|agy|opencode <task> [--from <ref>]
+            [--file <path>]...
+      Start an agent with the task as its first prompt, in a pane of the
+      branch's session, which is made with its worktree as by dev <branch>; no
+      terminal goes there, and dev asks nothing. In a session that is open it
+      gets a window of its own. --file copies a file into the worktree's
+      .dev/share/ and names its path in the prompt. An agent can run this too:
+      the new one is told who started it, and answers with dev tell. It can
+      have four running, and one that an agent started can start none.
   dev mcp
       Serve MCP on standard input and output, for an agent to start: the tools
-      agents, tell and share, which also work where a sandbox keeps the
+      agents, tell, start and share, which also work where a sandbox keeps the
       agent's own commands from the other agents, as Codex's does.
   dev login [--off | --devices | --forget <device>]
       Set the password the pages in the browser ask for, typed twice, or read
@@ -121,8 +130,8 @@ Bash completes every argument: dev __complete <words> prints the candidates.
 In a repository, its main checkout or any of its worktrees, dev works on that
 repository. In the main checkout it first runs git worktree repair, which
 reconnects the worktrees after the main checkout moved.
-A branch named ls, rm, rename, name, close, share, tell, mcp, login, init or
-update needs dev -- <branch>.
+A branch named ls, rm, rename, name, close, share, tell, start, mcp, login, init
+or update needs dev -- <branch>.
 """
 
 import argparse
@@ -135,9 +144,9 @@ from common.repositories import dev_worktrees, label, main_checkout
 from common.runtime import HERE, Fail, git, same, version
 from common.sessions import dev_sessions, managed_sessions
 
-SUBCOMMANDS = ("ls", "rm", "rename", "close", "name", "share", "tell", "mcp", "login", "init", "update")
+SUBCOMMANDS = ("ls", "rm", "rename", "close", "name", "share", "tell", "start", "mcp", "login", "init", "update")
 FLAGS = {"ls": ["-l", "-a"], "rm": ["-D", "--keep-tmp"], "rename": ["--yes"], "close": ["-f"], "name": [], "init": [], "update": [], "login": ["--off", "--devices", "--forget"],
-         "share": ["-m", "--from", "--session", "--curl"], "tell": ["--file"], "mcp": [], None: ["--from", "--", "-a", "--version"]}
+         "share": ["-m", "--from", "--session", "--curl"], "tell": ["--file"], "start": ["--agent", "--from", "--file"], "mcp": [], None: ["--from", "--", "-a", "--version"]}
 
 
 def cmd_complete(words):
@@ -148,7 +157,7 @@ def cmd_complete(words):
     positional, skip = [], False  # The arguments already given that take the slot being completed.
     for word in given[1 if sub else 0:]:
         if skip or word.startswith("-"):
-            skip = word in ("--from", "--file") and not skip
+            skip = word in ("--from", "--file", "--agent") and not skip
             continue
         positional.append(word)
 
@@ -161,6 +170,12 @@ def cmd_complete(words):
         if not cur.startswith("-"):
             from cli.tell import agents
             return out(name for agent in agents() for name in (agent["name"], agent["ref"]))
+    if sub == "start":
+        if given[-1] == "--agent":
+            from common.agents import PROMPTED
+            return out(PROMPTED)
+        if given[-1] == "--file":
+            return
     if sub == "login" and given[-1] == "--forget":
         from common.login import approved, stored
         try:
@@ -171,13 +186,13 @@ def cmd_complete(words):
         main = main_checkout(repair=False)  # Completion only looks.
     except Fail:
         main = None
-    if given[-1:] == ["--from"] and sub is None:
+    if given[-1:] == ["--from"] and sub in (None, "start"):
         return out(refs(main)) if main else None
     if cur.startswith("-") and "--" not in given:
         return out(FLAGS[sub])
     if sub == "init" and not positional:
         return out(refs(main)) if main else None
-    if sub in ("ls", "name", "share", "mcp", "login", "init", "update") or positional:  # Bash completes dev share's file itself.
+    if sub in ("ls", "name", "share", "mcp", "login", "init", "update") or positional or sub == "start" and not main:  # Bash completes dev share's file itself.
         return
     if not main:
         return out(n for _, n, _ in (managed_sessions() if sub == "rm" else [] if sub == "rename" else dev_sessions()))
@@ -235,6 +250,9 @@ def main(argv):
     if argv[:1] == ["__told"] and len(argv) == 2:
         from cli.restore import cmd_told
         return cmd_told(argv[1])
+    if argv[:1] == ["__start"] and len(argv) in (2, 3):
+        from cli.start import cmd_started
+        return cmd_started(*argv[1:])
     if argv[:1] == ["__back"] and len(argv) in (3, 4):
         from cli.restore import cmd_back
         return cmd_back(*argv[-2:], *argv[1:-2])
@@ -267,9 +285,21 @@ def main(argv):
         args = parser.parse_args(argv[1:])
         from cli.tell import cmd_tell
         return cmd_tell(args.agent, args.message, args.files)
+    if argv[:1] == ["start"]:
+        parser = argparse.ArgumentParser(prog="dev start", description="Start an agent with a task in the worktree of a branch, which is "
+                                         "made when there is none, without going there.")
+        parser.add_argument("branch")
+        parser.add_argument("task", help="its first prompt; after --, one that begins with -")
+        parser.add_argument("--agent", required=True, choices=("claude", "codex", "agy", "opencode"))
+        parser.add_argument("--from", dest="base", metavar="REF", help="start a new branch from REF")
+        parser.add_argument("--file", dest="files", action="append", default=[], type=Path, metavar="PATH",
+                            help="a file to copy into the worktree, its path given with the task; repeatable")
+        args = parser.parse_args(argv[1:])
+        from cli.start import cmd_start
+        return cmd_start(args.branch, args.agent, args.task, args.base, args.files)
     if argv[:1] == ["mcp"]:
         argparse.ArgumentParser(prog="dev mcp", description="Serve MCP on standard input and output, with the tools "
-                                                            "agents, tell and share, for an agent to start.").parse_args(argv[1:])
+                                                            "agents, tell, start and share, for an agent to start.").parse_args(argv[1:])
         from cli.mcp import cmd_mcp
         return cmd_mcp()
     if argv[:1] == ["login"]:

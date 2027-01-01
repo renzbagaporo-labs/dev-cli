@@ -1249,6 +1249,9 @@ x = 1
         # The one outside herdr-core has no name, so no button.
         window.until(f"document.querySelector('#about .copy-name')?.title.includes('{name}') && document.querySelectorAll('#about .who').length === 2")
         self.assertEqual(1, window.js("document.querySelectorAll('#about .copy-name').length"))
+        self.started_by("dev-claude-2", "dev-claude-1")
+        window.until("$('about').innerText.includes('started by proj-claude-one-1')")
+        window.until("document.querySelector('#tree a[href$=\"/proj/two/\"] .named .cut').title.endsWith('started by proj-claude-one-1')")
         window.js("document.addEventListener('copy', () => { window.copied = document.activeElement.value; })")
         copies = lambda: window.js("[window.copied, $('toast').innerText, window.copied = '', location.pathname + location.hash].filter(x => x !== '')")
         window.click("#about .copy-name")

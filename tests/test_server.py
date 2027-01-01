@@ -368,7 +368,7 @@ class ServerTests(DevCase):
         pane = self.pane_of("proj/feat1")
         self.start_agent(pane)
         agents = lambda: self.tree()["proj/feat1"]["agents"]
-        claude = {"kind": "claude", "title": "", "state": "idle", "session": "", "pane": "0.0", "name": "proj-claude-feat1-1", "short": "feat1-1", "ref": "dev-claude-1"}
+        claude = {"kind": "claude", "title": "", "state": "idle", "session": "", "pane": "0.0", "name": "proj-claude-feat1-1", "short": "feat1-1", "ref": "dev-claude-1", "by": {}}
         self.wait_for(lambda: agents(), "the agent")
         claude["id"] = agents()[0]["id"]
         self.assertRegex(claude["id"], "^[0-9a-f]{16}$")
@@ -385,7 +385,7 @@ class ServerTests(DevCase):
         # One dev did not start tells no state, and its title is its pane's.
         self.named_sleeper(self.root / "codex-linux")
         self.type_in_new_window("proj/feat1", f"{self.root}/codex-linux 300")
-        codex = {"kind": "codex", "title": "", "state": "unknown", "session": "", "pane": "1.0", "name": "", "short": "", "ref": "", "id": ""}
+        codex = {"kind": "codex", "title": "", "state": "unknown", "session": "", "pane": "1.0", "name": "", "short": "", "ref": "", "id": "", "by": {}}
         self.wait_for(lambda: agents()[1:] == [codex], "the other agent")
         self.write(".codex/session_index.jsonl", {"id": "a", "thread_name": "<b>Sort</b> the parser"})
         self.sh("tmux", "select-pane", "-t", f"={self.full('proj/feat1')}:1.0", "-T", "\u280b <b>Sort</b> the parser | proj")

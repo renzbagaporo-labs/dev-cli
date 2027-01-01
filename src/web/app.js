@@ -246,7 +246,7 @@ function agentNames(w) {
 // A tooltip: what its session is about, then its whole name, and more.
 const tipOf = (...said) => said.filter((x, i) => x && said.indexOf(x) === i).join(', ');
 const named = (n, tip) => el('span', { className: 'named' }, el('span', { className: 'cut', textContent: n.text, title: tip }), ...(n.num ? [el('span', { className: 'num' + (n.sep === '-' ? ' dash' : ''), textContent: n.num, title: tip })] : []));
-const agentTip = (a, n) => tipOf(a.title || !a.name && whole(n), a.name, kindName(a.kind), a.pane && 'tmux pane ' + a.pane);
+const agentTip = (a, n) => tipOf(a.title || !a.name && whole(n), a.name, kindName(a.kind), a.pane && 'tmux pane ' + a.pane, a.by?.name && 'started by ' + a.by.name);
 // Copies the agent's name, which one outside herdr-core has not. In the sidebar it is inside a link.
 function copyName(a) {
   if (!a.name) return [];
@@ -572,7 +572,7 @@ function renderHead(name, w) {
   const focus = $('about').contains(document.activeElement) && document.activeElement.dataset.key;
   $('about').className = 'mut' + (names.length > 2 ? ' many' : '') + (names.length > 4 ? ' lots' : '');
   $('about').replaceChildren(...(!w ? [] : [el('span', { textContent: w.repo + (w.main ? ', main checkout' : '') + (!w.open ? ', closed' : names.length ? '' : ', no agent') }),
-    ...(w.open ? w.agents : []).map((a, i) => el('span', { className: 'who' }, mark(el(leads(a) ? 'a' : 'span', { className: 'is', ...(leads(a) ? { href: termUrl(w.name, a.pane) } : {}) }, logo(a.kind), named(names[i], agentTip(a, names[i])), stateWord(a.state)), { title: agentTip(a, names[i]) + ', ' + a.state }), ...copyName(a)))]));
+    ...(w.open ? w.agents : []).map((a, i) => el('span', { className: 'who' }, mark(el(leads(a) ? 'a' : 'span', { className: 'is', ...(leads(a) ? { href: termUrl(w.name, a.pane) } : {}) }, logo(a.kind), named(names[i], agentTip(a, names[i])), stateWord(a.state), ...(a.by?.name ? [el('span', { className: 'word', textContent: 'started by ' + a.by.name })] : [])), { title: agentTip(a, names[i]) + ', ' + a.state }), ...copyName(a)))]));
   if (focus) $('about').querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
   $('shut').hidden = !w || w.open;
   $('open-tray').hidden = !w?.open; paintOther();
