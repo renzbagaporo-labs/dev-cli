@@ -1767,7 +1767,7 @@ main.start()
         self.assertEqual(1, said.count("goes on with its conversation"), said)
         more = lambda: {*self.sh("tmux", "list-panes", "-s", "-t", f"={self.full('proj/one')}", "-F", "#{pane_id}").stdout.split()} - before
         self.wait_for(lambda: len(more()) == 1 and "reading 1 of 1" in self.screen(*more()), "it to begin again")
-        self.assertFalse(waits())
+        self.wait_for(lambda: not waits(), "the dev that brought it back to be done")
         [pane] = more()
         if way == "C-c":
             self.sh("tmux", "send-keys", "-t", pane, "C-c")
