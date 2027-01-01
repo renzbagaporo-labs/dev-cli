@@ -257,6 +257,23 @@ class StartTests(StartCase):
         self.dev("rm", "new")
         self.assertEqual(set(), entries())
         self.assertEqual(["claude.json"], [one.name for one in real.parent.iterdir()])
+        # In the main checkout Claude Code takes the yes for the whole repository, so there it asks.
+        self.assertIn("It waits for you before the task, as to sign in, or with a question whether to trust the folder", self.dev("start", "main", "--agent=claude", "x"))
+        self.assertEqual(known, json.loads(file.read_text()))
+
+    def test_a_yes_that_cannot_be_taken_back_is_said(self):
+        self.write(".claude.json", {})
+        file = self.home / ".claude.json"
+        for name in ("one", "two"):
+            self.dev("start", name, "--agent=claude", "x")
+        self.dev("close", "-f", "one")
+        self.dev("close", "-f", "two")
+        (self.home / ".claude.json.lock").mkdir()
+        says = lambda name: f"dev: Claude Code may trust the folder {self.wt(name)} still, as {file} could not be changed"
+        self.assertEqual(1, self.dev("rename", "one", "new").count(says("one")))
+        said = self.dev("rm", "two")
+        self.assertEqual((1, True), (said.count(says("two")), "removed" in said))
+        self.assertNotIn("may trust", self.dev("rm", "new"))  # Of which the file has nothing.
 
 
 class ByAgentTests(StartCase):

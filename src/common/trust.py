@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import stat
+import sys
 import time
 from pathlib import Path
 
@@ -36,8 +37,13 @@ def trusting(kind, real, path, main):
 
 def moved(old, new=""):
     """Have Claude Code's yes for the worktree that was at old be for the one at new, or go without one: another worktree that is
-    made there is not to be trusted for it. What else Claude Code has of the folder stays."""
-    old = os.path.realpath(old)
+    made there is not to be trusted for it. What else Claude Code has of the folder stays. Says so when it cannot."""
+    old, file = os.path.realpath(old), claude_file()
+    try:
+        if json.dumps(old, ensure_ascii=False).encode() not in file.read_bytes():
+            return
+    except OSError:
+        return
 
     def move(projects):
         if projects.get(old, {}).get(KEY) is True:
@@ -47,16 +53,23 @@ def moved(old, new=""):
             if new:
                 projects.setdefault(os.path.realpath(new), {})[KEY] = True
 
-    change(move)
+    if not change(move):
+        print(f"dev: Claude Code may trust the folder {old} still, as {file} could not be changed; that is {KEY} there, under projects",
+              file=sys.stderr)
+
+
+def claude_file():
+    """The file Claude Code keeps its projects in."""
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
 
 
 def change(edit):
-    """Have edit change the projects in the file Claude Code keeps them in, .claude.json, and nothing else of it. Running ones
+    """Have edit change the projects in claude_file, and nothing else of it; whether they are as edit has them. Running ones
     write that too, each time under the lock beside it, after reading it anew, and by putting another file in its place: so does
     this. A file that is not there, or not as it is known, or whose lock is not free soon, stays as it is."""
-    file = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
+    file = claude_file()
     if (claude_home() / ".config.json").exists():  # Which it uses instead, of a version long ago.
-        return
+        return False
     with contextlib.suppress(OSError, ValueError, AttributeError, TypeError, RecursionError), lock(Path(f"{file}.lock")) as held:
         target = Path(os.path.realpath(file))
         was = os.stat(target)
@@ -65,8 +78,10 @@ def change(edit):
         projects = entry.setdefault("projects", {})
         before = json.dumps(projects)
         edit(projects)
-        if json.dumps(projects) == before or not stat.S_ISREG(was.st_mode) or was.st_uid != os.geteuid() or was.st_nlink != 1:
-            return
+        if json.dumps(projects) == before:
+            return True
+        if not stat.S_ISREG(was.st_mode) or was.st_uid != os.geteuid() or was.st_nlink != 1:
+            return False
         new = target.with_name(f"{target.name}.dev-{os.getpid()}")
         try:
             with open(new, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as out:
@@ -77,8 +92,10 @@ def change(edit):
             now = os.stat(target)
             if (now.st_ino, now.st_mtime_ns, now.st_size) == (was.st_ino, was.st_mtime_ns, was.st_size) and held():
                 os.replace(new, target)
+                return True
         finally:
             new.unlink(missing_ok=True)
+    return False
 
 
 @contextlib.contextmanager
