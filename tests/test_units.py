@@ -1,6 +1,8 @@
 """Tests of the units dev starts its agents and servers in, with a stand-in for busctl: no systemd is asked."""
 
+import fnmatch
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -101,6 +103,14 @@ class UnitTests(unittest.TestCase):
                                              os=but(os, environ={"XDG_RUNTIME_DIR": str(self.folder)})).without())
         (self.folder / "bus").unlink()
         self.assertEqual(([*self.COMMAND], []), self.ran()[::2])
+
+
+class CoverageTests(unittest.TestCase):
+    def test_ci_runs_every_test_file_once(self):
+        tests = Path(__file__).resolve().parent
+        patterns = re.findall(r"[^\s,\"]+\.py", re.search(r"^ +tests: \[(.*)\]$", (tests.parent / ".github/workflows/ci.yml").read_text(), re.M)[1])
+        for file in tests.glob("test_*.py"):
+            self.assertEqual(1, sum(fnmatch.fnmatchcase(file.name, pattern) for pattern in patterns), file.name)
 
 
 class LimitTests(DevCase):

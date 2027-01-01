@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [test_cli.py, "test_[!cip]*.py", test_install.py, test_page.py]
+        tests: [test_cli.py, test_conversations.py, "test_[!cip]*.py", test_install.py, test_page.py]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: tests/container.sh python3 tests/run.py "$TESTS"
