@@ -304,7 +304,7 @@ def elsewhere(main=None):
 
 
 def waiting(name, waits, path):
-    return (f"{name} had {size(waits['windows'])} open before, which wait: dev {name.partition('/')[2] or branch_at(path)} in a "
+    return (f"{name} had {size(waits['windows'])} open before, which wait: dev {branch_at(path) or name.partition('/')[2]} in a "
             "terminal asks whether to bring them back")
 
 

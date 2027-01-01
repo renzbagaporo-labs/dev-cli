@@ -129,6 +129,18 @@ class CliTests(DevCase):
         self.assertFalse(self.wt("feat").exists())
         self.assertEqual(1, len(self.entries()))
 
+    def test_a_folders_name_opens_its_worktree_unless_a_branch_has_it(self):
+        self.dev("feat/pay")
+        self.assertIn(f"{self.wt('feat_pay')}: tmux attach", self.dev("feat_pay"))
+        self.assertEqual((2, False), (len(self.entries()), self.branch_exists("feat_pay")))
+        self.git("branch", "feat_pay")
+        self.assertIn("has feat/pay checked out, not feat_pay; dev feat/pay opens it", self.dev("feat_pay", ok=False))
+        self.sh("tmux", "send-keys", "-t", self.pane_of("proj/feat_pay"), "sleep 98", "Enter")
+        self.wait_for(lambda: "sleep 98" in self.dev("ls", "-l"), "the program")
+        # Every command that is named goes by the branch.
+        here = {**self.inside_tmux(), "TMUX_PANE": self.pane_of("proj/feat_pay")}
+        self.assertIn("dev close -f feat/pay ends it all, after which dev feat/pay offers", self.dev("close", env=here, cwd=self.wt("feat_pay"), ok=False))
+
     def test_rm_refuses_a_name_whose_identifier_is_another_branchs(self):
         self.dev("feature/foo")
         (self.wt("feature_foo") / ".dev/notes/a.md").write_text("kept\n", encoding="utf-8")

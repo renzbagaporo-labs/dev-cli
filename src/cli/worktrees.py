@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from cli.archive import set_up_dev
-from cli.branches import add, full as full_ref
+from cli.branches import add, full as full_ref, known
 from cli.restore import asked, brought, elsewhere, opened, told
 from common.agents import hc_agents, move_agents
 from common.conversations import move
@@ -20,19 +20,19 @@ from common import renames
 from common.renames import all_notes, notes_of, read_notes, settled, take_over
 from common.repositories import (
     claimed, common_dir, configured_name, dev_worktrees, everywhere, find, foreign, label, main_checkout, named, names_of, owner,
-    reachable, record, repo, repo_lock, require_repo, valid_name, worktrees,
+    reachable, record, repo, repo_lock, require_repo, typed, valid_name, worktrees,
 )
-from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, commandline, git, held, ident, put, refuse, run, same, sane, slug, tmux
+from common.runtime import ARCHIVE, HOOKS, LOCK, NAMES, WORKTREES, Fail, commandline, git, held, ident, put, refuse, run, same, sane, say, slug, tmux
 from common.sessions import (
     client_session, clients_of, dev_sessions, keyed, kill_session, message, one_name, pick, session,
     session_for,
 )
 from common.sharing import start_server
 
-def reopened(main, name, path):
+def reopened(main, name, path, made=False):
     """The session name of the checkout at path, one of main's, which is there, made when missing, with what it had open before
-    when you want that."""
-    again, said = hook_asked(main, path), asked(name, path)
+    when you want that; made says that dev has made the worktree just now, hook and all."""
+    again, said = not made and hook_asked(main, path), asked(name, path)
     with contextlib.nullcontext() if same(main, path) else settled(main, Path(path).name):
         if not os.path.isdir(path):
             raise Fail(f"{name} is there no more: {went(main, path)}")
@@ -125,7 +125,7 @@ def hook_asked(main, path):
     if not (left := hook_left(main, path)):
         return False
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        print(f"dev: {left}; dev {label(find(worktrees(main), path) or {})} in a terminal asks whether to run it again", file=sys.stderr)
+        print(f"dev: {left}; dev {typed(find(worktrees(main), path) or {'worktree': path})} in a terminal asks whether to run it again", file=sys.stderr)
         return False
     sane()
     with contextlib.suppress(EOFError):
@@ -155,18 +155,13 @@ def cmd_open(branch, base):
     if not base and worktrees(main)[0].get("branch") == f"refs/heads/{branch}":
         return enter(reopened(main, session(main, main), main), main)
     entry = named(worktrees(main), branch)
-    there = entry and os.path.isdir(entry["worktree"])
-    again = there and hook_asked(main, entry["worktree"])
-    said = asked(session(main, entry["worktree"]), entry["worktree"]) if there else ""
     # One dev of this worktree at a time, picker, fetches and hook included; others go on.
     with settled(main, branch):
         if entry and not find(worktrees(main), entry["worktree"]):
             raise Fail(f"nothing is opened: {went(main, entry['worktree'])}")
+        made = not (entry and os.path.isdir(entry["worktree"]))
         path = open_worktree(main, branch, base)
-        if again:
-            hook_again(main, path)
-        full = opened(session(main, path), path, said)
-    enter(full, path)
+    enter(reopened(main, session(main, path), path, made), path)
 
 
 def open_worktree(main, branch, base):
@@ -175,13 +170,13 @@ def open_worktree(main, branch, base):
     entry, gone = named(entries, branch), None
     if entry and entry.get("locked") == LOCK and not os.path.isdir(entry["worktree"]):
         if "branch" in entry and entry["branch"] != f"refs/heads/{branch}":
-            raise Fail(f"{entry['worktree']}, which was deleted, had {label(entry)} checked out, not {branch}; dev {label(entry)} makes it "
-                       f"again, and dev rm {label(entry)} removes what is left of it")
+            raise Fail(f"{entry['worktree']}, which was deleted, had {typed(entry)} checked out, not {branch}; dev {typed(entry)} makes it "
+                       f"again, and dev rm {typed(entry)} removes what is left of it")
         reachable(main, entry["worktree"])
         entry, gone = None, entry["worktree"]  # Deleted by hand.
     if entry and base:
         raise Fail(f"{entry['worktree']} is there already, with {label(entry)}; --from makes a new branch, so "
-                   f"dev {branch} opens it, or dev rm it first")
+                   f"dev {typed(entry)} opens it, or dev rm {typed(entry)} removes it first")
     if entry:
         if entry.get("locked") != LOCK:
             raise Fail(f"{entry['worktree']} is a worktree dev did not make")
@@ -191,7 +186,9 @@ def open_worktree(main, branch, base):
         if entry.get("HEAD") == "0" * 40 and "branch" not in entry:
             raise Fail(f"{entry['worktree']} is a broken worktree, which git cannot read; remove it by hand")
         if "branch" in entry and entry["branch"] != f"refs/heads/{branch}":
-            raise Fail(f"{entry['worktree']} has {label(entry)} checked out, not {branch}")
+            if Path(entry["worktree"]).name != branch or known(main, branch):
+                raise Fail(f"{entry['worktree']} has {label(entry)} checked out, not {branch}; dev {label(entry)} opens it")
+            branch = label(entry)  # You went by what the folder is called.
         path = Path(entry["worktree"])
         take_kept(main, branch, path)  # Should dev have been stopped as it made it.
     else:
@@ -203,7 +200,7 @@ def open_worktree(main, branch, base):
         one_name(name, main)
         for file, folder in all_notes(main):
             if str(path) in read_notes(file).get("folders", []) and not same(folder, gone or "") and layouts.left_waiting(folder):
-                now = label(find(entries, folder) or {"worktree": folder})
+                now = typed(find(entries, folder) or {"worktree": folder})
                 raise Fail(f"{path} was renamed to {folder}, and an agent was stopped before it had its conversation there; dev {now} "
                            f"has it go on, and then dev {branch} can make a new worktree here")
         stale = keyed(name)
@@ -252,8 +249,7 @@ def kept_for(main, branch):
 def is_its(kept, branch, there=True):
     """Whether what is kept is of this branch, there being whether that was there still, and not of another whose folder has the same
     name, or that was deleted since."""
-    of = read_notes(kept / "of").get("branch")
-    return not of or of == branch and there
+    return there and read_notes(kept / "of").get("branch") == branch
 
 
 def take_kept(main, branch, path):

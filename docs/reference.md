@@ -50,10 +50,10 @@ New worktrees are created at `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>` (d
 - The git branch keeps its own name.
 - A branch named `ls`, `rm`, `rename`, `name`, `close`, `share`, `tell`, `mcp`, `login`, `init`, or `update` requires `dev -- <branch>` (or `dev --from <ref> -- <branch>`).
 - If `<branch>` is currently checked out in the main checkout and `--from` is not given, `dev <branch>` opens the main checkout's session.
-- Existing worktrees are found through `git worktree list`, matching first by checked-out branch and then by folder basename equal to `<name>`, so a managed worktree located outside `worktrees/` is still found.
-- If a worktree managed by `dev` was deleted from disk outside `dev`, `dev <branch>` removes the stale git entry and creates the worktree again.
-- `dev <branch>` refuses if an existing worktree is not managed by `dev`, is broken, belongs to another checkout in a copy, has a different branch checked out in that folder, or already exists when `--from` is passed.
+- Existing worktrees are found through `git worktree list`, matching first by checked-out branch and then by folder basename equal to `<name>`, so a managed worktree located outside `worktrees/` is still found. The folder's own name (`feat_x` for `feat/x`) opens its worktree too, whatever branch is checked out there, unless a branch or tag has that very name.
+- If a worktree managed by `dev` was deleted from disk outside `dev`, `dev <branch>` removes the stale git entry, creates the worktree again and asks whether to [bring back](#bringing-a-session-back) what was open in it.
 - What `dev` says as it makes a worktree, such as where the branch starts and which archive it restored, stands in the first pane of its session too.
+- `dev <branch>` refuses if an existing worktree is not managed by `dev`, is broken, belongs to another checkout in a copy, has a different branch checked out in a folder that `<branch>` shares the name of, or already exists when `--from` is passed.
 - If an idle leftover tmux session exists for `<branch>` without a worktree, `dev <branch>` replaces it; if that session is busy or an agent of it runs on, `dev <branch>` refuses and lists what runs there.
 - Only one `dev` command creates or removes a given worktree at a time (including picker, fetches, hook, and archiving); a second command for the same worktree waits and re-checks state, while commands for other worktrees proceed.
 

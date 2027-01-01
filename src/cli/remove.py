@@ -10,14 +10,14 @@ from cli.archive import archive_sessions, latest_archive, new_archive, note_bran
 from cli.branches import born, remove_branch
 from cli.restore import opened
 from common.agents import kill_agents
-from common.conversations import left_running, refuse_jobs, uncovered
+from common.conversations import left_running, refuse_jobs, settle, uncovered
 from common.layouts import forget, save
 from common.names import refuse_running, still_running
 from common.renames import settled
 from common.repositories import (
-    called, common_dir, dev_worktrees, find, foreign, label, main_checkout, named, owner, reachable, repo, repo_lock, within, worktrees,
+    called, common_dir, dev_worktrees, find, foreign, label, main_checkout, named, owner, reachable, repo, repo_lock, typed, within, worktrees,
 )
-from common.runtime import ARCHIVE, LOCK, NAMES, Fail, git, patience, refuse, slug, tmux
+from common.runtime import ARCHIVE, LOCK, NAMES, Fail, git, ident, patience, refuse, slug, tmux
 from common.sessions import (
     client_session, clients_of, dev_sessions, is_dev_session, keyed, kill_session,
     managed_sessions, message, pick, session, session_for,
@@ -78,9 +78,9 @@ def cmd_rm(name, delete_branch, keep_tmp):
     remove(main, entry, delete_branch, keep_tmp)
 
 
-def refusals(path, present, name, full):
-    """Refuse to remove the worktree at path while it holds work that would be lost, or something runs in its session
-    name, the open one full or None."""
+def refusals(path, present, name, full, wanted):
+    """Refuse to remove the worktree at path, which a command calls wanted, while it holds work that would be lost, or something
+    runs in its session name, the open one full or None."""
     if present:
         refuse_jobs(path)
         refuse(git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none").stdout,
@@ -98,7 +98,7 @@ def refusals(path, present, name, full):
         refuse(lost,
                "these commits are on no branch and no tag, and would be lost; "
                "git checkout -b <name> in the worktree keeps them:")
-    refuse_running(name, name.partition("/")[2], full, f"{name} is open still, and this runs there, each after its window.pane; finish or quit it first:")
+    refuse_running(name, wanted, full, f"{name} is open still, and this runs there, each after its window.pane; finish or quit it first:")
 
 
 def remove(main, entry, delete_branch, keep_tmp):
@@ -122,7 +122,7 @@ def locked_remove(main, entry, delete_branch, keep_tmp):
         reachable(main, path)
     settle(name)
     full = keyed(name, main)
-    refusals(path, present, name, full)
+    refusals(path, present, name, full, typed(entry))
 
     # Of the branch, but where another is checked out than its folder is called by.
     of = label(entry) if ident(label(entry)) == path.name else ""
@@ -169,7 +169,7 @@ def finish_remove(main, entry, path, name, dev, target, into, of, real_dev, resu
     if real_dev and not (has_dev and dev.is_dir() and not dev.is_symlink()):
         real_dev = False
     linked = has_dev and dev.is_symlink()
-    refusals(path, present, name, full)
+    refusals(path, present, name, full, typed(entry))
 
     tell = move_clients(full, main) if full else lambda what: None
     messages, kept = [], []  # kept: what the archive has, which is said last, with where it is.
@@ -283,6 +283,9 @@ def cmd_close(name, force):
     ours = main if name else None
     if name is None:
         name = open_name = full[3:]
+        path = next((path for one, _, path in dev_sessions() if one == full), "")
+        if main and (entry := find(worktrees(main), path)):
+            name = typed(entry)
     repo_name, _, folder = open_name.partition("/")
     holders = {common_dir(holder): Path(holder) for file in (NAMES.iterdir() if folder and NAMES.is_dir() else ())
                if slug(file.name) == repo_name and (holder := owner(file.name))}

@@ -1519,6 +1519,30 @@ exec {shutil.which("git")} "$@"
         self.assertNotIn("open before", self.dev("feat/x"))
         self.assertFalse(kept.exists())
 
+    def test_a_deleted_worktree_that_is_made_again_asks_for_what_it_had_at_once(self):
+        self.dev("feat/x")
+        ref = self.agent("claude", "a", session="feat_x")
+        self.certain(1, "feat_x")
+        ids = self.ids()
+        for close in (False, True):
+            archive = self.home / ".local/share/dev-cli/archive/proj/feat_x/20260101-000000"
+            archive.mkdir(parents=True)
+            (archive / ".branch").write_text("feat/x")
+            shutil.rmtree(self.wt("feat_x"))
+            if close:
+                self.dev("close", "-f", "feat/x")
+                self.wait_for(lambda: not self.live(), "the agent to end")
+            else:
+                self.go_down()
+            self.reopen("\n", "feat/x")
+            self.back(ids)
+            self.assertEqual([ref], [*self.live()])
+            self.assertIn(f"dev: restored .dev/ from {archive}\n", self.screens("feat_x"))
+            self.certain(1, "feat_x")
+        # Without a terminal the branch is what brings it back.
+        self.go_down()
+        self.assertIn("which wait: dev feat/x in a terminal", self.dev("feat/x"))
+
     def test_an_agent_quit_just_now_holds_up_neither_close_nor_rm_and_stays_quit(self):
         self.dev("one")
         ref = self.agent("claude --model opus", "a")

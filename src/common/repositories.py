@@ -211,6 +211,11 @@ def label(entry):
     return f"detached {entry.get('HEAD', '')[:9]}"
 
 
+def typed(entry):
+    """What a command is to have for the worktree entry: its branch, or its folder's name where none is checked out."""
+    return label(entry) if "branch" in entry else Path(entry["worktree"]).name
+
+
 def foreign(main, path, common=None):
     """The folder of the repository the checkout at path is of, when that is another than main's, as for the original's
     worktrees when main is a copy of a main checkout; else None. common is main's common_dir, when known."""
