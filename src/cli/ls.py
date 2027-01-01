@@ -123,7 +123,7 @@ def busy_state(full, agents, long, details):
         details.append((full, [page_url(full[3:]), *what_runs(full, agents, uncovered)]))
     elif long and agents:
         details.append((f"{agents[0]['worktree']}, closed", what_runs(None, agents, uncovered)))
-    words = [(f"{a['kind']}: {a['state']}", "yellow" if a["state"] == "blocked" else "cyan") for a in agents]
+    words = [(f"{a['kind']}: {a['state']}", "yellow" if a["state"] in ("blocked", "not begun") else "cyan") for a in agents]
     if agents and not full:
         words.insert(0, ("no session", "red"))
     if not names:

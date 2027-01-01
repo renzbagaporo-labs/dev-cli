@@ -175,7 +175,7 @@ dev ls -la
 | `merged` | Non-main worktree whose commits are all in its base and whose base has moved past it (based on last fetch) |
 | `no submodules` | Non-main worktree with `.gitmodules` that has uninitialized top-level submodules |
 | `busy: <names>` | Open session running more than idle shells and agents; shows up to two process names, then `+N` |
-| `<kind>: <state>` | [Agent](#which-agents-there-are) in the session (`idle`, `working`, `blocked`, or `unknown` when nothing tells) |
+| `<kind>: <state>` | [Agent](#which-agents-there-are) in the session (`idle`, `working`, `blocked`, [`not begun`](#which-agents-there-are), or `unknown` when nothing tells) |
 | `missing` | Worktree directory (or session path outside a repository) does not exist on disk |
 | `broken` | `git status` failed in the worktree |
 | `not managed by dev` | Non-main worktree not locked by `dev`, or in a copy of a main checkout one of the original's |
@@ -191,6 +191,16 @@ dev ls -la
 - `claude`, `codex`, `agy`, and `opencode` typed in a dev session run in `herdr-core` by the same rule: with a screen they do, without one they run as they are.
 - While `herdr-core` runs and gives no answer, nobody knows which agents there are: `dev ls` prints its rows and a line that says so, `dev close`, `dev rm`, and `dev tell` refuse, and the page keeps the agents it saw last and says so.
 - An agent belongs to the session it was started in, also while another session's pane shows it with `dev __attach`.
+- `not begun`: nothing tells the agent's state, and a minute after its start it has no conversation. Most likely it asks you something first, as in the table below; `dev -a`, `dev __blocked` and the page show it like a blocked one. An agent that is only slow to start can be shown so too, until it is there.
+
+  | Agent | What it asks in a new worktree before its first conversation | Shown as |
+  | --- | --- | --- |
+  | Claude Code | Whether to trust the repository, once for all its worktrees; then whether to use MCP servers of the repository's `.mcp.json` | `blocked`, then `not begun` |
+  | Codex | Whether to trust the folder, once for the repository; then whether to run the repository's hooks, when they are new or changed | `not begun` |
+  | Antigravity | Whether to trust the folder, in every worktree | `blocked` |
+  | OpenCode | Nothing; it starts the repository's MCP servers without asking | |
+
+  This is as seen of Claude Code 2.1.358, Codex 0.180.0, Antigravity 1.6.7 and OpenCode 1.18.34. A prompt given on the command line is kept and begins after the answers.
 
 ## Memory
 
@@ -471,7 +481,7 @@ proj, closed
 - Only what changed is sent to the terminal, so a list that stands still costs a slow link nothing.
 - When `herdr-core` gives no answer, the list says so and shows the agents as last seen.
 
-`dev __blocked` prints how many agents are blocked, such as `2 blocked`, for tmux's status line, and nothing when none is or when `herdr-core` does not run or answer within a second. It starts nothing. In `tmux.conf`, with `prefix S` for the list (the borderless popup needs tmux 3.3):
+`dev __blocked` prints how many agents are blocked or have [not begun](#which-agents-there-are), such as `2 blocked, 1 not begun`, for tmux's status line, and nothing when none is or when `herdr-core` does not run or answer within a second. It starts nothing. In `tmux.conf`, with `prefix S` for the list (the borderless popup needs tmux 3.3):
 
 ```tmux
 bind-key S display-popup -EE -B -w 100% -h 100% 'dev -a'

@@ -1,17 +1,21 @@
 """dev -a, the list of worktrees and agents, on a terminal of its own, and dev __blocked."""
 
+import json
+import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from support import DEV, DevCase
+from support import DEV, DevCase, but, fresh
 
 sys.path.insert(0, str(DEV.parent))
 from cli import overview  # noqa: E402
@@ -398,3 +402,20 @@ class Overview(DevCase):
 
 if __name__ == "__main__":
     unittest.main()
+class StateTests(unittest.TestCase):
+    def test_only_one_that_has_long_begun_nothing_is_said_to_wait(self):
+        now = time.time() * 1000
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / "dev-cli/conversations"
+            folder.mkdir(parents=True)
+            for own, why in (("a", "starting"), ("b", ""), ("c", "title")):
+                (folder / f"{own}.json").write_text(json.dumps({"id": own, "why": why}))
+            (folder / "d.json").write_text("{")
+            blocked = fresh("common.blocked", os=but(os, environ={"XDG_DATA_HOME": root}))
+            agent = lambda own, age, state=None: {"labels": {"dev.id": own}, "created_ms": now - age * 1000, "status": state and {"state": state}}
+            for terminal, word in ((agent("a", 90), "not begun"), (agent("a", 20), "unknown"), (agent("a", 90, "idle"), "idle"), (agent("a", 90, "blocked"), "blocked"),
+                                   (agent("b", 90), "unknown"), (agent("c", 90), "unknown"), (agent("d", 90), "unknown"), (agent("e", 90), "unknown"), ({}, "unknown")):
+                self.assertEqual(word, blocked.state_of(terminal))
+        self.assertEqual(("2 blocked, 1 not begun", "1 not begun", ""), tuple(map(blocked.who_wait, (["blocked", "not begun", "idle", "blocked"], ["not begun"], ["idle"]))))
+
+

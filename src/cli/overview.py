@@ -13,6 +13,7 @@ from pathlib import Path
 from cli.restore import asked, did, opened, size, when
 from cli.worktrees import enter, exclude_dev, open_worktree, reopened
 from common.agents import HcDown, hc_call
+from common.blocked import who_wait
 from common.layouts import pending
 from common.names import cmd_attach
 from common.renames import settled
@@ -22,7 +23,8 @@ from common.sessions import client_session, is_dev_session, keyed
 from common.tree import Tree
 
 EVERY = 2  # Seconds between two looks at the agents.
-STATES = {"blocked": "yellow", "working": "cyan"}
+STATES = {"blocked": "yellow", "not begun": "yellow", "working": "cyan"}
+WAITS = "blocked", "not begun"  # The states that wait for you.
 
 
 class Feed:
@@ -97,8 +99,8 @@ def worktrees_of(tree):
                "open": False, "agents": [], "failed": True, "gone": True, "waits": "", "cut": False} for name in tree.failed if not tree.repos.get(name)]
     ranks = {}
     for one in found:
-        one["agents"] = sorted(one["agents"], key=lambda agent: agent["state"] != "blocked")
-        waits = any(agent["state"] == "blocked" for agent in one["agents"])
+        one["agents"] = sorted(one["agents"], key=lambda agent: agent["state"] not in WAITS)
+        waits = any(agent["state"] in WAITS for agent in one["agents"])
         one["rank"] = 0 if waits else 1 if one["open"] or one["agents"] or one["failed"] else 2
         ranks[one["repo"]] = min(one["rank"], ranks.get(one["repo"], 2))
     return sorted(found, key=lambda one: (one["rank"] == 2, one["rank"] == 2 and not one["cut"], one["rank"] < 2 and ranks[one["repo"]], one["repo"].casefold(),
@@ -131,7 +133,7 @@ def first_choice(rows, here, words):
     """The key of the row to begin with: the first that has the words; without words a blocked agent, else the worktree
     here, the name of the session dev runs in."""
     chosen = [row for row in rows if row["key"] and row["hit"]]
-    likely = [] if words else [row for row in chosen if row["agent"] and row["agent"]["state"] == "blocked"] or \
+    likely = [] if words else [row for row in chosen if row["agent"] and row["agent"]["state"] in WAITS] or \
         [row for row in chosen if row["worktree"]["name"] == here and not row["agent"]]
     return next((row["key"] for row in likely or chosen), None)
 
@@ -327,8 +329,7 @@ class List:
         text = [line for part in (said, self.about()) for line in textwrap.wrap(part, columns - 1, break_on_hyphens=False)][:foot]
         for line, words in enumerate(text, lines - foot):
             self.put(line, 0, words, "red" if said and line == lines - foot else "dim")
-        blocked = sum(agent["state"] == "blocked" for one in worktrees or [] for agent in one["agents"])
-        count = f"{blocked} blocked" if blocked else ""
+        count = who_wait([agent["state"] for one in worktrees or [] for agent in one["agents"]])
         self.put(0, columns - len(count), count, "yellow")
         room = columns - len(count) - 4
         typed = self.typed

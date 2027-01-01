@@ -253,7 +253,8 @@ function copyName(a) {
   const said = 'Copy name: ' + a.name, press = ev => { ev.preventDefault(); ev.stopPropagation(); copyText(a.name, 'Name copied'); };
   return [mark(el('button', { type: 'button', className: 'copy-name', onclick: press }, icon('copy')), { title: said, 'aria-label': said, 'data-key': 'name ' + a.ref })];
 }
-const stateWord = s => s === 'blocked' ? el('span', { className: 'pill', textContent: 'blocked' }) : el('span', { className: 'word', textContent: s });
+const waits = a => a.state === 'blocked' || a.state === 'not begun';
+const stateWord = s => waits({ state: s }) ? el('span', { className: 'pill', textContent: s }) : el('span', { className: 'word', textContent: s });
 
 let folded = new Set(JSON.parse(inWindow('folded') || '[]')), treeKey = '';
 // Closed worktrees stay folded away until asked for: unfolded holds the repositories showing theirs, and '' once the
@@ -306,11 +307,12 @@ function renderTree() {
       { 'aria-expanded': String(open), 'data-key': 'closed ' + name, 'aria-label': `${count} closed ${name ? 'in ' + name : 'in repositories with nothing open'}` });
   }
   function repo(r, rows, closed) {
-    const open = !folded.has(r.name), stuck = r.worktrees.flatMap(w => w.agents).filter(a => a.state === 'blocked').length;
+    const open = !folded.has(r.name), agents = r.worktrees.flatMap(w => w.agents),
+      stuck = ['blocked', 'not begun'].map(s => [agents.filter(a => a.state === s).length, s]).filter(([n]) => n).map(one => one.join(' ')).join(', ');
     const head = mark(el('button', { className: 'repo', type: 'button', onclick: () => {
       folded.has(r.name) ? folded.delete(r.name) : folded.add(r.name); inWindow('folded', JSON.stringify([...folded])); renderTree(); } },
       icon('next'), el('span', { className: 'grow cut', textContent: r.name, title: r.name }),
-      ...(open ? [] : [stuck ? el('span', { className: 'pill', textContent: stuck + ' blocked' }) : el('span', { className: 'n', textContent: rows.length })])),
+      ...(open ? [] : [stuck ? el('span', { className: 'pill', textContent: stuck }) : el('span', { className: 'n', textContent: rows.length })])),
       { 'aria-expanded': String(open), 'data-key': 'repo ' + r.name });
     return el('div', {}, head, ...(open ? [...rows.map(row),
       ...(closed.length ? [more(r.name, closed.length), ...(unfolded.has(r.name) ? closed.map(row) : [])] : [])] : []));
