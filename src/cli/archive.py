@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from common.agents import RESUMED, again
+from common.conversations import options_known
 from common.names import claude_home, codex_home, codex_meta
 from common.renames import FILE, conversations, write_notes
 from common.repositories import repo
@@ -259,6 +261,18 @@ def opencode_sessions(whose):
                    "resume": None if parent else resume, "when": when}
 
 
+def with_options(one, known):
+    """The command that goes on with the session one, as agent_sessions has it, with the options its agent was started with, where
+    known, {a session: those}, has them."""
+    kind = one["cli"]
+    if one["resume"] and kind in RESUMED and (args := known.get(one["id"])):
+        with contextlib.suppress(Fail):  # One that dev does not know.
+            given, folder = again(kind, args, one["id"], "")
+            if options := given[len(RESUMED[kind](one["id"], folder)):]:
+                return f"{one['resume']} {shlex.join(options)}"
+    return one["resume"]
+
+
 def agent_sessions(main, path):
     """Each claude, codex, grok, agy and opencode session of the worktree of main at path, as Whose has it.
 
@@ -414,8 +428,15 @@ def copy_sessions(main, path, target):
     index = sessions / "index.txt"
     # A .dev/ restored from the archive brings the sessions archived before; they stay listed.
     lines = [line for line in (index.read_text(encoding="utf-8", errors="replace").splitlines() if index.is_file() else [])
-             if "  " in line and not line.startswith("#") and not any(line.endswith(f" {one['id']}") for one in copied)]
-    lines = sorted(lines + [f"{stamp(one['when'])}  {one['resume']}" for one in copied if one["resume"]])
+             if "  " in line and not line.startswith("#")]
+    known = options_known(path)
+    for one in copied:
+        had = next((line for line in lines if re.search(rf" {re.escape(one['id'])}( |$)", line)), "")
+        lines = [line for line in lines if line != had]
+        if resume := with_options(one, known):
+            before = had.partition("  ")[2]  # With options that nothing else has any more.
+            lines.append(f"{stamp(one['when'])}  {before if before.startswith(f'{resume} ') else resume}")
+    lines.sort()
     try:
         index.write_text(
             f"# Agent sessions run in {path}; run a command there to resume one. Each CLI resumes from its\n"

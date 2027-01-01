@@ -52,7 +52,7 @@ from common.names import (
     opencode_db, opencode_sessions, opencode_shown,
 )
 from common.renames import notes_of, read_notes
-from common.runtime import DATA, ENTRY, Fail, commandline, processes, put, refuse, same
+from common.runtime import DATA, ENTRY, Fail, commandline, held, processes, put, refuse, same
 
 OPEN = DATA / "conversations"
 EVERY = 1  # Seconds between two looks at what no event of herdr-core tells.
@@ -569,6 +569,34 @@ def start_forgetting(own):
                          stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def options_file(folder):
+    """The file with the options of the agents that ended in the worktree the folder is in, {a conversation: those}, in git's own
+    folder for it, with which it goes; None outside one that dev made."""
+    at = next((notes for one in (Path(folder), *Path(folder).parents) if (notes := notes_of(one))), None)
+    return at and at.with_name("dev-options")
+
+
+def drop(own):
+    """Remove the file of the agent with this id, once the worktree has the options it was started with, for the archive."""
+    entry = read(own)
+    if entry.get("session") and entry.get("args") and (file := options_file(entry.get("folder") or "/")):
+        with contextlib.suppress(OSError, Fail), held("options"):
+            put(file, {**read_notes(file), entry["session"]: entry["args"]})
+    for file in OPEN.glob(f"{own}.json*"):
+        with contextlib.suppress(OSError):
+            file.unlink()
+
+
+def options_known(path):
+    """{a conversation: the options its agent was started with} of the worktree at path, as far as anything has them."""
+    file = notes_of(path)
+    known = read_notes(file.with_name("dev-options")) if file else {}
+    for entry in map(read, (file.stem for file in OPEN.glob("*.json"))):
+        if entry.get("session") and entry.get("args") and f"{entry.get('folder')}/".startswith(f"{path}/"):
+            known[entry["session"]] = entry["args"]
+    return known
+
+
 def cmd_quit(own):
     """dev __quit <id>: remove the file of the agent with this id, which ended by itself, unless herdr-core has ended with it or
     soon after, as when the machine goes down, or the agent was started again meanwhile."""
@@ -577,14 +605,15 @@ def cmd_quit(own):
         core = hc_call("server.status")["pid"]
         time.sleep(QUIT)
         if ended and hc_call("server.status")["pid"] == core and read(own).get("ended") == ended:
-            (OPEN / f"{own}.json").unlink()
+            drop(own)
 
 
 def uncovered(agent):
     """What to say of an agent, as live_agents has it, whose conversation nothing keeps, "" of any other: one that a release of
     dev started that kept none, or that runs outside herdr-core, as in a shell whose dev-shell.bash is of before dev had its kind."""
     if agent["ref"]:
-        return "" if agent["id"] and read(agent["id"]) else ", does not come back after a restart until you quit it and start it again"
+        return "" if agent["id"] and read(agent["id"]) else (
+            ", has run since before dev kept conversations, so does not come back after a restart until you quit it and start it again")
     return ", runs outside herdr-core, so does not come back after a restart" + (
         " until you quit it and start it in a new window" if agent["kind"] in RESUMED and hc_binary() else "")
 

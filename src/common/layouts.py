@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 
 from common.agents import HEADLESS, TIME, HcDown, hc_agents, hc_call, headless, parts_of, without_prompts
-from common.conversations import OPEN, read as conversation
+from common.conversations import OPEN, drop, read as conversation
 from common.names import kind_in, program_at
 from common.renames import notes_of, read_notes, write_notes
 from common.runtime import (
@@ -430,9 +430,7 @@ def forget(name, path):
                       read_notes(file).get("agents", {}) if path and (file := notes_of(path)) else ())
     for entry in conversations_of(name)["all"]:
         if entry.get("worktree") == name and entry["id"] not in kept:
-            for file in OPEN.glob(f"{entry['id']}.json*"):
-                with contextlib.suppress(OSError):
-                    file.unlink()
+            drop(entry["id"])
 
 
 def rows(windows):

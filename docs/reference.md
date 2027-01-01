@@ -561,6 +561,7 @@ During `dev rm`, `dev` copies coding-agent sessions that ran in the worktree (or
 | Antigravity (`agy`) | `~/.gemini/antigravity-cli/` (matched via `conversation_summaries.db`) | `conversations/<id>.db`, `annotations/<id>.pbtxt`, `brain/<id>/` | `agy --conversation <id>` |
 | OpenCode | `$XDG_DATA_HOME/opencode/opencode.db` (default `~/.local/share`) | `<id>.json` from `opencode export --pure <id>` | `opencode -s <id>` |
 
+- The commands have the options the agent was started with, without its prompt, where `dev` knows them; `dev` notes those of an agent that ended in `dev-options`.
 - `sessions/index.txt` lists top-level sessions oldest first; `dev rm` prints the latest five and how many more there are, and the archive's path last; subagent sessions, and those Codex has for itself, are copied but not listed.
 - Because the worktree path depends only on `<repo>` and `<branch>`, `dev <branch>` recreates the worktree at the same path so the resume commands work there.
 - Each CLI resumes from its own store, which `dev rm` leaves untouched; the archive preserves sessions the CLI later deletes.
@@ -922,6 +923,7 @@ An empty one counts as none. A fine-grained token needs read access to **Content
 | `~/.local/bin/dev` | Symlink to the installed release's `dev` entry point |
 | `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>/` | Worktrees created by `dev` |
 | `$XDG_DATA_HOME/dev-cli/archive/<repo>/<name>/<time>/` | Archived `.dev/` folders and `sessions/` from `dev rm` |
+| `<git-common-dir>/worktrees/<id>/dev-options` | The options of the agents that ended in the worktree, by conversation, for the commands in the archive's `index.txt` |
 | `<git-common-dir>/worktrees/<id>/dev-rename` | What `dev rename` noted of a worktree: the conversations that are its own, the folders it had, and what is still to do. `dev rm` keeps it in the archive's `sessions/`, and `dev <branch>` restores it |
 | `<git-common-dir>/worktrees/<id>/dev-session`, `<git-common-dir>/dev-session` | What the session of the worktree, or of the main checkout, [had open](#bringing-a-session-back), readable by you alone |
 | `<git-common-dir>/dev-kept-<name>/` | Those two files of a worktree whose folder you deleted, from when `dev <branch>` starts to make it again until it has; for that branch alone, and not for a new one of its name; readable by you alone |
