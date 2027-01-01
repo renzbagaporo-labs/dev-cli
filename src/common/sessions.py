@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from common.repositories import foreign, repo
-from common.runtime import SHELLS, WEB, WORKTREES, Fail, held, ident, parents, run, same, slug, tmux, unmarked
+from common.runtime import SHELLS, WEB, WORKTREES, Fail, commandline, held, ident, parents, run, same, slug, tmux, unmarked
 
 def session(main, path):
     """<repo> for the main checkout, whose branch changes; <repo>/<name> otherwise."""
@@ -248,10 +248,10 @@ def running(pid, command, commands, besides, own):
     runs dev where this is its pane, counts.
     """
     all_ = run("pgrep", "-lP", pid, check=False).stdout.splitlines()
-    children = [line for line in all_ if line.partition(" ")[0] not in besides | own]
+    children = [line for line in all_ if line.partition(" ")[0] not in besides | own and not is_devs(line.partition(" ")[0], "__quit")]
     if not children and (all_ or own) or pid in besides:
         return []
-    if not children and command.lstrip("-") in SHELLS:
+    if not children and command.lstrip("-") in SHELLS or is_devs(pid, "__told"):
         return []
     if not commands:
         if not children and "ython" in command and of_dev(args := run("ps", "-o", "args=", "-p", pid, check=False).stdout.strip()) != args:
@@ -260,6 +260,13 @@ def running(pid, command, commands, besides, own):
         return [line.partition(" ")[2] for line in children] or [command]
     pids = ",".join(line.partition(" ")[0] for line in children) or pid
     return [of_dev(line) for line in run("ps", "-o", "args=", "-p", pids, check=False).stdout.strip().splitlines()] or [command]
+
+
+def is_devs(pid, does):
+    """Whether the process is a dev that does what holds up nobody: __quit, which waits to forget an agent you quit, or __told,
+    which says in a new pane what dev did and then is its shell."""
+    words = commandline(pid)
+    return does in words[:4] and any(Path(word).name == "dev" for word in words[:3])
 
 
 def of_dev(line):

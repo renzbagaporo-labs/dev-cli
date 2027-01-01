@@ -1519,6 +1519,46 @@ exec {shutil.which("git")} "$@"
         self.assertNotIn("open before", self.dev("feat/x"))
         self.assertFalse(kept.exists())
 
+    def test_an_agent_quit_just_now_holds_up_neither_close_nor_rm_and_stays_quit(self):
+        self.dev("one")
+        ref = self.agent("claude --model opus", "a")
+        self.certain(1)
+        ids = self.ids()
+        self.go_down()
+
+        def quit_():
+            self.reopen()
+            self.back(ids)
+            self.wait_for(lambda: self.sh("pgrep", "-f", f"herdr-core attach {ref}$", check=False).stdout, "its pane to be on it")
+            time.sleep(1)
+            self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "C-d")
+            self.wait_for(lambda: self.sh("pgrep", "-f", "dev __quit ", check=False).stdout, "dev to wait whether all ends")
+
+        quit_()
+        self.dev("close", "one")
+        self.assertEqual({}, self.conversations())
+        self.assertNotIn("agent", self.dev("ls", "-l").partition("to restore")[2])
+        self.dev("one")
+        self.dev("rm", "one")
+        [index] = (self.home / ".local/share/dev-cli/archive/proj/one").glob("*/sessions/index.txt")
+        self.assertIn(f"claude --resume {self.starts()[0]['own']} --model opus\n", index.read_text())
+
+    def test_rm_right_after_an_agent_was_quit(self):
+        self.dev("one")
+        ref = self.agent("claude", "a")
+        self.certain(1)
+        ids = self.ids()
+        self.go_down()
+        self.reopen()
+        self.back(ids)
+        self.wait_for(lambda: self.sh("pgrep", "-f", f"herdr-core attach {ref}$", check=False).stdout, "its pane to be on it")
+        time.sleep(1)
+        self.sh("tmux", "send-keys", "-t", f"={self.full('proj/one')}:a", "C-d")
+        self.wait_for(lambda: self.sh("pgrep", "-f", "dev __quit ", check=False).stdout, "dev to wait whether all ends")
+        self.dev("rm", "one")
+        self.assertFalse(self.wt("one").exists())
+        self.assertEqual({}, self.conversations())
+
     def test_a_deleted_worktree_is_made_again_by_the_name_of_its_own_branch_alone(self):
         self.dev("feat/x")
         self.window("mine", session="feat_x")

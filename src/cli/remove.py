@@ -120,6 +120,7 @@ def locked_remove(main, entry, delete_branch, keep_tmp):
     present = path.is_dir()
     if not present:
         reachable(main, path)
+    settle(name)
     full = keyed(name, main)
     refusals(path, present, name, full)
 
@@ -287,6 +288,7 @@ def cmd_close(name, force):
 
 def close(main, name, open_name, full, force):
     """End the session open_name, that is full or None, which you called name, with force also what runs in it."""
+    settle(open_name)
     if not force:
         refuse_running(open_name, name, full, f"{open_name} stays open, as this runs there, each after its window.pane. Quit it first, or "
                                               f"dev close -f {name} ends it all, after which dev {name} offers to bring it back:", uncovered)

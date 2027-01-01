@@ -539,7 +539,7 @@ Reasons `dev rm` refuses:
 | Nested worktrees | Another git worktree existing inside the worktree (such as under `.dev/tmp/<task>/`) |
 | Unpushed submodule commits | Recursive submodule commits not reachable from any remote branch or tag |
 | Unreachable `HEAD` commits | Commits on `HEAD` not reachable from any branch, remote branch, or tag |
-| Busy session | Any pane running more than an idle shell (commands, scripts, background jobs; in `dev rm`'s own pane, anything besides `dev` and its ancestors) or any [agent](#which-agents-there-are), also while the session is closed; each is listed by `window.pane` and command line, or name and state |
+| Busy session | Any pane running more than an idle shell or `dev` itself (commands, scripts, background jobs; in `dev rm`'s own pane, anything besides `dev` and its ancestors) or any [agent](#which-agents-there-are), also while the session is closed; each is listed by `window.pane` and command line, or name and state |
 | A Claude Code that runs on in its background | Any in the worktree, listed with `claude attach <id>`, which shows it, and `claude stop <id>`, which ends it and keeps its conversation. No option of `dev rm` skips this |
 | Not managed by `dev` | Main checkout or a worktree not locked with `dev`'s lock reason |
 | Foreign worktree | In a copy of a main checkout, a worktree whose `.git` points to the original repository |
