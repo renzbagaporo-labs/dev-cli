@@ -8,7 +8,7 @@ It also helps when those agents run on another machine, over ssh. A terminal can
 
 ## A typical workflow
 
-Start inside a git repository and open a worktree and tmux session for a branch:
+[Install `dev`](#requirements-and-install) and set a password for its pages first, as they open your terminals to whoever reaches the port. Then start inside a git repository and open a worktree and tmux session for a branch:
 
 ```bash
 dev feat/login
@@ -117,6 +117,14 @@ export PATH="$HOME/.local/bin:$PATH"
 ```
 
 `dev-shell.bash` runs `claude`, `codex`, `agy`, and `opencode` in `dev`'s `herdr-core` terminals when inside a dev session (so they report idle, working, or blocked status and outlive closed panes), and sets `DEV_PROMPT_TAG` and `DEV_PROMPT_PWD` for `PS1`.
+
+Before you open the first session, set a password:
+
+```bash
+dev login
+```
+
+With the first session, `dev` starts a page server that every machine which reaches this one's port 8765 can open, and without a password run commands there as you: see [In the browser](#in-the-browser).
 
 Update to the latest release when you want:
 

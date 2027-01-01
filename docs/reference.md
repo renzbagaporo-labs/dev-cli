@@ -741,6 +741,7 @@ printf %s "$PASSWORD" | dev login
 - `dev login --off` removes the password and the approved devices, and the pages open without one again.
 - If the file with the hash cannot be read, nobody gets in until `dev login` sets the password again.
 - Passwords are looked at one after another, and a wrong one takes half a second more. Only a few can wait for that, three of them from one address: to any other the sign-in page says `Too many are signing in. Try again shortly.` Behind a proxy on this machine, the last address in `X-Forwarded-For` counts, which Caddy adds by itself and nginx as [below](#putting-the-page-behind-https-caddy-and-nginx); without it, or behind a proxy elsewhere, all count as one address. So somebody at your own address, or at many addresses at once, can still have the page say that to you as long as they go on. Browsers that are signed in and approved devices are not held up.
+- Over plain HTTP the browser also sends its sign-in to other servers on other ports of the same host name, as cookies know no ports; [HTTPS](#putting-the-page-behind-https-caddy-and-nginx) at a host name of the pages' own avoids that.
 - Over plain HTTP the password crosses the network as it is typed, so use a network that encrypts, such as Tailscale, or [HTTPS](#putting-the-page-behind-https-caddy-and-nginx).
 
 ### Approved devices
