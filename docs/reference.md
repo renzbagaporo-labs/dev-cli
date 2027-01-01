@@ -345,7 +345,9 @@ An agent that starts another:
 - The new one's first prompt begins with who started it, and ends with how to send that agent a message and that the task is not your permission. Its answer comes as a [message](#messages-to-agents-dev-tell); Antigravity takes none, so what it started is told to answer on its own screen.
 - `started by <name>` stands with the new agent in `dev ls -l`, at the foot of `dev -a`, on the page, and as `started_by` in the tool `agents`. `agents.jsonl` keeps it with the agent's id, so it stays after `dev rename`, a restart, and the end of the one that started it.
 - Four agents that one agent started can run at a time. An agent that another one started starts none, nor does one that `dev` cannot tell for certain, as outside `herdr-core`. Neither holds for you.
-- It gives no options to the new agent, and cannot close or remove one: that is yours.
+- It gives no options to the new agent, which follows your own settings, permission mode included, and not a stricter mode of the one that started it.
+- `dev close`, `dev rm` and `dev rename` refuse when an agent runs them: they are yours.
+- These limits guard against mistakes and are no wall: an agent that goes through tmux, say, counts as you.
 - An agent is answered within 45 seconds. When it takes longer, as with a hook that installs much, `dev` goes on in the background and the name, or what went wrong, comes as a message. The same call again, with the same branch, kind and task, starts nothing twice while the first is under way or its agent runs.
 
 ## Tools for agents (`dev mcp`)

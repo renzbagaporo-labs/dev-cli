@@ -754,6 +754,10 @@ class TellTests(DevCase):
         # In a sandbox that hides the processes around it, the environment still says that it is an agent's.
         for env in ({"CLAUDECODE": "1"}, {**self.hc_env(), "HC_TERMINAL_ID": "t1"}):
             self.assertIn("nothing is sent", self.dev("tell", "claude", "sandboxed", env=env, cwd=self.wt("one"), ok=False))
+            for command in (("close", "one"), ("close", "-f", "one"), ("close",), ("rm", "one"), ("rm", "-D", "one")):
+                said = self.dev(*command, env=env, cwd=self.wt("one"), ok=False)
+                self.assertEqual(f"dev: dev {command[0]} is for the developer to run in a shell, not for an agent; nothing is done\n", said)
+            self.assertTrue(self.has_session("proj/one"))
         (self.wt("one") / "a.txt").write_text("a")
         for env, sender in (({"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "c1aude00"}, ("claude", "c1aude00")),
                             ({**self.hc_env(), "HC_TERMINAL_ID": "t1"}, ("agent", None))):

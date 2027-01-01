@@ -10,6 +10,7 @@ from cli.archive import archive_sessions, latest_archive, new_archive, note_bran
 from cli.branches import born, remove_branch
 from cli.restore import opened
 from common.agents import kill_agents
+from common.caller import caller
 from common.conversations import left_running, refuse_jobs, settle, uncovered
 from common.layouts import forget, refuse_others, save
 from common.names import refuse_running, still_running
@@ -44,7 +45,13 @@ def rm_outside(name):
     return main, entry
 
 
+def not_for_agents(command):
+    if caller():
+        raise Fail(f"{command} is for the developer to run in a shell, not for an agent; nothing is done")
+
+
 def cmd_rm(name, delete_branch, keep_tmp):
+    not_for_agents("dev rm")
     main = main_checkout()
     if not main:
         main, entry = rm_outside(name)
@@ -263,6 +270,7 @@ def end_session(agents, full, main, said):
 
 
 def cmd_close(name, force):
+    not_for_agents("dev close")
     main = main_checkout()
     if name is None:
         full = client_session()
