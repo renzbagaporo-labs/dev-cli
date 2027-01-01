@@ -241,8 +241,8 @@ def to_codex(agent, who):
     unsure = {
         "none": "has no session of its own open: " + (
             "dev can tell that only on Linux" if not Path("/proc/locks").exists() else
-            "it may be starting, or show one that is open in another Codex, which the developer can close there and then press R in "
-            "this one" if "--no-daemon" in words else
+            "it may be starting, or asking the developer whether to trust its folder or hooks, or show one that is open in another "
+            "Codex, which the developer can close there and then press R in this one" if "--no-daemon" in words else
             "it runs on a server that several Codex share, and nothing tells which session it shows. When the developer starts it "
             "again through dev, it gets one of its own"),
         "title": "has no session's name in its terminal title, by which dev tells which one it shows. A session gets its name some "
