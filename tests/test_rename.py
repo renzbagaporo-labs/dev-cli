@@ -596,6 +596,8 @@ class AgentTests(RenameCase):
         name = self.start_agent(pane, prefix=prefix, kind=line)
         if line.startswith("codex"):
             self.wait_for(lambda: "Job" in str(self.live()[name].get("title")), "its title")
+        # Until then the pane is still at starting it, which dev wt rename does not interrupt.
+        self.wait_for(lambda: f"herdr-core attach {name}" in self.sh("ps", "-A", "-ww", "-o", "command=").stdout, "its pane")
         return name
 
     def live(self):

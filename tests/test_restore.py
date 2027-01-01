@@ -913,8 +913,12 @@ exec '{real}' "$@"
 
     def shown_by_two(self):
         """Wait until two panes are on agents, and else say what there is instead."""
+        def on():
+            """The parents of what shows an agent. One whose pane went with a killed tmux can be left, stopped, and has none but 1."""
+            lines = self.sh("ps", "-A", "-ww", "-o", "ppid=,command=").stdout.splitlines()
+            return [line.split()[0] for line in lines if f"{self.root}/bin/herdr-core attach" in line and line.split()[0] != "1"]
         try:
-            self.wait_for(lambda: len(self.sh("pgrep", "-f", f"{self.root}/bin/herdr-core attach", check=False).stdout.split()) == 2, "their panes")
+            self.wait_for(lambda: len(on()) == 2, "their panes")
         except AssertionError as error:
             raise AssertionError(f"{error}\n" + self.sh("ps", "-A", "-ww", "-o", "pid,ppid,pgid,stat,etime,command", check=False).stdout
                                  + "\n".join(f"-- {window}\n{self.screen(window)}" for window in self.sh(

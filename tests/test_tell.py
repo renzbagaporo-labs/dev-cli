@@ -971,7 +971,8 @@ class TellTests(DevCase):
         with self.assertRaises(subprocess.TimeoutExpired):
             ask.process.wait(timeout=3)
         self.assertEqual(0, ask.process.wait(timeout=30))
-        self.assertEqual(([], ""), ([*share.glob(".*.part")], self.came("one")))
+        self.wait_for(lambda: not [*share.glob(".*.part")], "the copy to go")
+        self.assertEqual("", self.came("one"))
         # Nor at all once nobody reads it.
         ask = self.serve()
         ask.process.stdin.write(copy)
