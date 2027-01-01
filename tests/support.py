@@ -55,7 +55,7 @@ GITCONFIG = """\
 FAKE_AGENT = r"""#!/usr/bin/env python3
 import fcntl, os, subprocess, sys
 if "--help" in sys.argv:
-    print("--no-daemon --no-server")
+    print("--no-daemon --no-server --settings")
     sys.exit(0)
 if "--version" in sys.argv:
     print("fake claude 1.0")

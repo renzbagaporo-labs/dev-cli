@@ -180,7 +180,7 @@ def start(wants):
             os.close(number)
             stack.callback(lambda: Path(file).unlink(missing_ok=True))
             paths = put_files(wants["files"], wants["sources"], folder, wants["task"], **wants["sender"], to=own, to_name=kind, linked=wants["linked"])
-            put(Path(file), {"kind": kind, "id": own, "by": wants["by"], "prompt": prompt(wants["task"], me, paths)})
+            put(Path(file), {"kind": kind, "id": own, "by": wants["by"], "main": str(main), "prompt": prompt(wants["task"], me, paths)})
             full = reopened(main, name, path, made, pane)
             start_server()
             if not placed:
@@ -190,11 +190,11 @@ def start(wants):
         raise Fail(f"{error}. {what_is_there(wants, own)}")
     said = [f"started {who} in {name}, at {path}."]
     if does == "asks":
-        said.append(f"It waits for {'the developer' if me else 'you'} before the task, as with a question whether to trust the folder, or to sign in, "
-                    f"and begins the task after that.")
+        said.append(f"It waits for {'the developer' if me else 'you'} before the task, as to sign in, or with a question about the repository's own "
+                    f"MCP servers or hooks, and begins the task after that.")
     elif does == "quiet":
-        said.append(f"It has not begun a conversation yet: it may be asking {'the developer' if me else 'you'} something first, such as whether to trust "
-                    f"the folder, and begins the task after that.")
+        said.append(f"It has not begun a conversation yet: it may be asking {'the developer' if me else 'you'} something first, as about the "
+                    f"repository's own MCP servers or hooks, or to sign in, and begins the task after that.")
     if me:
         said.append(f"The developer can watch it by dev {wants['branch']}.")
     if me and me["kind"] in TAKES:

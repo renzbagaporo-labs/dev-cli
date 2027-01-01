@@ -19,6 +19,7 @@ from common.repositories import (
 )
 from common.runtime import ARCHIVE, LOCK, Fail, git, held, ident, processes, refuse, same, sane
 from common.sessions import busy_lines, client_session, is_dev_session, keyed, rename_session, session
+from common.trust import moved as trust_moved
 
 ENDS = 20  # Seconds an agent has to end in.
 
@@ -324,6 +325,7 @@ def finish(main, doing, file):
         if left := move_agents(lambda terminal: after if terminal["labels"]["dev.session"] == before else None):
             raise Fail(f"{', '.join(left)} could not be given the new name")
         move(lambda entry: after if entry.get("worktree") == before else None, str(old), str(new))
+        trust_moved(old, new)
     move_archive(ARCHIVE / repo(main) / Path(old).name, ARCHIVE / repo(main) / Path(new).name, doing)
     notes = read_notes(file)
     write_notes(file, {**notes, "names": list(dict.fromkeys([*notes.get("names", []), doing["from"]])), "doing": None})

@@ -328,6 +328,15 @@ dev start fix --agent agy -- "-v is ignored, find out why"
 - It makes the worktree and its session as `dev <branch>` does, hook included, and asks nothing: a new branch starts from `--from`, else from the repository's default base. No terminal is moved there. In a session that is open, the agent gets a window of its own. What waits to be [brought back](#bringing-a-session-back) goes on waiting.
 - The agent is one like those you start yourself, with your settings: it is shown, named, renamed, brought back and ended the same way.
 - The task is given as it is, and no shell or tmux reads it; it can have 20,000 characters. Put `--` before one that begins with `-`. `--file` copies a file into the worktree's `.dev/share/` and names its path after the task.
+- **Running it is your yes to "do you trust this folder?"**, which Claude Code, Codex and Antigravity ask in a new worktree. It is given for the worktree that `dev start` opens, also when another agent asked for it, and for nothing else: what a repository's own files can have these agents run or read is then in use there. An agent you start by hand asks as ever. So do all about the repository's own MCP servers and hooks, signing in, and permissions.
+
+  | Agent | How the yes is given | For |
+  | --- | --- | --- |
+  | Codex | `-c projects={"<worktree>"={trust_level="trusted"}}` on its command line; nothing is written | That worktree, as long as it runs |
+  | Antigravity | `--settings {"trustedWorkspaces": ["<worktree>"]}` on its command line; nothing is written. An Antigravity without `--settings` asks | That worktree, as long as it runs |
+  | Claude Code | It has no option for this, so `hasTrustDialogAccepted` is set for the worktree's path in `~/.claude.json`, or in `$CLAUDE_CONFIG_DIR/.claude.json` | That worktree, for every Claude Code there, until `dev rm`. In the main checkout's own folder Claude Code takes it for all worktrees of the repository |
+
+  `dev` changes only that entry, under the lock Claude Code itself uses for the file, and adds none where you trusted the repository already. `dev rename` moves the entry and `dev rm` removes it. When the file is missing or is not as `dev` knows it, it stays as it is, and Claude Code asks. A Codex or Antigravity that is brought back later asks again, unless you trusted the repository, or the folder, yourself.
 - It answers with the agent's name and worktree once the agent has begun its conversation. When the agent waits for you before that, or has not begun after 20 seconds, it says so; the task begins once you have answered.
 - When something fails on the way, it says what is there by then. The same command again goes on from there.
 
@@ -1005,6 +1014,7 @@ An empty one counts as none. A fine-grained token needs read access to **Content
 | `$XDG_STATE_HOME/dev-cli/hc/core.sock` | Unix socket of `dev`'s `herdr-core` server |
 | `$XDG_STATE_HOME/dev-cli/hc/run/opencode-<pid>.sock` | Unix socket on which `dev`'s plugin in the OpenCode of that process takes messages, for you alone |
 | `~/.agents/skills/dev-share/SKILL.md` | `dev-share` skill installed by `dev-install` |
+| `~/.claude.json` | Claude Code's own file, in which `dev start` has it [trust the worktree](#starting-an-agent-with-a-task-dev-start) it opens |
 | `~/.claude/commands/dev-share.md` | Claude Code command copy of the `dev-share` skill |
 | `<worktree>/.dev/` | Per-branch scratch folder (`notes/`, `resources/`, `outputs/`, `tmp/`, `.gitignore`) |
 | `<worktree>/.dev/share/` | Files shared with the browser and their `log.jsonl` |

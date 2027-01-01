@@ -22,6 +22,7 @@ from common.sessions import (
     client_session, clients_of, dev_sessions, is_dev_session, keyed, kill_session,
     managed_sessions, message, pick, session, session_for,
 )
+from common.trust import moved as trust_moved
 
 def rm_outside(name):
     """The (main, entry) of the worktree behind the open session name, or picked; (None, None) when none picked."""
@@ -220,6 +221,7 @@ def finish_remove(main, entry, path, name, dev, target, into, of, real_dev, resu
         messages.append(failed)
     with contextlib.suppress(Fail):
         forget(name, None)
+    trust_moved(path)
     if "branch" in entry and not failed:
         try:
             messages.append(remove_branch(main, label(entry), delete_branch))

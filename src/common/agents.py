@@ -452,7 +452,7 @@ def cmd_agent(kind, args, back=None, new=None):
 
     back is the entry of common/conversations.py for an agent that was there before, which it then is again: under its id and
     name, with the session the entry has. One that runs still is only shown; Fail when its conversation is open elsewhere.
-    new is {id, by} of one that dev start starts: the id it is to have, and by as by_of has it."""
+    new is {id, by, main} of one that dev start starts: the id it is to have, by as by_of has it, and the main checkout."""
     real = shutil.which(kind)
     if not real:
         raise Fail(f"{kind} is not installed")
@@ -505,6 +505,9 @@ def cmd_agent(kind, args, back=None, new=None):
             notes = next(filter(None, map(notes_of, here)), None)
         # As returns has it: ps would not tell all arguments apart on macOS.
         label = {"dev.again": json.dumps({"pid": os.getpid(), "args": options, "notes": str(notes)})} if notes else {}
+        if new:
+            from common.trust import trusting  # Which imports this.
+            words = [*trusting(kind, real, checkout(), new["main"]), *words]
         unit = secrets.token_hex(8)
         refused = HC_HOME / f"refused-{unit}"
 

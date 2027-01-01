@@ -59,8 +59,8 @@ TOOLS = [
                     "there is none. The developer can watch it and type to it. Only when the developer wants work done by "
                     "another agent. It sees nothing of your conversation, so the task has to say all it needs: what to do, what "
                     "not to touch, when it is done and what to report. Its answer arrives as a message to you: do not wait or poll "
-                    "for it. The result gives its id_name and worktree, and says when it waits for the developer, as with the "
-                    "question whether to trust the folder; or that it is still being set up, and then a message follows. You can have "
+                    "for it. The result gives its id_name and worktree, and says when it waits for the developer, as with a "
+                    "question about the repository's own MCP servers; or that it is still being set up, and then a message follows. You can have "
                     "4 running at a time, and one that an agent started can start none. Merging, closing and removing are the "
                     "developer's.",
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["branch", "agent", "task"], "properties": {

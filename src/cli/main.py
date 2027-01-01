@@ -82,10 +82,12 @@
       Start an agent with the task as its first prompt, in a pane of the
       branch's session, which is made with its worktree as by dev <branch>; no
       terminal goes there, and dev asks nothing. In a session that is open it
-      gets a window of its own. --file copies a file into the worktree's
-      .dev/share/ and names its path in the prompt. An agent can run this too:
-      the new one is told who started it, and answers with dev tell. It can
-      have four running, and one that an agent started can start none.
+      gets a window of its own. It is your yes to whether the agent is to trust
+      that worktree's folder, and to nothing else it asks. --file copies a file
+      into the worktree's .dev/share/ and names its path in the prompt. An agent
+      can run this too: the new one is told who started it, and answers with
+      dev tell. It can have four running, and one that an agent started can
+      start none.
   dev mcp
       Serve MCP on standard input and output, for an agent to start: the tools
       agents, tell, start and share, which also work where a sandbox keeps the

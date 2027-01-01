@@ -6,26 +6,28 @@ import os
 import re
 import signal
 import sys
+import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 
 import test_restore
 import test_tell
-from support import DEV, DevCase
+from support import DEV, but, fresh
 from test_rename import KEEPS
 from test_tell import TALKS
 
 sys.path.insert(0, str(DEV.parent))
-from cli import mcp, start  # noqa: E402
 
 # What an agent asks before its first conversation, where ~/asks is there, as seen of Claude Code 2.1.358, Codex 0.180.0, Antigravity
 # 1.6.7 and OpenCode 1.18.34 with a prompt on the command line, which each keeps and begins with after the answers. Claude Code:
 # whether to trust the repository, which goes for all its worktrees, blocked; then about its .mcp.json, telling no state. Codex:
 # the same for the repository, then about its hooks, and never tells a state. Antigravity: whether to trust the folder, in every
-# worktree, blocked. OpenCode: nothing. Then each is as KEEPS has it, with its prompt in .dev/task_<kind>.txt.
+# worktree, blocked. OpenCode: nothing. The folder's question is not asked where ~/.claude.json has an entry for that folder or the
+# repository, and by codex -c projects={...} and agy --settings {"trustedWorkspaces": [...]} for the folders in there. Then each is as KEEPS has it, with its prompt in .dev/task_<kind>.txt.
 ASKS = r"""#!/usr/bin/env python3
-import os, subprocess, sys
+import json, os, re, subprocess, sys
 kind, home, args = os.path.basename(sys.argv[0]), os.path.expanduser("~"), sys.argv[1:]
 def ask(what, key, state=""):
     known = open(home + "/answers").read().splitlines() if os.path.exists(home + "/answers") else []
@@ -39,13 +41,19 @@ def ask(what, key, state=""):
         f.write(f"{kind} {what} {key}\n")
 if not {"--help", "--version"} & {*args}:
     main = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], text=True, capture_output=True).stdout.strip()
-    if kind in ("claude", "codex"):
+    projects = {}
+    if kind == "claude" and os.path.exists(home + "/.claude.json"):
+        projects = json.load(open(home + "/.claude.json")).get("projects", {})
+    trusted = (any(projects.get(at, {}).get("hasTrustDialogAccepted") for at in (os.getcwd(), os.path.dirname(main))) if kind == "claude" else
+               f'projects={{"{os.getcwd()}"={{trust_level="trusted"}}}}' in args if kind == "codex" else
+               "--settings" in args and os.getcwd() in json.loads(args[args.index("--settings") + 1])["trustedWorkspaces"])
+    if kind in ("claude", "codex") and not trusted:
         ask("trust", main, "blocked" if kind == "claude" else "")
     if kind == "claude" and os.path.exists(".mcp.json"):
         ask("MCP server", main)
     if kind == "codex" and os.path.exists(".codex/hooks.json"):
         ask("hooks", main)
-    if kind == "agy":
+    if kind == "agy" and not trusted:
         ask("trust", os.getcwd(), "blocked")
     given = [arg.partition("=")[2] for arg in args if arg.startswith(("--prompt=", "--prompt-interactive="))] + (args[args.index("--") + 1:] if "--" in args else [])
     if given:
@@ -55,7 +63,7 @@ if not {"--help", "--version"} & {*args}:
 # One started with a prompt, or again with its conversation, is as ASKS has it, and any other takes messages, as TALKS has it.
 EITHER = """#!/usr/bin/env python3
 import sys
-exec(compile(open({bin!r} + ("/asks.py" if any(a.startswith(("--prompt", "--resume", "--conversation")) or a in ("--", "-s", "resume") for a in sys.argv)
+exec(compile(open({bin!r} + ("/asks.py" if any(a.startswith(("--prompt", "--resume", "--conversation")) or a in ("--", "-s", "resume", "--hand") for a in sys.argv)
                              else "/talks.py")).read(), sys.argv[0], "exec"))
 """
 # dev with less patience, also where it runs itself.
@@ -196,13 +204,12 @@ class StartTests(StartCase):
         (self.main / ".mcp.json").write_text("{}")
         self.git("add", "-A")
         self.git("commit", "-qm", "its own")
-        blocks, quiet = "It waits for you before the task, as with a question whether to trust the folder", "It has not begun a conversation yet"
-        for kind, second, says, questions in (("claude", "", blocks, 2), ("codex", "", quiet, 2), ("agy", "", blocks, 1), ("agy", "-2", blocks, 1),
-                                              ("opencode", "", "To go there", 0)):
-            with self.subTest(kind=kind + second):
+        (self.home / ".claude.json").write_text("{}")
+        quiet = "It has not begun a conversation yet: it may be asking you something first, as about the repository's own MCP servers or hooks"
+        for kind, says, questions in (("claude", quiet, 1), ("codex", quiet, 1), ("agy", "To go there", 0), ("opencode", "To go there", 0)):
+            with self.subTest(kind=kind):
                 before = {*self.live()}
-                branch = f"{kind}{second}"
-                said = self.dev("start", branch, "--agent", kind, "--from", "main", "the task")
+                said = self.dev("start", kind, "--agent", kind, "--from", "main", "the task")
                 self.assertIn(says, said)
                 [name] = {*self.live()} - before
                 if kind == "codex":
@@ -212,15 +219,44 @@ class StartTests(StartCase):
                     self.assertIn("codex: not begun", self.dev("ls"))
                     self.assertEqual("1 not begun\n", self.dev("__blocked"))
                     self.patient()
-                folder = branch.replace("-", "_")
                 for _ in range(questions):
-                    self.assertEqual("", self.task(folder, kind))
+                    self.assertEqual("", self.task(kind, kind))
                     self.sh("tmux", "send-keys", "-t", self.label(name, "dev.pane"), "yes", "Enter")  # As you do.
                     time.sleep(0.5)
-                self.wait_for(lambda: self.task(folder, kind) == "the task", "the task")
-        # Trusted from now on, but by Antigravity.
-        for kind in ("claude", "codex"):
-            self.assertIn("To go there", self.dev("start", f"{kind}-2", "--agent", kind, "--from", "main", "x"))
+                self.wait_for(lambda: self.task(kind, kind) == "the task", "the task")
+
+    def test_the_folder_is_trusted_for_what_dev_start_opens_there_and_for_nothing_else(self):
+        (self.home / "asks").touch()
+        file = self.home / ".claude.json"
+        real = self.write("dotfiles/claude.json")
+        known = {"numStartups": 3, "name": "\u00e9\U0001f600", "projects": {str(self.main): {"hasTrustDialogAccepted": False, "history": [1.5]}}}
+        real.write_text(json.dumps(known, indent=2, ensure_ascii=False))
+        real.chmod(0o640)
+        file.symlink_to(real)
+        for kind in ("claude", "codex", "agy"):
+            with self.subTest(kind=kind):
+                self.assertIn("To go there", self.dev("start", f"to-{kind}", "--agent", kind, "x"))
+                self.assertEqual("x", self.task(f"to_{kind}", kind))
+                # One that you start by hand asks, and so it does elsewhere.
+                self.dev("hand")
+                pane = self.sh("tmux", "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={self.full('proj/hand')}:", "-c", str(self.wt("hand"))).stdout.strip()
+                self.sh("tmux", "send-keys", "-t", pane, f"{sys.executable} {self.program} __agent {kind} --hand", "Enter")
+                self.wait_for(lambda: f"{kind} asks: trust?" in self.screen(pane), "the question")
+                self.dev("close", "-f", "hand")
+        said = json.loads(file.read_text())
+        self.assertEqual({"hasTrustDialogAccepted": True}, said["projects"].pop(str(self.wt("to_claude"))))
+        self.assertEqual((known, 0o640, True), (said, real.stat().st_mode & 0o777, file.is_symlink()))
+        self.assertTrue(real.read_text().startswith('{\n  "numStartups": 3,\n  "name": "\u00e9\U0001f600"'))
+        entries = lambda: {*json.loads(file.read_text())["projects"]} - {str(self.main)}
+        # It goes along with the worktree, and ends with it.
+        self.dev("rename", "to-claude", "new", "--yes")
+        self.assertEqual({str(self.wt("new"))}, entries())
+        self.wait_for(lambda: [one["cwd"] for one in self.starts()][-1:] == [str(self.wt("new"))], "it to start again")
+        self.assertEqual(1, self.screens("new").count("asks") + len(entries()))
+        self.dev("close", "-f", "new")
+        self.dev("rm", "new")
+        self.assertEqual(set(), entries())
+        self.assertEqual(["claude.json"], [one.name for one in real.parent.iterdir()])
 
 
 class ByAgentTests(StartCase):
@@ -338,6 +374,66 @@ class ByAgentTests(StartCase):
 
 def layouts_agents(case, name):
     return test_restore.layouts.agents_in(case.windows(name))
+
+
+class TrustTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(os.path.realpath(folder.name))
+        self.file = self.root / ".claude.json"
+        self.trust = fresh("common.trust", os=but(os, environ={"CLAUDE_CONFIG_DIR": str(self.root)}), claude_home=lambda: self.root)
+
+    def trusts(self):
+        """What the file has once dev start gives its yes for /w."""
+        self.assertEqual([], self.trust.trusting("claude", "claude", "/w", "/main"))
+        return self.file.read_text() if self.file.exists() else None
+
+    def test_a_file_that_is_not_as_known_stays_as_it_is(self):
+        self.assertIsNone(self.trusts())  # Before Claude Code's first start.
+        for text in ("", "{", "[]", "3", '{"projects": []}', '{"projects": {"/w": 3}}', '{"projects": {"/main": 3}}', '{"a": "\\ud800"}',
+                     '{"projects": {"/main": {"hasTrustDialogAccepted": true}}}', '{"projects": {"/w": {"hasTrustDialogAccepted": true, "a": 1}}}'):
+            with self.subTest(text=text):
+                self.file.write_text(text)
+                self.assertEqual(text, self.trusts())
+        self.file.write_text("{}")
+        (self.root / ".config.json").touch()
+        self.assertEqual("{}", self.trusts())
+        (self.root / ".config.json").unlink()
+        self.assertEqual('{"projects": {"/w": {"hasTrustDialogAccepted": true}}}', self.trusts())
+        # What else Claude Code has of a folder stays there.
+        self.file.write_text('{"projects": {"/w": {"hasTrustDialogAccepted": true, "a": 1}, "/v": {"hasTrustDialogAccepted": false}}}')
+        self.trust.moved("/v")
+        self.trust.moved("/w", "/x")
+        self.assertEqual({"/w": {"a": 1}, "/v": {"hasTrustDialogAccepted": False}, "/x": {"hasTrustDialogAccepted": True}}, json.loads(self.file.read_text())["projects"])
+        self.assertEqual([".claude.json"], os.listdir(self.root))
+
+    def test_it_is_written_under_claude_codes_lock_and_never_over_what_came_meanwhile(self):
+        self.file.write_text("{}")
+        lock = self.root / ".claude.json.lock"
+        lock.mkdir()
+        self.assertEqual("{}", self.trusts())
+        self.assertTrue(lock.is_dir())  # It is another's.
+        timer = threading.Timer(0.5, lambda: (self.file.write_text('{"a": 1}'), lock.rmdir()))
+        timer.start()
+        self.assertEqual({"a": 1, "projects": {"/w": {"hasTrustDialogAccepted": True}}}, json.loads(self.trusts()))
+
+        def edit(projects):
+            self.file.write_text('{"b": 1}')  # By something that has no lock.
+            projects["/x"] = {}
+        self.trust.change(edit)
+        self.assertEqual('{"b": 1}', self.file.read_text())
+        self.assertEqual([".claude.json"], os.listdir(self.root))
+
+    def test_codex_and_antigravity_are_told_for_one_run(self):
+        at = self.root / 'a.b "c\u00e9'
+        self.assertEqual(["-c", f'projects={{"{self.root}/a.b \\"c\u00e9"={{trust_level="trusted"}}}}'], self.trust.trusting("codex", "codex", at, "/main"))
+        program = self.root / "agy"
+        for helps, given in (("--settings", ["--settings", json.dumps({"trustedWorkspaces": [str(at)]})]), ("--model", [])):
+            program.write_text(f"#!/bin/sh\necho '  {helps}  x'\n")
+            program.chmod(0o755)
+            self.assertEqual(given, self.trust.trusting("agy", str(program), at, "/main"))
+        self.assertEqual([], self.trust.trusting("opencode", "opencode", at, "/main"))
 
 
 if __name__ == "__main__":
