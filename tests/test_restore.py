@@ -13,6 +13,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import tempfile
 import termios
 import threading
 import time
@@ -25,6 +26,7 @@ from support import DEV, DevCase, Terminal, but, fresh
 from test_rename import KEEPS
 
 sys.path.insert(0, str(DEV.parent))
+from cli import archive  # noqa: E402
 from common import agents, conversations, layouts, renames, sessions  # noqa: E402
 
 
@@ -1572,6 +1574,20 @@ exec {shutil.which("git")} "$@"
         self.addCleanup(shell.communicate)
         for commands in (False, True):
             self.assertEqual([], sessions.running(str(shell.pid), "python3", commands, set(), set()))
+
+    def test_a_program_in_place_of_the_shell_runs_also_beside_a_dev_that_waits(self):
+        (dev := Path(tempfile.mkdtemp(dir=self.home), "dev")).write_text("sleep 50; :\n")
+        pane = subprocess.Popen(["sh", "-c", f"sh {dev} __quit 1 & exec sleep 50"], start_new_session=True)
+        self.addCleanup(pane.wait)
+        self.addCleanup(os.killpg, pane.pid, signal.SIGKILL)
+        self.wait_for(lambda: sessions.commandline(str(pane.pid))[:1] == ["sleep"] and any(
+            sessions.is_devs(pid, "__quit") for pid in self.sh("pgrep", "-P", str(pane.pid), check=False).stdout.split()), "both")
+        self.assertEqual(["sleep"], sessions.running(str(pane.pid), "sleep", False, set(), set()))
+
+    def test_options_of_several_lines_are_left_out_of_an_archived_command(self):
+        one = {"cli": "claude", "id": "c1", "resume": "claude --resume c1"}
+        self.assertEqual("claude --resume c1 --model opus", archive.with_options(one, {"c1": ["--model", "opus"]}))
+        self.assertEqual("claude --resume c1", archive.with_options(one, {"c1": ["--append-system-prompt", "a\n  b"]}))
 
     def test_rm_right_after_an_agent_was_quit(self):
         self.dev("one")

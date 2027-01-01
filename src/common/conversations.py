@@ -601,7 +601,7 @@ def options_known(path):
 def settle(name):
     """Do at once what each dev __quit of an agent of the session name still waits to do, as you are there to say that it ends."""
     for _, words in processes().values():
-        if words[-2:-1] == ["__quit"] and read(words[-1]).get("worktree") == name:
+        if words[-2:-1] == ["__quit"] and (entry := read(words[-1])).get("worktree") == name and entry.get("ended"):
             with contextlib.suppress(Fail, HcDown):  # Else all may have ended with herdr-core, and is to come back.
                 hc_call("server.status")
                 drop(words[-1])

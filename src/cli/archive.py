@@ -293,7 +293,8 @@ def with_options(one, known):
     if one["resume"] and kind in RESUMED and (args := known.get(one["id"])):
         with contextlib.suppress(Fail):  # One that dev does not know.
             given, folder = again(kind, args, one["id"], "")
-            if options := given[len(RESUMED[kind](one["id"], folder)):]:
+            options = given[len(RESUMED[kind](one["id"], folder)):]
+            if options and len(shlex.join(options).splitlines()) == 1:  # index.txt has a line for each.
                 return f"{one['resume']} {shlex.join(options)}"
     return one["resume"]
 

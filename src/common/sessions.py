@@ -247,8 +247,8 @@ def running(pid, command, commands, besides, own):
     with a command its shell replaced itself with. Neither besides nor own, what
     runs dev where this is its pane, counts.
     """
-    all_ = run("pgrep", "-lP", pid, check=False).stdout.splitlines()
-    children = [line for line in all_ if line.partition(" ")[0] not in besides | own and not is_devs(line.partition(" ")[0], "__quit")]
+    all_ = [line for line in run("pgrep", "-lP", pid, check=False).stdout.splitlines() if not is_devs(line.partition(" ")[0], "__quit")]
+    children = [line for line in all_ if line.partition(" ")[0] not in besides | own]
     if not children and (all_ or own) or pid in besides:
         return []
     if not children and command.lstrip("-") in SHELLS or is_devs(pid, "__told"):
