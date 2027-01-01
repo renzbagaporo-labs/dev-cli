@@ -53,13 +53,13 @@ def latest_archive(saved, branch):
     """The newest archive of the branch in saved, the folder of one worktree name's archives, else of those that do not say of
     which branch they are, or None."""
     return max((p for p in saved.iterdir() if p.is_dir() and branch_of(p) in (branch, "", None)),
-               key=lambda p: (branch_of(p) is not None, p), default=None) if saved.is_dir() else None
+               key=lambda p: (bool(branch) and branch_of(p) == branch, p), default=None) if saved.is_dir() else None
 
 
 def set_up_dev(main, path, branch):
     dev, saved = path / ".dev", ARCHIVE / repo(main) / path.name
     if latest := latest_archive(saved, branch):
-        unnamed = branch_of(latest) is None
+        unnamed = not branch_of(latest)
         shutil.move(str(latest), dev)
         (dev / BRANCH).unlink(missing_ok=True)
         say(f"restored .dev/ from {latest}" + (", which does not say of which branch it is" if unnamed else ""))

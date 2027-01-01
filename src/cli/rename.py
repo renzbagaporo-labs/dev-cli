@@ -333,7 +333,7 @@ def finish(main, doing, file):
         if left := move_agents(lambda terminal: after if terminal["labels"]["dev.session"] == before else None):
             raise Fail(f"{', '.join(left)} could not be given the new name")
         move(lambda entry: after if entry.get("worktree") == before else None, str(old), str(new))
-        move_archive(ARCHIVE / repo(main) / Path(old).name, ARCHIVE / repo(main) / Path(new).name, doing)
+    move_archive(ARCHIVE / repo(main) / Path(old).name, ARCHIVE / repo(main) / Path(new).name, doing)
     notes = read_notes(file)
     write_notes(file, {**notes, "names": list(dict.fromkeys([*notes.get("names", []), doing["from"]])), "doing": None})
 
@@ -373,18 +373,18 @@ def rename_branch(main, doing):
 
 def move_archive(old, new, doing):
     """Have the archives in the folder old, but for those of another branch, in the folder new, as those of the branch by its new
-    name; one of a name that is there already stays, and is said."""
+    name, also where both have the same folder; one of a name that is there already stays, and is said."""
     if not old.is_dir():
         return
-    new.mkdir(parents=True, exist_ok=True)
     for one in sorted(old.iterdir()):
         if (of := branch_of(one)) not in (doing["from"], doing["to"], "", None):
             continue
-        if os.path.lexists(new / one.name):
+        if old != new and os.path.lexists(new / one.name):
             print(f"dev: {new / one.name} is there already, so {one} stays; move what you need from it by hand", file=sys.stderr)
         else:
             if of:
                 note_branch(one, doing["to"])
+            new.mkdir(parents=True, exist_ok=True)
             one.rename(new / one.name)
     with contextlib.suppress(OSError):
         old.rmdir()

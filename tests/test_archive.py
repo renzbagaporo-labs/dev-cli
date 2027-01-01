@@ -218,6 +218,22 @@ class ArchiveTests(DevCase):
             self.dev("rm", "ui/nav")
         self.assertEqual(["20260103-000000"], [p.name for p in saved.iterdir()])
 
+    def test_the_branchs_own_archive_goes_before_a_later_one_of_another_branch_in_its_folder(self):
+        saved = self.home / ".local/share/dev-cli/archive/proj/ui_nav"
+        for time_, of in (("20260101-000000", "ui/nav"), ("20260102-000000", "")):
+            (saved / time_ / "notes").mkdir(parents=True)
+            (saved / time_ / ".branch").write_text(of)
+        self.assertIn(f"restored .dev/ from {saved}/20260101-000000\n", self.dev("ui/nav"))
+
+    def test_an_archive_goes_along_with_a_branch_whose_new_name_has_the_same_folder(self):
+        saved = self.home / ".local/share/dev-cli/archive/proj/ui_nav"
+        self.dev("ui/nav")
+        for time_, of in (("20260101-000000", "ui/nav"), ("20260102-000000", "ui-nav")):
+            (saved / time_).mkdir(parents=True)
+            (saved / time_ / ".branch").write_text(of)
+        self.dev("rename", "ui/nav", "ui_nav")
+        self.assertEqual({"20260101-000000": "ui_nav", "20260102-000000": "ui-nav"}, {p.name: (p / ".branch").read_text() for p in saved.iterdir()})
+
     def test_a_dev_rm_that_cannot_move_dev_leaves_nothing_in_it(self):
         self.dev("feat")
         dev = self.wt("feat") / ".dev"
