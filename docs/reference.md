@@ -338,7 +338,7 @@ dev start fix --agent agy -- "-v is ignored, find out why"
 
   `dev` changes only that entry, under the lock Claude Code itself uses for the file, and adds none where you trusted the repository already. `dev rename` moves the entry and `dev rm` removes it, and each says so when it cannot. When the file is missing or is not as `dev` knows it, it stays as it is, and Claude Code asks. A Codex or Antigravity that is brought back later asks again, unless you trusted the repository, or the folder, yourself.
 - It answers with the agent's name and worktree once the agent has begun its conversation. When the agent waits for you before that, or has not begun after 20 seconds, it says so; the task begins once you have answered.
-- When something fails on the way, it says what is there by then. The same command again goes on from there.
+- When something fails on the way, it says what is there by then. The same command again goes on from there, without `--from` once the worktree is there. Where it says that the agent may start still, look in `dev ls -l` first.
 
 An agent that starts another:
 

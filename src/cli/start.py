@@ -15,7 +15,7 @@ from pathlib import Path
 from cli.restore import environment, say_file, shell
 from cli.tell import KINDS, TAKES, checked, named as names_of, put_files, to_answer, to_send, way_to
 from cli.worktrees import checkout_of, hook_left, reopened
-from common.agents import PROMPTED, HcDown, cmd_agent, hc_agents, hc_binary, name_process, named, window_named
+from common.agents import PROMPTED, HcDown, HcSilent, cmd_agent, hc_binary, hc_terminals, name_process, named, window_named
 from common.blocked import agent_word
 from common.caller import agents, caller, for_agent, shared_by
 from common.conversations import read as conversation
@@ -116,7 +116,7 @@ def answered(wants, done):
         try:
             while not said.endswith(b"\n"):
                 if not (more := here.recv(65536)):
-                    raise Fail(f"dev was stopped as it set this up. {what_is_there(wants)}")
+                    raise Fail(f"dev was stopped as it set this up. {what_is_there(wants, taken=True)}")
                 said += more
             here.sendall(b"!")  # Without this it sends the message.
         except socket.timeout:
@@ -164,12 +164,19 @@ def start(wants):
     """Make the worktree and session of wants and start the agent there; what to say of it."""
     os.dup2(os.open(os.devnull, os.O_RDONLY), 0)  # So nothing on the way asks anything.
     main, kind, me = wants["main"], wants["kind"], wants["me"]
-    own, file, placed = secrets.token_hex(8), None, []
+    own, file, placed, taken = secrets.token_hex(8), None, [], []
 
     def pane(told=()):
         """What runs in the agent's pane, which finds the prompt in a file, as tmux takes no long command line."""
         placed.append(True)
         return ["--", sys.executable, str(ENTRY), "__start", str(file), *told]
+
+    def withdraw():
+        """Have the pane start nothing any more, unless it has taken the file already."""
+        try:
+            Path(file).unlink()
+        except FileNotFoundError:
+            taken.append(True)
 
     try:
         path, made = checkout_of(main, wants["branch"], wants["base"])
@@ -178,7 +185,7 @@ def start(wants):
         with contextlib.ExitStack() as stack:
             number, file = tempfile.mkstemp(prefix="start-", dir=DATA)
             os.close(number)
-            stack.callback(lambda: Path(file).unlink(missing_ok=True))
+            stack.callback(withdraw)
             paths = put_files(wants["files"], wants["sources"], folder, wants["task"], **wants["sender"], to=own, to_name=kind, linked=wants["linked"])
             put(Path(file), {"kind": kind, "id": own, "by": wants["by"], "main": str(main), "prompt": prompt(wants["task"], me, paths)})
             full = reopened(main, name, path, made, pane)
@@ -187,7 +194,7 @@ def start(wants):
                 tmux("new-window", "-d", "-t", f"={full}:", "-c", str(path).replace("#", "##"), *pane())
             who, does = watched(own, Path(file), kind)
     except (Fail, HcDown, OSError) as error:
-        raise Fail(f"{error}. {what_is_there(wants, own)}")
+        raise Fail(f"{error}. {what_is_there(wants, own, bool(taken))}")
     said = [f"started {who} in {name}, at {path}."]
     if does == "asks":
         said.append(f"It waits for {'the developer' if me else 'you'} before the task, as to sign in, or with a question whether to trust "
@@ -206,15 +213,22 @@ def start(wants):
     return " ".join(said)
 
 
-def what_is_there(wants, own=""):
-    """What a start that failed leaves, and what can be done."""
-    with contextlib.suppress(Fail, HcDown, OSError):
-        if own and any(terminal["labels"].get("dev.id") == own for terminal in hc_agents()):
-            return f"It runs all the same: {named()[own]['ref']}"
+def what_is_there(wants, own="", taken=False):
+    """What a start that failed leaves, and what can be done; taken is whether the pane may have begun to start the agent own."""
+    if taken:
+        ended = False
+        with contextlib.suppress(Fail, HcDown):
+            if terminal := terminal_of(own):
+                return f"It runs all the same: {terminal['name']}"
+            ended = own in named()
+        if not ended:
+            return "It may start still, or run already, which dev ls -l shows: look there before you start it again"
+    with contextlib.suppress(Fail, OSError):
         entry = entry_named(worktrees(wants["main"]), wants["branch"])
         if entry and os.path.isdir(entry["worktree"]):
             left = hook_left(wants["main"], entry["worktree"])
-            return (f"The worktree {entry['worktree']} is there, without this agent{f'; {left}' if left else ''}. The same again goes on "
+            bare = f" without {'--from' if wants['linked'] else 'from'}" if wants["base"] else ""
+            return (f"The worktree {entry['worktree']} is there, without this agent{f'; {left}' if left else ''}. The same again{bare} goes on "
                     f"from there; dev rm {wants['branch']} removes it" + (", which is for the developer to do" if wants["me"] else ""))
     return "Nothing is started"
 
@@ -232,6 +246,11 @@ def prompt(task, me, paths):
                         "by dev start, with this task:", task, *files, "\n".join(["---", *end])])
 
 
+def terminal_of(own):
+    """What herdr-core has of the agent with this id while it runs, None once it does not; HcSilent or HcDown when that does not say."""
+    return next((one for one in hc_terminals(timeout=5) if one.get("state") == "live" and one["labels"].get("dev.id") == own), None)
+
+
 def watched(own, file, kind):
     """(the names of the agent with this id, what it does: "began" its conversation, "asks" you something before that, or is
     "quiet") once it was started by the pane that reads file; Fail when it was not, with what the pane says."""
@@ -241,11 +260,14 @@ def watched(own, file, kind):
             if failed := json.loads(file.read_text()).get("failed"):
                 raise Fail(failed)
         it = named().get(own)  # From when it runs on, so looked at first.
-        terminal = next((one for one in hc_agents() if one["labels"].get("dev.id") == own), None)
+        try:
+            terminal, says = terminal_of(own), True
+        except (HcSilent, HcDown):
+            terminal, says = None, False
         entry = conversation(own)
         if it and not ref:
             ref, until = names_of(it), time.monotonic() + BEGINS
-        if it and not terminal:
+        if it and says and not terminal:
             raise Fail(f"{ref} was started and has ended again")
         if entry.get("session"):
             return ref, "began"
@@ -254,11 +276,7 @@ def watched(own, file, kind):
         time.sleep(0.3)
     if ref:
         return ref, "quiet"
-    try:
-        file.unlink()  # So that it is not started any more.
-    except FileNotFoundError:
-        raise Fail(f"{KINDS[kind]} does not show after {SHOWS} seconds, though its pane is there, and may start still; dev ls -l tells")
-    raise Fail(f"the pane for {KINDS[kind]} did not come up in {SHOWS} seconds, so it is not started")
+    raise Fail(f"{KINDS[kind]} does not show after {SHOWS} seconds")
 
 
 def cmd_started(file, told=None):

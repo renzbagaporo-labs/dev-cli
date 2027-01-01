@@ -19,6 +19,8 @@ from test_rename import KEEPS
 from test_tell import TALKS
 
 sys.path.insert(0, str(DEV.parent))
+from common.agents import HcDown, HcSilent  # noqa: E402
+from common.runtime import Fail  # noqa: E402
 
 # What an agent asks before its first conversation, where ~/asks is there, as seen of Claude Code 2.1.358, Codex 0.180.0, Antigravity
 # 1.6.7 and OpenCode 1.18.34 with a prompt on the command line, which each keeps and begins with after the answers. Claude Code:
@@ -168,7 +170,7 @@ class StartTests(StartCase):
         self.assertEqual(2, self.sh(sys.executable, str(self.program), "start", "feat", "--agent=grok", "x", check=False).returncode)
         self.dev("feat")
         said = self.refused("feat", "--agent=codex", "x", "--from", "main", says="is there already")
-        self.assertIn(f"The worktree {self.wt('feat')} is there, without this agent", said)
+        self.assertIn(f"The worktree {self.wt('feat')} is there, without this agent. The same again without --from goes on from there", said)
 
     def test_what_went_wrong_in_the_pane_is_said_with_what_is_there(self):
         (self.root / "bin/codex").unlink()
@@ -391,6 +393,52 @@ class ByAgentTests(StartCase):
 
 def layouts_agents(case, name):
     return test_restore.layouts.agents_in(case.windows(name))
+
+
+class WaitTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.file = Path(folder.name) / "start-x"
+        self.live = {"state": "live", "name": "dev-codex-1", "labels": {"dev.id": "x"}}
+        self.names, self.hc = {}, []
+
+    def start(self, **more):
+        """dev start where herdr-core says what self.hc has, one after another and the last for good."""
+        def terminals(timeout):
+            said = self.hc.pop(0) if len(self.hc) > 1 else self.hc[0]
+            if isinstance(said, type):
+                raise said()
+            return said
+        return fresh("cli.start", hc_terminals=terminals, named=lambda: self.names, conversation=lambda own: {}, names_of=lambda it: "it", SHOWS=1, BEGINS=1,
+                     entry_named=lambda *_: {"worktree": str(self.file.parent)}, worktrees=lambda main: [], hook_left=lambda *_: "", **more)
+
+    def test_a_herdr_core_that_does_not_say_is_waited_for(self):
+        for silent in (HcSilent, HcDown):
+            self.names, self.hc = {"x": {"ref": "dev-codex-1"}}, [silent, silent, [self.live]]
+            self.assertEqual(("it", "quiet"), self.start().watched("x", self.file, "codex"))
+            self.hc = [silent]
+            self.assertEqual(("it", "quiet"), self.start().watched("x", self.file, "codex"))
+        self.hc = [[]]
+        with self.assertRaisesRegex(Fail, "has ended again"):
+            self.start().watched("x", self.file, "codex")
+        self.names = {}
+        with self.assertRaisesRegex(Fail, "^Codex does not show after 1 seconds$"):
+            self.start().watched("x", self.file, "codex")
+
+    def test_what_may_start_still_is_not_called_not_started(self):
+        wants = {"main": "/main", "branch": "feat", "base": "", "me": None, "linked": True}
+        what = lambda taken, **more: self.start().what_is_there({**wants, **more}, "x", taken)
+        for self.hc in ([HcSilent], [HcDown], [[]]):
+            self.assertEqual("It may start still, or run already, which dev ls -l shows: look there before you start it again", what(True))
+        self.hc = [[self.live]]
+        self.assertEqual("It runs all the same: dev-codex-1", what(True))
+        # Ended, or withdrawn before its pane took it.
+        self.names, self.hc = {"x": {}}, [[]]
+        self.assertIn("without this agent. The same again goes on from there; dev rm feat removes it", what(True))
+        self.names, self.hc = {}, [HcSilent]
+        self.assertIn("The same again without --from goes on from there", what(False, base="main"))
+        self.assertIn("The same again without from goes on from there", what(False, base="main", linked=False))
 
 
 class TrustTests(unittest.TestCase):
