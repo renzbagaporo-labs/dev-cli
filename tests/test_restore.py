@@ -1118,6 +1118,17 @@ exec '{real}' "$@"
                 "restore": {"mark": mark, "time": "", "folder": folder, "windows": [{**one, "panes": [{"folder": folder, "active": True, "ran": ["before"]}]}]}}):
             self.assertEqual([["since"]], [pane["ran"] for window in layouts.pending(self.wt("one"), False)["windows"] for pane in window["panes"]])
 
+    def test_the_pane_you_were_in_is_known_still_when_all_ended_before_dev_had_chosen_it_again(self):
+        self.dev("wt", "open", "one")
+        folder, mark = str(self.wt("one")), "abcdabcd"
+        window = lambda chosen, **more: {"name": "mine", "layout": "", "active": True, "zoomed": False, "panes": [
+            {"folder": folder, "active": at == chosen, **{key: value(at) for key, value in more.items()}} for at in range(2)]}
+        with unittest.mock.patch.object(layouts, "read", lambda _: {"open": {str(self.root / "gone"): {
+                "server": "1-1", "session": "$1", "time": "", "loose": [], "folder": folder,
+                "windows": [window(0, pane=lambda at: f"%{at}", back=lambda at: f"{mark}.0.{at}")]}},
+                "restore": {"mark": mark, "time": "", "folder": folder, "windows": [window(1)]}}):
+            self.assertEqual([[False, True]], [[pane["active"] for pane in one["panes"]] for one in layouts.pending(self.wt("one"), False)["windows"]])
+
     def test_killed_anywhere_the_same_command_brings_the_rest_back_once(self):
         self.dev("wt", "open", "one")
         self.agent("claude", "a")

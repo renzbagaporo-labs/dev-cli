@@ -374,7 +374,9 @@ def pending(path, opened, probed=None):
             if sum(part(pane) for one in windows for pane in one["panes"]) != len(window["panes"]):
                 windows = [one for one in windows if not any(map(part, one["panes"]))] + [window]
             else:  # What comes last, once its panes are there.
-                windows = [{**one, **{key: window[key] for key in ("layout", "active", "zoomed")}} if any(map(part, one["panes"])) else one
+                chosen = {f"{left['mark']}.{number}.{at}": pane["active"] for at, pane in enumerate(window["panes"])}
+                windows = [{**one, **{key: window[key] for key in ("layout", "active", "zoomed")}, "panes": [
+                    {**pane, "active": chosen.get(pane.get("back"), False)} for pane in one["panes"]]} if any(map(part, one["panes"])) else one
                            for one in windows]
     seen, found = set(), []
     for window in windows:
