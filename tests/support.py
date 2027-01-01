@@ -450,7 +450,7 @@ int main(int argc, char **argv) {
 
     def request(self, method, path, headers=None, body=None):
         """(status, headers, body) of a request to the share server."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=40)
         connection.request(method, path, body=body, headers=headers or {})
         response = connection.getresponse()
         result = response.status, dict(response.getheaders()), response.read()

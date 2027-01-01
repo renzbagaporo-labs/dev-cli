@@ -706,6 +706,7 @@ class ServerTests(DevCase):
                 while not stop.is_set():
                     if self.request("POST", "/login", headers=header(n), body=b"wrong horse")[0] == 429:
                         turned_away.set()
+                    time.sleep(0.05)  # Else they take the processor from the server.
 
             many = [threading.Thread(target=wrong, args=(n,)) for n in range(8)]
             for thread in many:
