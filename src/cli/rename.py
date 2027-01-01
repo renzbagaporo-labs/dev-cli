@@ -73,7 +73,7 @@ def cmd_rename(names, yes):
           if moves else f"dev: the branch of {doing['new']} is now {doing['to']}")
     if ended:
         late = any(words[0] == "opencode" and own for _, own, words in asked)
-        print(f"dev: {', '.join(ended)} should start again in their panes" + (
+        print(f"dev: {', '.join(ended)} start again in their panes now, with their conversations" + (
             "; OpenCode takes its session along first, which can take half a minute, and its pane says how far it is" if late else ""))
     if moves:
         advise(main, doing, file)
@@ -288,7 +288,7 @@ def end(main, doing, file, asked):
 
 def start_again(ended):
     """What is said of the agents that were told to end, by their names, "" without any."""
-    return (f"\n\nThese should start again in their panes, with their conversations, once they have ended: {', '.join(ended)}. "
+    return (f"\n\nOnce they have ended, these start again in their panes, with their conversations: {', '.join(ended)}. "
             "One that does not has the command for it in its pane.") if ended else ""
 
 

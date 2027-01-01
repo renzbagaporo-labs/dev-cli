@@ -81,10 +81,10 @@ class RestoreCase(DevCase):
     def ids(self):
         return {name: t["labels"]["dev.id"] for name, t in self.live().items()}
 
-    def certain(self, count):
+    def certain(self, count, name="one"):
         """Wait until so many conversations are kept as certain, and every agent is in the file of its session."""
         self.wait_for(lambda: sum(bool(one["session"]) for one in self.conversations().values()) == count, "the conversations")
-        self.wait_for(lambda: {*self.ids().values()} == {*layouts.agents_in(self.windows()), *self.saved().get("loose", [])}, "the agents to be saved")
+        self.wait_for(lambda: {*self.ids().values()} == {*layouts.agents_in(self.windows(name)), *self.saved(name).get("loose", [])}, "the agents to be saved")
 
     def panes(self, name="one"):
         """[(the window's name, "" for one that follows its program, its layout but for the sizes, whether it is active, whether
@@ -713,13 +713,16 @@ class RestoreTests(RestoreCase):
         self.wait_for(lambda: self.windows()[1]["panes"][0].get("lost") == "claude", "the other")
         self.assertRegex(self.dev("ls", "-l"), r"opencode  unknown, runs outside herdr-core, so does not come back after a restart until you quit it and "
                                                "start it in a new window")
-        self.assertRegex(self.sh(sys.executable, str(self.program), "__uncovered").stdout, "outside herdr-core, 2 of them")
-        self.assertIn("runs outside herdr-core", self.dev("close", "one", ok=False))
+        self.assertIn("has run since before dev kept conversations, so does not come back after a restart until you quit it", self.dev("ls", "-l"))
+        self.assertRegex(self.sh(sys.executable, str(self.program), "__uncovered").stdout, "dev: agents that cannot come back after a restart: 1 that ran already before dev kept conversations and 1 that dev did not start in herdr-core. Quit")
+        said = self.dev("close", "one", ok=False)
+        for part in ("runs outside herdr-core", "has run since before dev kept conversations"):
+            self.assertIn(part, said)
         out = self.dev("close", "-f", "one")
         self.assertIn("2 of its agents dev cannot bring back", out)
         self.assertIn("to restore: 3 windows, 2 agents, closed by you", self.dev("ls", "-l"))
         said = self.reopen(size=(40, 200))
-        for part in ("1 a: a shell: Claude Code was here, which dev cannot bring back, as it ran since before dev kept conversations",
+        for part in ("1 a: a shell: Claude Code was here, which dev cannot bring back, as it had run since before dev kept conversations",
                      "2 b: a shell: OpenCode was here, which dev cannot bring back, as it ran outside herdr-core; its own list has the conversation opencode -m x/y"):
             self.assertIn(part, said)
         self.wait_for(lambda: "Claude Code was here" in self.screens() and "OpenCode was here" in self.screens(), "the panes to say so")
@@ -1334,7 +1337,9 @@ class ElsewhereTests(RestoreCase):
         file = conversations.notes_of(self.wt("one"))
 
         def quit_():
-            [pane] = [t["labels"]["dev.pane"] for t in self.live().values()]
+            [(name, pane)] = [(name, t["labels"]["dev.pane"]) for name, t in self.live().items()]
+            self.wait_for(lambda: self.sh("pgrep", "-f", f"herdr-core attach {name}$", check=False).stdout, "its pane to be on it")
+            time.sleep(1)
             self.sh("tmux", "send-keys", "-t", pane, "C-d")
             self.wait_for(lambda: not self.live(), "it to end")
             time.sleep(3)
@@ -1375,10 +1380,10 @@ class ElsewhereTests(RestoreCase):
             self.addCleanup(self.sh, "kill", "-CONT", pid, check=False)
             self.wait_for(lambda: "T" in self.sh("ps", "-o", "stat=", "-p", pid).stdout, "dev to stand still")
             file.unlink()
-        self.assertIn("idle, does not come back after a restart until you quit it", self.dev("ls", "-l"))
+        self.assertIn("idle, has run since before dev kept conversations, so does not come back after a restart until you quit it", self.dev("ls", "-l"))
         self.assertIn(name, self.live())
         said = self.sh(sys.executable, str(self.program.with_name("dev-install")), "--copies").stdout
-        self.assertIn("since before dev kept their conversations, or outside herdr-core, 1 of them", said)
+        self.assertIn("dev: agents that cannot come back after a restart: 1 that ran already before dev kept conversations. Quit each", said)
 
 
 class LeftoverTests(RestoreCase):

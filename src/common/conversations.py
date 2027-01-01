@@ -592,9 +592,13 @@ def uncovered(agent):
 def cmd_uncovered():
     """dev __uncovered: once a release is installed, say which agents that run it does not bring back."""
     with contextlib.suppress(Fail, HcDown):
-        if count := sum(bool(uncovered(agent)) for agents in live_agents(Titles()).values() for agent in agents):
-            print(f"dev: agents that run since before dev kept their conversations, or outside herdr-core, {count} of them, come back "
-                  "after a restart only once you quit them and start them again, in a new window; dev ls -a -l shows which")
+        which = [agent for agents in live_agents(Titles()).values() for agent in agents if uncovered(agent)]
+        before = sum(bool(agent["ref"]) for agent in which)
+        why = [*([f"{before} that ran already before dev kept conversations"] if before else []),
+               *([f"{len(which) - before} that dev did not start in herdr-core"] if len(which) > before else [])]
+        if which:
+            print(f"dev: agents that cannot come back after a restart: {' and '.join(why)}. "
+                  "Quit each and start it again in a new window, and it can; dev ls -a -l shows which")
 
 
 def last_of(entry):
