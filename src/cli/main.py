@@ -13,7 +13,7 @@ import textwrap
 from pathlib import Path
 
 from common.repositories import dev_worktrees, label, main_checkout, typed
-from common.runtime import HERE, Fail, git, run, same, version
+from common.runtime import HERE, Fail, git, same, version
 from common.sessions import dev_sessions, managed_sessions
 
 
@@ -282,16 +282,6 @@ COMMANDS = {
         "password": ("[--off]", "Set the password, or go without one", web_password),
         "devices": ("[forget <device>]", "List or forget the approved devices", web_devices)}),
 }
-# What to use for a word that is no command: of its own, or by the words after it.
-INSTEAD = {
-    "open": "dev wt open <branch>", "ls": "dev wt ls", "rm": "dev wt rm", "rename": "dev wt rename", "close": "dev wt close",
-    "init": "dev repo init", "base": "dev repo base", "name": "dev repo name",
-    "tell": "dev agent tell", "start": "dev agent start", "mcp": "dev agent mcp",
-    "url": "dev web url", "password": "dev web password", "devices": "dev web devices",
-    "share": lambda rest: "dev web share --curl" if "--curl" in rest else "dev web share <file>" if rest else "dev web url",
-    "login": lambda rest: "dev web password --off" if "--off" in rest else "dev web devices" if "--devices" in rest else
-    "dev web devices forget <device>" if any(word.startswith("--forget") for word in rest) else "dev web password",
-    "--from": "dev wt open <branch> --from <ref>", "worktree": "dev wt", "help": "dev --help", "version": "dev --version"}
 
 
 def lines_of(group):
@@ -322,16 +312,11 @@ def wrong(said):
     sys.exit(2)
 
 
-def no_command(word, rest=(), branch=False):
-    """End for a first word that is no command, which does nothing but say what to use; branch for one that came after --."""
-    says = shlex.quote(word) if word.isprintable() else repr(word)
-    if not branch and (use := INSTEAD.get(word)):
-        wrong(f"there is no command {says}. Use {use if isinstance(use, str) else use(rest)}")
+def no_command(word):
+    """End for a first word that is no command, which does nothing but say so."""
     near = difflib.get_close_matches(word, [*COMMANDS, "update"], 1, 0.6)
-    opens = not run("git", "check-ref-format", f"refs/heads/{word}", check=False).returncode and not word.startswith("-")
-    wrong(" ".join([f"there is no command {says}.", *([f"Did you mean dev {near[0]}?"] if near else []),
-                    *([f"For a branch's worktree: dev wt open {says}"] if opens else []),
-                    *(["dev --help lists the commands"] if not (near or opens) else [])]))
+    says = shlex.quote(word) if word.isprintable() else repr(word)
+    wrong(f"there is no command {says}" + (f". Did you mean dev {near[0]}?" if near else "; dev --help lists the commands"))
 
 
 def parser_of(function, *words):
@@ -497,11 +482,9 @@ def main(argv):
     if word == "-a":
         from cli.overview import cmd_overview
         return cmd_overview()
-    if word == "--":
-        no_command(rest[0], branch=True)
-    if word.startswith("-") and word not in INSTEAD:
+    if word.startswith("-"):
         wrong(f"there is no option {shlex.quote(word)}; dev --help lists what there is")
-    no_command(word, rest)
+    no_command(word)
 
 
 def start():

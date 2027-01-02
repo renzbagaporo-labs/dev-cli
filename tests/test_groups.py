@@ -42,18 +42,14 @@ class CommandTests(DevCase):
         self.assertEqual([], [path for path in {*before, *after} if before.get(path) != after.get(path)], said)
         self.assertEqual("", self.sh("tmux", "ls", check=False).stdout, said)
 
-    def test_a_first_word_that_is_no_group_does_nothing_and_says_what_to_use(self):
+    def test_a_first_word_that_is_no_group_does_nothing_and_says_so(self):
         before = self.everything()
         for line, says in {
-                "ls -a": "Use dev wt ls", "rm x -D": "Use dev wt rm", "rename a b": "Use dev wt rename", "close": "Use dev wt close",
-                "init main": "Use dev repo init", "name": "Use dev repo name", "tell codex hello": "Use dev agent tell",
-                "start x --agent codex y": "Use dev agent start", "mcp": "Use dev agent mcp", "self update": "dev wt open self", "updat": "Did you mean dev update?",
-                "share": "Use dev web url", "share a.txt -m x": "Use dev web share <file>", "share --curl": "Use dev web share --curl",
-                "login": "Use dev web password", "login --off": "Use dev web password --off", "login --devices": "Use dev web devices",
-                "login --forget laptop": "Use dev web devices forget <device>", "--from main x": "Use dev wt open <branch> --from <ref>",
-                "feat/x": "dev wt open feat/x", "feat/x --from main": "dev wt open feat/x", "main": "dev wt open main", "-- ls": "dev wt open ls",
-                "-- feat/x": "dev wt open feat/x", "wtt": "Did you mean dev wt?", "agents ls": "Did you mean dev agent?",
-                "worktree ls": "Use dev wt", "a..b": "dev --help", "--frm x": "dev --help", "__compl x": "dev wt open __compl",
+                **{line: f"dev: there is no command {line.split()[0]}; dev --help lists the commands\n" for line in (
+                    "feat/x", "feat/x --from main", "main", "a..b", "__compl x", "help wt", "worktree ls", "open feat/x", "login --off", "self update",
+                    *(f"{name}{more}" for names in COMMANDS.values() for name in names for more in ("", " feat/x")))},
+                **{line: f"dev: there is no option {line.split()[0]}; dev --help lists what there is\n" for line in ("--from main x", "--frm x", "-- ls")},
+                "updat": "Did you mean dev update?", "wtt": "Did you mean dev wt?", "agents ls": "Did you mean dev agent?",
                 "-a feat": "takes nothing more", "--version x": "takes nothing more", "wt feat": "open, ls, close, rename, rm",
                 "web devices drop x": "invalid choice", "web devices forget": "needs a device", "web share": "dev web url",
                 "web share --curl x": "takes no file", "wt open": "required", "wt open a b": "unrecognized"}.items():
@@ -61,23 +57,7 @@ class CommandTests(DevCase):
                 with self.subTest(line=line, cwd=cwd):
                     code, out, error = self.ran(*line.split(), cwd=cwd)
                     self.assertEqual((2, ""), (code, out))
-                    self.assertIn(says, error)
-        self.unchanged(before, "after them all")
-
-    def test_a_commands_word_without_its_group_names_the_command(self):
-        before = self.everything()
-        for group, names in COMMANDS.items():
-            for name in names:
-                for rest in ([], ["feat/x"]):
-                    with self.subTest(name=name, rest=rest):
-                        code, out, error = self.ran(name, *rest)
-                        self.assertEqual((2, ""), (code, out))
-                        if (name, rest) != ("share", []):  # Without a file it is dev web url's.
-                            self.assertIn(f"Use dev {'wt' if name == 'ls' else group} {name}", error)
-                        self.assertNotIn(f"open {name}", error)
-        self.assertIn("Use dev wt open <branch>", self.ran("open", "feat/x")[2])
-        self.assertIn("Use dev --help", self.ran("help", "wt")[2])
-        self.assertIn("Use dev --version", self.ran("version")[2])
+                    (self.assertEqual if says.startswith("dev: ") else self.assertIn)(says, error)
         self.unchanged(before, "after them all")
 
     def test_no_option_is_shortened(self):
@@ -104,8 +84,7 @@ class CommandTests(DevCase):
         self.assertIn("Antigravity takes no messages", " ".join(self.ran("agent", "ls", "--help")[1].split()))
         self.assertIn("  dev agent start <branch> --agent <kind> <task>\n", self.ran("agent")[1])
 
-    def test_a_word_for_a_shell_is_quoted_in_what_to_run(self):
-        self.assertIn("dev wt open 'x;y'", self.ran("x;y")[2])
+    def test_what_a_terminal_would_take_for_more_than_text_is_spelled_out(self):
         self.assertNotIn("\x1b", self.ran("x\x1b[31m")[2])
 
     def test_help_at_every_level_and_the_queries_write_nothing(self):
@@ -198,7 +177,7 @@ class CommandTests(DevCase):
             self.assertEqual(code, done.returncode)
             if code:
                 self.assertEqual("", done.stdout)
-                self.assertIn("Use dev agent mcp", done.stderr)
+                self.assertIn("there is no command mcp", done.stderr)
             else:
                 self.assertEqual("dev-cli", json.loads(done.stdout)["result"]["serverInfo"]["name"])
 

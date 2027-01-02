@@ -49,7 +49,7 @@ New worktrees are created at `$XDG_DATA_HOME/dev-cli/worktrees/<repo>/<name>` (d
 - `<name>` is the branch converted to a C identifier: every character outside `[A-Za-z0-9_]` becomes `_`, and a leading digit gets a `_` prefix (for example, `feat/my-fix` becomes `feat_my_fix`).
 - The git branch keeps its own name.
 - A branch may have any name git allows, that of a command too: `dev wt open web` opens the branch `web`.
-- `dev` opens branches by `dev wt open` alone. A first word that is no command, such as a branch's name, makes `dev` say what to use and exit 2, with nothing made, opened or written.
+- `dev` opens branches by `dev wt open` alone. A first word that is no command, such as a branch's name, makes `dev` say so and exit 2, with nothing made, opened or written.
 - If `<branch>` is currently checked out in the main checkout and `--from` is not given, `dev wt open <branch>` opens the main checkout's session.
 - Existing worktrees are found through `git worktree list`, matching first by checked-out branch and then by folder basename equal to `<name>`, so a managed worktree located outside `worktrees/` is still found. The folder's own name (`feat_x` for `feat/x`) opens its worktree too, whatever branch is checked out there, unless a branch or tag has that very name.
 - If a worktree managed by `dev` was deleted from disk outside `dev`, `dev wt open <branch>` removes the stale git entry, creates the worktree again and asks whether to [bring back](#bringing-a-session-back) what was open in it.
